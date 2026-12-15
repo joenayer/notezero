@@ -1,8 +1,8 @@
 [package]
-name = "rustypad"
+name = "notezero"
 version = "0.1.0"
 edition = "2021"
-description = "Ultra-lightweight Rust + native Win32 recreation of Windows 11 Notepad with spec-complete Markdown/JSON/CSV/Log/Diff Reader View"
+description = "NoteZero — The 690 KB Windows 11 Notepad for the agentic era: zero bloat, zero Electron, zero telemetry, zero unsafe"
 
 [dependencies]
 pulldown-cmark = { version = "0.12", default-features = false, features = ["simd"] }

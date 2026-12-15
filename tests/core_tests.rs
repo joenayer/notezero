@@ -1,20 +1,20 @@
-//! Comprehensive test suite for RustyPad's 100% safe Rust core.
+//! Comprehensive test suite for NoteZero's 100% safe Rust core.
 
-use rustypad::core::encoding::{
+use notezero::core::encoding::{
     Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
     decode_bytes_with, detect_line_ending, encode_bytes, is_dot_log,
 };
-use rustypad::core::reader::{
+use notezero::core::reader::{
     AlertKind, Align, DiffLineKind, DocBlock, DocFormat, clean_llm_paste, detect_format,
     export_html, extract_outline, format_cf_html, parse_document, parse_markdown,
     spans_plain_text, toggle_task_line,
 };
-use rustypad::core::search::{
+use notezero::core::search::{
     SearchOptions, find_all, find_next, find_prev, match_summary, replace_all,
 };
-use rustypad::core::security::{escape_html, is_safe_link};
-use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
-use rustypad::core::undo::UndoStack;
+use notezero::core::security::{escape_html, is_safe_link};
+use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
+use notezero::core::undo::UndoStack;
 
 // --- Security (CVE-2026-20841) ---
 
@@ -70,7 +70,7 @@ fn security_escapes_html_entities() {
 
 #[test]
 fn encoding_utf8_and_utf8_bom_roundtrip() {
-    let text = "Hello RustyPad — café 🦀\nLine 2";
+    let text = "Hello NoteZero — café 🦀\nLine 2";
     let (utf8_bytes, lossy) = encode_bytes(text, Encoding::Utf8, LineEnding::Lf);
     assert!(!lossy);
     let dec = decode_bytes(&utf8_bytes);
@@ -296,10 +296,10 @@ fn reader_clean_llm_paste_unescapes_json_strings() {
 
 #[test]
 fn reader_json_and_jsonl_validation() {
-    let doc = parse_document("{\"app\":\"RustyPad\",\"fast\":true}", Some("config.json"));
+    let doc = parse_document("{\"app\":\"NoteZero\",\"fast\":true}", Some("config.json"));
     assert_eq!(doc.format, DocFormat::Json);
     assert!(matches!(&doc.blocks[0], DocBlock::Badge { ok: true, .. }));
-    assert!(matches!(&doc.blocks[1], DocBlock::CodeBlock { code, .. } if code.contains("  \"app\": \"RustyPad\"")));
+    assert!(matches!(&doc.blocks[1], DocBlock::CodeBlock { code, .. } if code.contains("  \"app\": \"NoteZero\"")));
 
     let jsonl = "{\"id\":1}\n{\"id\":2}\n";
     let doc_l = parse_document(jsonl, Some("events.jsonl"));
@@ -574,13 +574,13 @@ fn reader_html_export_respects_light_and_dark_themes() {
 
 #[test]
 fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
-    use rustypad::core::encoding::{
+    use notezero::core::encoding::{
         LineEnding, compute_stats, convert_line_ending, decode_bytes, to_utf16_crlf_nul,
     };
-    use rustypad::core::undo::UndoStack;
+    use notezero::core::undo::UndoStack;
     use std::time::Instant;
 
-    let line = "2026-12-14 INFO rustypad benchmark payload line with words 1234567890\r\n";
+    let line = "2026-12-14 INFO notezero benchmark payload line with words 1234567890\r\n";
     let line_count = 40_000usize;
     let mut raw = Vec::with_capacity(line.len() * line_count);
     for _ in 0..line_count {

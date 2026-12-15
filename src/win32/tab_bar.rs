@@ -13,7 +13,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
-use rustypad::core::settings::ReaderMode;
+use notezero::core::settings::ReaderMode;
 
 pub const TAB_BAR_HEIGHT: i32 = 40;
 const PILL_WIDTH_FULL: i32 = 192;

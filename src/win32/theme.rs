@@ -10,8 +10,8 @@ use windows_sys::Win32::System::Registry::{
 };
 
 use crate::win32::to_wide;
-use rustypad::core::reader::DocSpan;
-use rustypad::core::settings::ThemeMode;
+use notezero::core::reader::DocSpan;
+use notezero::core::settings::ThemeMode;
 
 /// Helper to construct a Win32 `COLORREF` (`0x00BBGGRR`).
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {

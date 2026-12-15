@@ -12,7 +12,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
-use rustypad::core::reader::OutlineEntry;
+use notezero::core::reader::OutlineEntry;
 
 pub const OUTLINE_WIDTH: i32 = 210;
 const HEADER_HEIGHT: i32 = 34;

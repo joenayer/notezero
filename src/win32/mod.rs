@@ -1,4 +1,4 @@
-//! Native Win32 GUI layer for RustyPad (thin `unsafe` FFI wrapper over `windows-sys`).
+//! Native Win32 GUI layer for NoteZero (thin `unsafe` FFI wrapper over `windows-sys`).
 
 pub mod app;
 pub mod commands;
@@ -10,7 +10,7 @@ pub mod reader_view;
 pub mod tab_bar;
 pub mod theme;
 
-use rustypad::core::encoding::Encoding;
+use notezero::core::encoding::Encoding;
 
 // Menu & Accelerator Command IDs
 pub const IDM_FILE_NEW_TAB: usize = 1001;
@@ -102,7 +102,7 @@ pub fn from_wide(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-/// Launches the native Win32 RustyPad application.
+/// Launches the native Win32 NoteZero application.
 pub fn run(opts: LaunchOptions) -> i32 {
     app::run_app(opts)
 }

@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
 };
 
-use rustypad::core::encoding::{Encoding, LineEnding, TextStats};
-use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
+use notezero::core::encoding::{Encoding, LineEnding, TextStats};
+use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
 use crate::win32::theme::Palette;
 use crate::win32::{
     IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND,
@@ -131,7 +131,7 @@ pub fn build_menu_bar() -> HMENU {
         add_item(enc_menu, IDM_EOL_CR, "Macintosh (CR)");
 
         let help_menu = CreatePopupMenu();
-        add_item(help_menu, IDM_HELP_ABOUT, "&About RustyPad");
+        add_item(help_menu, IDM_HELP_ABOUT, "&About NoteZero");
 
         let f_w = to_wide("&File");
         let e_w = to_wide("&Edit");
