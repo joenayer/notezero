@@ -13,9 +13,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
-    TrackPopupMenuEx, ACCEL, FALT, FCONTROL, FSHIFT, FVIRTKEY, HACCEL, HMENU, MF_BYCOMMAND,
-    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_LEFTALIGN, TPM_LEFTBUTTON,
-    TPM_TOPALIGN,
+    EnableMenuItem, TrackPopupMenuEx, ACCEL, FALT, FCONTROL, FSHIFT, FVIRTKEY, HACCEL, HMENU,
+    MF_BYCOMMAND, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_TOPALIGN,
 };
 
 use crate::win32::command_bar::CommandMenu;
@@ -25,13 +25,15 @@ use crate::win32::{
     IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE,
     IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
     IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE,
-    IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN,
-    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
+    IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE,
+    IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML,
+    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT, IDM_FILE_SAVE,
+    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
     IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
     IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
-    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
-    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER,
+    IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
+    IDM_VIEW_ZOOM_RESET,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::encoding::{Encoding, LineEnding, TextStats};
@@ -69,8 +71,11 @@ impl PopupMenus {
             add_item(file, IDM_FILE_SAVE, "&Save\tCtrl+S");
             add_item(file, IDM_FILE_SAVE_AS, "Save &as...\tCtrl+Shift+S");
             add_item(file, IDM_FILE_SAVE_ALL, "Save a&ll\tCtrl+Alt+S");
+            add_item(file, IDM_FILE_AUTO_SAVE, "Auto-Sa&ve");
             add_sep(file);
+            add_item(file, IDM_FILE_COMPARE_DISK, "Compare with &Disk");
             add_item(file, IDM_FILE_EXPORT_HTML, "&Export HTML...\tCtrl+E");
+            add_item(file, IDM_FILE_PRINT, "&Print / Save as PDF...\tCtrl+P");
             add_sep(file);
             add_item(file, IDM_FILE_CLOSE_TAB, "&Close tab\tCtrl+W");
             add_item(file, IDM_FILE_EXIT, "E&xit");
@@ -115,6 +120,7 @@ impl PopupMenus {
             add_sep(view);
             add_item(view, IDM_VIEW_STATUS_BAR, "&Status bar");
             add_item(view, IDM_VIEW_WORD_WRAP, "&Word wrap\tAlt+Z");
+            add_item(view, IDM_VIEW_SYNC_SCROLL, "Sync Split S&croll");
             add_sep(view);
 
             let theme_sub = CreatePopupMenu();
@@ -163,7 +169,7 @@ impl PopupMenus {
     }
 
     /// Synchronizes checkmarks across popup menus with current settings and active tab state.
-    pub fn sync_checks(&self, settings: &Settings, enc: Encoding, eol: LineEnding) {
+    pub fn sync_checks(&self, settings: &Settings, enc: Encoding, eol: LineEnding, has_path: bool) {
         let set = |menu: HMENU, id: usize, checked: bool| unsafe {
             CheckMenuItem(
                 menu,
@@ -171,9 +177,18 @@ impl PopupMenus {
                 MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED },
             );
         };
+        set(self.file, IDM_FILE_AUTO_SAVE, settings.auto_save);
+        unsafe {
+            EnableMenuItem(
+                self.file,
+                IDM_FILE_COMPARE_DISK as u32,
+                MF_BYCOMMAND | if has_path { MF_ENABLED } else { MF_GRAYED },
+            );
+        }
         set(self.view, IDM_VIEW_STATUS_BAR, settings.status_bar);
         set(self.view, IDM_VIEW_OUTLINE, settings.show_outline);
         set(self.view, IDM_VIEW_WORD_WRAP, settings.word_wrap);
+        set(self.view, IDM_VIEW_SYNC_SCROLL, settings.sync_scroll);
         set(
             self.view,
             IDM_VIEW_MODE_READER,
@@ -272,6 +287,7 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL | FSHIFT, b'S' as u16, IDM_FILE_SAVE_AS),
         mk(FCONTROL | FALT, b'S' as u16, IDM_FILE_SAVE_ALL),
         mk(FCONTROL, b'E' as u16, IDM_FILE_EXPORT_HTML),
+        mk(FCONTROL, b'P' as u16, IDM_FILE_PRINT),
         mk(FCONTROL, b'W' as u16, IDM_FILE_CLOSE_TAB),
         mk(FCONTROL, b'Z' as u16, IDM_EDIT_UNDO),
         mk(FCONTROL, b'Y' as u16, IDM_EDIT_REDO),
@@ -308,6 +324,7 @@ pub struct StatusInfo<'a> {
     pub eol: LineEnding,
     pub encoding: Encoding,
     pub badge: &'a str,
+    pub auto_save: bool,
     pub notice: Option<(&'a str, bool)>,
 }
 
@@ -422,17 +439,25 @@ pub fn paint_status_bar(
         }
 
         let right_text = if w >= wide_right {
+            let auto_seg = if info.auto_save {
+                "   |   Auto-Save"
+            } else {
+                ""
+            };
             format!(
-                "[{}]   |   {}%   |   {}   |   {}",
+                "[{}]{}   |   {}%   |   {}   |   {}",
                 info.badge,
+                auto_seg,
                 info.zoom_percent,
                 info.eol.display_name(),
                 info.encoding.display_name()
             )
         } else {
+            let auto_seg = if info.auto_save { " Auto-Save" } else { "" };
             format!(
-                "[{}] {}% {} {}",
+                "[{}]{} {}% {} {}",
                 info.badge,
+                auto_seg,
                 info.zoom_percent,
                 info.eol.short_name(),
                 info.encoding.display_name()

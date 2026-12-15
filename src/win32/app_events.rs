@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY,
     EM_SETSEL, WM_MOUSELEAVE,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_NEXT, VK_PRIOR};
 use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
@@ -25,12 +25,15 @@ use notezero::core::design_tokens::scale_dp;
 
 use crate::win32::app::{
     AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR, TIMER_LARGE_EDIT_SYNC,
-    TIMER_SESSION_FLUSH,
 };
 use crate::win32::command_bar::menu_for_mnemonic_vk;
 use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
 use crate::win32::file_watch::check_active_tab_external_change;
 use crate::win32::large_file::{fast_utf16_crlf_nul, next_chunk_end, HYDRATE_CHUNK_BYTES};
+use crate::win32::parity_features::{
+    flush_recovery_now, on_auto_save_timer, on_recovery_timer, sync_editor_to_reader,
+    sync_reader_to_editor, TIMER_AUTO_SAVE, TIMER_RECOVERY,
+};
 use crate::win32::session_io::save_session_journal;
 use crate::win32::tab_bar::visible_tab_slots;
 
@@ -145,11 +148,23 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             0
         }
         WM_KEYDOWN => {
-            if wparam as u16 == VK_ESCAPE && state.find_bar.visible {
+            let vk = wparam as u16;
+            if vk == VK_ESCAPE && state.find_bar.visible {
                 state.find_bar.close();
                 state.layout_children();
                 state.invalidate();
                 return 0;
+            }
+            if (vk == VK_PRIOR || vk == VK_NEXT) && state.reader_rect().is_some() {
+                if let Some(rr) = state.reader_rect() {
+                    let vh = (rr.bottom - rr.top).max(1);
+                    let page = (vh - scale_dp(40, state.dpi)).max(scale_dp(40, state.dpi));
+                    let step = if vk == VK_PRIOR { -page } else { page };
+                    state.tab_mut().reader.scroll_by(step, vh);
+                    sync_reader_to_editor(state);
+                    state.invalidate();
+                    return 0;
+                }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -199,16 +214,19 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_TIMER => {
             if wparam == TIMER_FILE_WATCH {
                 check_active_tab_external_change(state);
-            } else if wparam == TIMER_SESSION_FLUSH && state.session_dirty {
-                state.sync_from_editor();
-                save_session_journal(state);
-                state.session_dirty = false;
-            } else if wparam == TIMER_CARET_SYNC && state.poll_editor_caret() {
-                if let Some(sb_r) = state.status_bar_rect() {
-                    unsafe {
-                        InvalidateRect(hwnd, &sb_r, 0);
+            } else if wparam == TIMER_RECOVERY {
+                on_recovery_timer(state);
+            } else if wparam == TIMER_AUTO_SAVE {
+                on_auto_save_timer(state);
+            } else if wparam == TIMER_CARET_SYNC {
+                if state.poll_editor_caret() {
+                    if let Some(sb_r) = state.status_bar_rect() {
+                        unsafe {
+                            InvalidateRect(hwnd, &sb_r, 0);
+                        }
                     }
                 }
+                sync_editor_to_reader(state);
             } else if wparam == TIMER_LARGE_EDIT_SYNC {
                 unsafe {
                     KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
@@ -227,10 +245,8 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_ACTIVATEAPP => {
             if wparam != 0 {
                 check_active_tab_external_change(state);
-            } else if state.session_dirty {
-                state.sync_from_editor();
-                save_session_journal(state);
-                state.session_dirty = false;
+            } else {
+                flush_recovery_now(state);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -241,7 +257,8 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             unsafe {
                 KillTimer(hwnd, TIMER_FILE_WATCH);
-                KillTimer(hwnd, TIMER_SESSION_FLUSH);
+                KillTimer(hwnd, TIMER_RECOVERY);
+                KillTimer(hwnd, TIMER_AUTO_SAVE);
                 KillTimer(hwnd, TIMER_CARET_SYNC);
                 KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
                 KillTimer(hwnd, TIMER_HYDRATE_EDITOR);
@@ -299,6 +316,7 @@ fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: 
     if let Some(rr) = state.reader_rect() {
         let vh = (rr.bottom - rr.top).max(1);
         state.tab_mut().reader.scroll_by(step, vh);
+        sync_reader_to_editor(state);
         state.invalidate();
     }
 }
@@ -307,7 +325,10 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
     state.sync_from_editor();
     for i in 0..state.tabs.len() {
         if state.tabs[i].dirty {
-            match prompt_save_changes(hwnd, &state.tabs[i].title) {
+            state.parity.modal_open = true;
+            let choice = prompt_save_changes(hwnd, &state.tabs[i].title);
+            state.parity.modal_open = false;
+            match choice {
                 SaveChoice::Save => {
                     if !state.save_tab(i, false) {
                         return;

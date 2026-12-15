@@ -31,6 +31,7 @@ use crate::win32::app::AppState;
 use crate::win32::dialogs::{choose_font_dialog, save_settings};
 use crate::win32::fluent_controls::{draw_label, rc, DrawCtx, HitItem, SettingsHit};
 use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::parity_features::{toggle_auto_save, toggle_sync_scroll};
 use crate::win32::theme::{apply_dark_titlebar, UiFonts};
 use crate::win32::to_wide;
 
@@ -86,6 +87,14 @@ impl SettingsDlgState<'_> {
             }
             SettingsHit::Outline => {
                 self.app.toggle_outline();
+                save_settings(&self.app.settings);
+            }
+            SettingsHit::SyncScroll => {
+                toggle_sync_scroll(self.app);
+                save_settings(&self.app.settings);
+            }
+            SettingsHit::AutoSave => {
+                toggle_auto_save(self.app);
                 save_settings(&self.app.settings);
             }
             SettingsHit::FontDec => {
@@ -163,7 +172,7 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
     });
 
     let client_w = scale_dp(516, dpi);
-    let client_h = scale_dp(464, dpi);
+    let client_h = scale_dp(548, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
     let mut adj = RECT {
         left: 0,
@@ -212,6 +221,7 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
 
     apply_dark_titlebar(hwnd, app.palette.dark);
 
+    app.parity.modal_open = true;
     let mut dlg_state = SettingsDlgState {
         app,
         hwnd,
@@ -251,6 +261,7 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
         EnableWindow(owner, 1);
         SetForegroundWindow(owner);
     }
+    dlg_state.app.parity.modal_open = false;
 }
 
 unsafe extern "system" fn settings_wnd_proc(
@@ -528,8 +539,8 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
 
         y = card1.bottom + card_gap;
 
-        // Card 2: Default View Mode, Word Wrap, Document Outline
-        let card2_h = card_pad * 2 + row_h * 3 + scale_dp(16, dpi);
+        // Card 2: Default View Mode, Word Wrap, Document Outline, Sync Split Scroll, Auto-Save
+        let card2_h = card_pad * 2 + row_h * 5 + scale_dp(32, dpi);
         let card2 = rc(pad, y, pad + inner_w, y + card2_h);
         fill_and_stroke_round_rect(mem_dc, card2, p.pane_bg, p.border, card_rad);
 
@@ -594,6 +605,34 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
             },
             settings.show_outline,
             SettingsHit::Outline,
+        );
+
+        let r5b_top = r5_top + row_h + scale_dp(8, dpi);
+        dctx.toggle_row(
+            rc(
+                pad + card_pad,
+                r5b_top,
+                pad + inner_w - card_pad,
+                r5b_top + row_h,
+            ),
+            "Sync Split Scroll",
+            if settings.sync_scroll { "On" } else { "Off" },
+            settings.sync_scroll,
+            SettingsHit::SyncScroll,
+        );
+
+        let r5c_top = r5b_top + row_h + scale_dp(8, dpi);
+        dctx.toggle_row(
+            rc(
+                pad + card_pad,
+                r5c_top,
+                pad + inner_w - card_pad,
+                r5c_top + row_h,
+            ),
+            "Auto-Save",
+            if settings.auto_save { "On" } else { "Off" },
+            settings.auto_save,
+            SettingsHit::AutoSave,
         );
 
         y = card2.bottom + card_gap;

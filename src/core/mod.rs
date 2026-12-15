@@ -14,4 +14,5 @@ pub mod search;
 pub mod security;
 pub mod session;
 pub mod settings;
+pub mod sync_scroll;
 pub mod undo;

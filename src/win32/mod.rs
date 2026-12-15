@@ -13,6 +13,7 @@ pub mod fluent_draw;
 pub mod large_file;
 pub mod menu;
 pub mod outline_bar;
+pub mod parity_features;
 pub mod reader_state;
 pub mod reader_tables;
 pub mod reader_view;
@@ -34,6 +35,9 @@ pub const IDM_FILE_SAVE_ALL: usize = 1006;
 pub const IDM_FILE_EXPORT_HTML: usize = 1007;
 pub const IDM_FILE_CLOSE_TAB: usize = 1008;
 pub const IDM_FILE_EXIT: usize = 1009;
+pub const IDM_FILE_AUTO_SAVE: usize = 1010;
+pub const IDM_FILE_COMPARE_DISK: usize = 1011;
+pub const IDM_FILE_PRINT: usize = 1012;
 
 pub const IDM_EDIT_UNDO: usize = 2001;
 pub const IDM_EDIT_REDO: usize = 2002;
@@ -70,6 +74,7 @@ pub const IDM_VIEW_PREV_TAB: usize = 3014;
 pub const IDM_VIEW_THEME_PAPER: usize = 3015;
 pub const IDM_VIEW_ACCENT_SYSTEM: usize = 3016;
 pub const IDM_VIEW_ACCENT_PRESET: usize = 3017;
+pub const IDM_VIEW_SYNC_SCROLL: usize = 3018;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;
