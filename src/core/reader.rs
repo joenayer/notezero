@@ -326,6 +326,8 @@ pub fn parse_markdown(text: &str) -> Document {
         blocks.push(DocBlock::Frontmatter { entries });
     }
 
+    let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
+    let body = processed_body.as_str();
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(body, opts).into_offset_iter();
 
@@ -539,15 +541,16 @@ pub fn parse_markdown(text: &str) -> Document {
                 }
                 TagEnd::CodeBlock => {
                     if let Some((lang, code, line)) = code_block.take() {
-                        push_block(
+                        let blk = if lang.eq_ignore_ascii_case("mermaid") {
+                            crate::core::reader_math::parse_mermaid_card(&code, line)
+                        } else {
                             DocBlock::CodeBlock {
                                 lang,
                                 code,
                                 source_line: line,
-                            },
-                            &mut quote_stack,
-                            &mut blocks,
-                        );
+                            }
+                        };
+                        push_block(blk, &mut quote_stack, &mut blocks);
                     }
                 }
                 TagEnd::BlockQuote(_) => {

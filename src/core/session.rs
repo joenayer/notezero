@@ -11,6 +11,68 @@ const MAGIC: &[u8; 4] = b"NZS1";
 const MAX_TABS: usize = 64;
 /// Cap stored draft text per tab at 8 MiB to keep journal writes instant and bounded.
 pub const MAX_DRAFT_BYTES: usize = 8 * 1024 * 1024;
+/// Default continuous scratchpad recovery debounce interval (500 ms).
+pub const DEFAULT_RECOVERY_DEBOUNCE_MS: u64 = 500;
+
+/// Lightweight debounce scheduler for crash-proof `NZS1` scratchpad and dirty-tab flushes.
+///
+/// Tracks dirty state and edit/flush timestamps in milliseconds so Win32 can flush backups
+/// every `debounce_ms` (default 500 ms) during continuous typing without redundant writes
+/// when idle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecoveryScheduler {
+    dirty: bool,
+    dirty_since_ms: Option<u64>,
+    last_edit_ms: u64,
+    last_flush_ms: u64,
+}
+
+impl RecoveryScheduler {
+    pub const fn new() -> Self {
+        Self {
+            dirty: false,
+            dirty_since_ms: None,
+            last_edit_ms: 0,
+            last_flush_ms: 0,
+        }
+    }
+
+    /// Marks the active session state as dirty at timestamp `now_ms`.
+    pub fn mark_dirty(&mut self, now_ms: u64) {
+        if !self.dirty {
+            self.dirty = true;
+            self.dirty_since_ms = Some(now_ms);
+        }
+        self.last_edit_ms = now_ms;
+    }
+
+    /// Returns `true` when unsaved edits exist and at least `debounce_ms` have elapsed
+    /// since the first unflushed edit. Always returns `false` when idle/clean.
+    pub fn should_flush(&self, now_ms: u64, debounce_ms: u64) -> bool {
+        if !self.dirty {
+            return false;
+        }
+        let since = self.dirty_since_ms.unwrap_or(self.last_edit_ms);
+        now_ms.saturating_sub(since) >= debounce_ms
+    }
+
+    /// Clears the dirty flag and records the timestamp of the completed flush.
+    pub fn mark_flushed(&mut self, now_ms: u64) {
+        self.dirty = false;
+        self.dirty_since_ms = None;
+        self.last_flush_ms = now_ms;
+    }
+
+    /// Returns whether unflushed edits are currently pending.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Returns the timestamp of the most recent completed flush.
+    pub fn last_flush_ms(&self) -> u64 {
+        self.last_flush_ms
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTab {
