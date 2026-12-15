@@ -3,10 +3,11 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, RoundRect, SelectObject, SetTextColor,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HFONT, PS_SOLID,
+    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, HFONT,
 };
 
+use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::reader_view::PaintCtx;
 use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
@@ -221,19 +222,9 @@ impl<'a> PaintCtx<'a> {
                 right: pill_l + pill_w,
                 bottom: sy + h - v_pad,
             };
-            let pill_rad = scale_dp(10, self.dpi);
+            let pill_rad = ((pr.bottom - pr.top) / 2).max(scale_dp(4, self.dpi));
+            fill_round_rect(self.dc, pr, pill_bg, pill_rad);
             unsafe {
-                let pen = CreatePen(PS_SOLID, 1, pill_bg);
-                let brush = CreateSolidBrush(pill_bg);
-                let op = SelectObject(self.dc, pen);
-                let ob = SelectObject(self.dc, brush);
-                RoundRect(
-                    self.dc, pr.left, pr.top, pr.right, pr.bottom, pill_rad, pill_rad,
-                );
-                SelectObject(self.dc, op);
-                SelectObject(self.dc, ob);
-                DeleteObject(pen);
-                DeleteObject(brush);
                 let old_f = SelectObject(self.dc, self.fonts.small);
                 SetTextColor(self.dc, pill_fg);
                 let wtxt = to_wide(text.trim());

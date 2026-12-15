@@ -7,10 +7,13 @@ use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx,
-    RoundRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC,
-    HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
+    PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
+use crate::win32::fluent_draw::{
+    fill_and_stroke_round_rect, fill_clipped_left_accent, fill_round_rect,
+};
 use crate::win32::reader_state::{split_tokens, HitRegion};
 pub use crate::win32::reader_state::{ReaderHit, ReaderViewState};
 use crate::win32::theme::{Palette, ReaderFonts};
@@ -132,18 +135,45 @@ impl<'a> PaintCtx<'a> {
         if sb < 0 || st > self.view_h {
             return;
         }
-        let rad = scale_dp(8, self.dpi);
-        unsafe {
-            let pen = CreatePen(PS_SOLID, 1, stroke);
-            let brush = CreateSolidBrush(fill);
-            let old_p = SelectObject(self.dc, pen);
-            let old_b = SelectObject(self.dc, brush);
-            RoundRect(self.dc, left, st, right, sb, rad, rad);
-            SelectObject(self.dc, old_p);
-            SelectObject(self.dc, old_b);
-            DeleteObject(pen);
-            DeleteObject(brush);
+        let rad = scale_dp(6, self.dpi);
+        let r = RECT {
+            left,
+            top: st,
+            right,
+            bottom: sb,
+        };
+        if fill == stroke {
+            fill_round_rect(self.dc, r, fill, rad);
+        } else {
+            fill_and_stroke_round_rect(self.dc, r, fill, stroke, rad);
         }
+    }
+
+    pub(crate) fn draw_clipped_left_accent(
+        &self,
+        left: i32,
+        top_doc: i32,
+        right: i32,
+        bottom_doc: i32,
+        accent_w: i32,
+        accent: u32,
+    ) {
+        if self.dry_run {
+            return;
+        }
+        let st = top_doc - self.scroll_y;
+        let sb = bottom_doc - self.scroll_y;
+        if sb < 0 || st > self.view_h {
+            return;
+        }
+        let rad = scale_dp(6, self.dpi);
+        let card = RECT {
+            left,
+            top: st,
+            right,
+            bottom: sb,
+        };
+        fill_clipped_left_accent(self.dc, card, rad, accent_w, accent);
     }
 
     fn push_hit(
@@ -398,6 +428,14 @@ impl<'a> PaintCtx<'a> {
                         self.palette.callout_bg,
                         self.palette.border,
                     );
+                    self.draw_clipped_left_accent(
+                        left,
+                        top,
+                        left + max_w,
+                        card_bottom,
+                        scale_dp(4, dpi),
+                        accent,
+                    );
                     self.draw_text_at(
                         left + pad,
                         top + scale_dp(8, dpi),
@@ -406,13 +444,6 @@ impl<'a> PaintCtx<'a> {
                         accent,
                     );
                     let _ = self.render_blocks(inner, left + pad, inner_top, inner_w);
-                    self.fill_box(
-                        left,
-                        top + scale_dp(2, dpi),
-                        left + scale_dp(4, dpi),
-                        card_bottom - scale_dp(2, dpi),
-                        accent,
-                    );
                     y = card_bottom + scale_dp(10, dpi);
                 }
                 DocBlock::List { items } => {
@@ -708,7 +739,7 @@ pub fn paint_reader_view(
             state.content_height = end_y + scale_dp(32, dpi);
         }
 
-        // Crisp `control_stroke` scrollbar indicator on right edge
+        // Interactive Windows 11 Fluent 2 overlay scrollbar (3dp idle -> 6dp hovered/dragged)
         if state.content_height > h {
             let track_pad = scale_dp(4, dpi);
             let track_h = (h - track_pad * 2).max(1);
@@ -719,16 +750,44 @@ pub fn paint_reader_view(
             let max_s = (state.content_height - h).max(1);
             let thumb_y = track_pad
                 + ((state.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
-            let sb_w = scale_dp(6, dpi).max(4);
-            let sb_brush = CreateSolidBrush(palette.control_stroke);
+            let expanded = state.scrollbar_hovered || state.scrollbar_dragging;
+            let sb_w = if expanded {
+                scale_dp(6, dpi).max(5)
+            } else {
+                scale_dp(3, dpi).max(2)
+            };
+            let right_inset = scale_dp(2, dpi);
             let sb_r = RECT {
-                left: w - scale_dp(2, dpi) - sb_w,
+                left: w - right_inset - sb_w,
                 top: thumb_y,
-                right: w - scale_dp(2, dpi),
+                right: w - right_inset,
                 bottom: thumb_y + thumb_h,
             };
-            FillRect(mem_dc, &sb_r, sb_brush);
-            DeleteObject(sb_brush);
+            let sb_color = if state.scrollbar_dragging {
+                palette.accent
+            } else if state.scrollbar_hovered {
+                palette.text_muted
+            } else {
+                palette.control_stroke
+            };
+            fill_round_rect(mem_dc, sb_r, sb_color, (sb_w / 2).max(1));
+
+            let hit_w = scale_dp(14, dpi).max(12);
+            state.scrollbar_track = Some(RECT {
+                left: rect.right - hit_w,
+                top: rect.top + track_pad,
+                right: rect.right,
+                bottom: rect.bottom - track_pad,
+            });
+            state.scrollbar_thumb = Some(RECT {
+                left: rect.right - hit_w,
+                top: rect.top + thumb_y,
+                right: rect.right,
+                bottom: rect.top + thumb_y + thumb_h,
+            });
+        } else {
+            state.scrollbar_track = None;
+            state.scrollbar_thumb = None;
         }
 
         // Left border separator when in Split view

@@ -19,10 +19,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyAcceleratorTable, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, LoadCursorW, LoadImageW, MoveWindow, PostQuitMessage, RegisterClassExW,
     SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateAcceleratorW, TranslateMessage, CS_HREDRAW, CS_VREDRAW, EC_LEFTMARGIN, EC_RIGHTMARGIN,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA, HICON, HMENU,
-    IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW,
-    WM_SETFONT, WM_SETREDRAW, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL,
+    TranslateAcceleratorW, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, EC_LEFTMARGIN,
+    EC_RIGHTMARGIN, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA,
+    HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_HIDE, SW_SHOW, WM_SETFONT, WM_SETREDRAW, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL,
     WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE, WS_VSCROLL,
 };
 
@@ -148,6 +148,9 @@ pub(crate) struct AppState {
     pub(crate) session_dirty: bool,
     pub(crate) suppress_change: bool,
     pub(crate) last_cursor_u16: u32,
+    pub(crate) split_ratio: f32,
+    pub(crate) split_hover: bool,
+    pub(crate) split_dragging: bool,
 }
 
 impl AppState {
@@ -500,7 +503,7 @@ impl AppState {
         })
     }
 
-    fn main_pane_rect(&self) -> RECT {
+    pub(crate) fn main_pane_rect(&self) -> RECT {
         let area = self.content_rect();
         let left = if self.outline_rect().is_some() {
             area.left + self.metrics.outline_w
@@ -515,15 +518,35 @@ impl AppState {
         }
     }
 
+    pub(crate) fn split_divider_rect(&self) -> Option<RECT> {
+        if self.settings.reader_mode != ReaderMode::Split {
+            return None;
+        }
+        let area = self.main_pane_rect();
+        let w = (area.right - area.left).max(1);
+        let div_w = scale_dp(4, self.dpi).max(4);
+        let ratio = self.split_ratio.clamp(0.25, 0.75);
+        let split_x = area.left + ((w as f32) * ratio).round() as i32;
+        let left = (split_x - div_w / 2).clamp(area.left, (area.right - div_w).max(area.left));
+        Some(RECT {
+            left,
+            top: area.top,
+            right: (left + div_w).min(area.right),
+            bottom: area.bottom,
+        })
+    }
+
     pub(crate) fn reader_rect(&self) -> Option<RECT> {
         let area = self.main_pane_rect();
         match self.settings.reader_mode {
             ReaderMode::Source => None,
             ReaderMode::Reader => Some(area),
             ReaderMode::Split => {
-                let mid = (area.left + area.right) / 2;
+                let left = self
+                    .split_divider_rect()
+                    .map_or((area.left + area.right) / 2, |d| d.right);
                 Some(RECT {
-                    left: mid,
+                    left,
                     top: area.top,
                     right: area.right,
                     bottom: area.bottom,
@@ -560,8 +583,10 @@ impl AppState {
                     ShowWindow(self.editor, SW_SHOW);
                 }
                 ReaderMode::Split => {
-                    let half = w / 2;
-                    MoveWindow(self.editor, area.left, area.top, half, h, 1);
+                    let editor_w = self
+                        .split_divider_rect()
+                        .map_or(w / 2, |d| (d.left - area.left).max(1));
+                    MoveWindow(self.editor, area.left, area.top, editor_w, h, 1);
                     ShowWindow(self.editor, SW_SHOW);
                 }
                 ReaderMode::Reader => {
@@ -715,7 +740,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
 
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(wnd_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,
@@ -803,6 +828,9 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         session_dirty: false,
         suppress_change: false,
         last_cursor_u16: 0,
+        split_ratio: 0.5,
+        split_hover: false,
+        split_dragging: false,
     });
     state.rebuild_fonts_and_brushes();
     state.create_editor();

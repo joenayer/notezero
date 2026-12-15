@@ -4,11 +4,12 @@
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID,
-    SRCCOPY, TRANSPARENT,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject,
+    SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
 };
 
+use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
@@ -147,7 +148,7 @@ pub fn menu_anchor_screen_point(
 /// Returns tooltip text for interactive command bar icon buttons.
 pub fn command_bar_tooltip(hit: CommandBarHit) -> Option<&'static str> {
     match hit {
-        CommandBarHit::Settings => Some("Settings"),
+        CommandBarHit::Settings => Some("Settings (Ctrl+,)"),
         _ => None,
     }
 }
@@ -170,7 +171,7 @@ pub fn paint_command_bar(
         bottom: h,
     };
     let layout = compute_layout(local, metrics);
-    let radius = scale_dp(6, metrics.dpi);
+    let radius = scale_dp(4, metrics.dpi);
 
     unsafe {
         let mem_dc = CreateCompatibleDC(hdc);
@@ -196,15 +197,7 @@ pub fn paint_command_bar(
                 None
             };
             if let Some(color) = pill_bg {
-                let pen = CreatePen(PS_SOLID, 1, color);
-                let brush = CreateSolidBrush(color);
-                let op = SelectObject(mem_dc, pen);
-                let ob = SelectObject(mem_dc, brush);
-                RoundRect(mem_dc, r.left, r.top, r.right, r.bottom, radius, radius);
-                SelectObject(mem_dc, op);
-                SelectObject(mem_dc, ob);
-                DeleteObject(pen);
-                DeleteObject(brush);
+                fill_round_rect(mem_dc, r, color, radius);
             }
             SetTextColor(mem_dc, palette.text_primary);
             let lw = to_wide(label);
@@ -228,15 +221,7 @@ pub fn paint_command_bar(
                 None
             };
             if let Some(color) = pill_bg {
-                let pen = CreatePen(PS_SOLID, 1, color);
-                let brush = CreateSolidBrush(color);
-                let op = SelectObject(mem_dc, pen);
-                let ob = SelectObject(mem_dc, brush);
-                RoundRect(mem_dc, sr.left, sr.top, sr.right, sr.bottom, radius, radius);
-                SelectObject(mem_dc, op);
-                SelectObject(mem_dc, ob);
-                DeleteObject(pen);
-                DeleteObject(brush);
+                fill_round_rect(mem_dc, sr, color, radius);
             }
             SelectObject(mem_dc, fonts.icon);
             SetTextColor(mem_dc, palette.text_primary);

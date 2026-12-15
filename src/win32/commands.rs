@@ -38,6 +38,7 @@ use crate::win32::dialogs::{
     prompt_save_changes, save_file_dialog, show_info, SaveChoice,
 };
 use crate::win32::reader_view::ReaderViewState;
+use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::{
     from_wide, to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
     IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY,
@@ -368,20 +369,7 @@ impl AppState {
                     self.invalidate();
                 }
             }
-            IDM_EDIT_SETTINGS => {
-                let msg = format!(
-                    "Font: {} {}pt\nZoom: {}%\nTheme: {}\nReader Mode: {}\nWord Wrap: {}\nDefault Encoding: {}\nDefault EOL: {}",
-                    self.settings.font_name,
-                    self.settings.font_size,
-                    self.settings.zoom_percent,
-                    self.settings.theme.to_config(),
-                    self.settings.reader_mode.to_config(),
-                    self.settings.word_wrap,
-                    self.settings.default_encoding.display_name(),
-                    self.settings.default_line_ending.display_name(),
-                );
-                show_info(self.hwnd, "NoteZero Settings", &msg);
-            }
+            IDM_EDIT_SETTINGS => show_settings_dialog(self),
             IDM_VIEW_ZOOM_IN => {
                 self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(500);
                 self.rebuild_fonts_and_brushes();
@@ -404,14 +392,7 @@ impl AppState {
                 self.invalidate();
             }
             IDM_VIEW_WORD_WRAP => self.toggle_word_wrap(),
-            IDM_VIEW_MODE_READER => {
-                let next = if self.settings.reader_mode == ReaderMode::Reader {
-                    ReaderMode::Source
-                } else {
-                    ReaderMode::Reader
-                };
-                self.set_reader_mode(next);
-            }
+            IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
             IDM_VIEW_THEME_SYSTEM => self.apply_theme(ThemeMode::System),

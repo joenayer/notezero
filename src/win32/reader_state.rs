@@ -4,6 +4,14 @@ use windows_sys::Win32::Foundation::RECT;
 
 use notezero::core::reader::OutlineEntry;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollbarHit {
+    #[default]
+    None,
+    Thumb,
+    Track,
+}
+
 #[derive(Debug, Clone)]
 pub enum ReaderHit {
     Link(String),
@@ -22,6 +30,11 @@ pub struct ReaderViewState {
     pub content_height: i32,
     pub anchors: Vec<(usize, i32)>,
     pub(crate) hits: Vec<HitRegion>,
+    pub scrollbar_hovered: bool,
+    pub scrollbar_dragging: bool,
+    pub scrollbar_drag_offset: i32,
+    pub(crate) scrollbar_track: Option<RECT>,
+    pub(crate) scrollbar_thumb: Option<RECT>,
 }
 
 impl ReaderViewState {
@@ -69,6 +82,42 @@ impl ReaderViewState {
             }
         }
         None
+    }
+
+    pub fn hit_test_scrollbar(&self, x: i32, y: i32) -> ScrollbarHit {
+        if let Some(t) = self.scrollbar_thumb {
+            if x >= t.left && x < t.right && y >= t.top && y < t.bottom {
+                return ScrollbarHit::Thumb;
+            }
+        }
+        if let Some(tr) = self.scrollbar_track {
+            if x >= tr.left && x < tr.right && y >= tr.top && y < tr.bottom {
+                return ScrollbarHit::Track;
+            }
+        }
+        ScrollbarHit::None
+    }
+
+    pub fn thumb_top(&self) -> Option<i32> {
+        self.scrollbar_thumb.map(|r| r.top)
+    }
+
+    pub fn thumb_height(&self) -> i32 {
+        self.scrollbar_thumb
+            .map_or(24, |r| (r.bottom - r.top).max(1))
+    }
+
+    pub fn scroll_to_thumb_top(&mut self, desired_thumb_top: i32, viewport_h: i32) {
+        let (Some(track), Some(thumb)) = (self.scrollbar_track, self.scrollbar_thumb) else {
+            return;
+        };
+        let track_h = (track.bottom - track.top).max(1);
+        let thumb_h = (thumb.bottom - thumb.top).clamp(1, track_h);
+        let travel = (track_h - thumb_h).max(1);
+        let rel = (desired_thumb_top - track.top).clamp(0, travel);
+        let max_scroll = (self.content_height - viewport_h).max(0);
+        self.scroll_y = ((rel as f32 / travel as f32) * max_scroll as f32).round() as i32;
+        self.clamp_scroll(viewport_h);
     }
 }
 
