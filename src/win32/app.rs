@@ -188,11 +188,27 @@ impl AppState {
         let dpi = self.window_dpi();
         self.dpi = dpi;
         self.metrics = LayoutMetrics::for_dpi(dpi);
-        self.ui_fonts = UiFonts::create(dpi);
-        self.reader_fonts = ReaderFonts::create(self.settings.zoom_percent, dpi);
+        let new_ui_fonts = UiFonts::create(dpi);
+        let new_reader_fonts = ReaderFonts::create(self.settings.zoom_percent, dpi);
+        let new_editor_font = create_editor_font(
+            &self.settings.font_name,
+            self.settings.font_size,
+            self.settings.zoom_percent,
+            dpi,
+        );
+        // Attach new fonts to child HWNDs before dropping/deleting the previous HFONTs.
+        self.find_bar.update_font(new_ui_fonts.ui);
+        self.find_bar.apply_theme(self.palette.dark);
+        let old_editor_font = self.editor_font;
+        self.editor_font = new_editor_font;
         unsafe {
-            if !self.editor_font.is_null() {
-                DeleteObject(self.editor_font);
+            if !self.editor.is_null() {
+                SendMessageW(self.editor, WM_SETFONT, self.editor_font as WPARAM, 1);
+                apply_control_theme(self.editor, self.palette.dark);
+                self.apply_editor_margins();
+            }
+            if !old_editor_font.is_null() {
+                DeleteObject(old_editor_font);
             }
             if !self.editor_brush.is_null() {
                 DeleteObject(self.editor_brush);
@@ -200,22 +216,11 @@ impl AppState {
             if !self.surface_brush.is_null() {
                 DeleteObject(self.surface_brush);
             }
-            self.editor_font = create_editor_font(
-                &self.settings.font_name,
-                self.settings.font_size,
-                self.settings.zoom_percent,
-                dpi,
-            );
             self.editor_brush = CreateSolidBrush(self.palette.window_bg);
             self.surface_brush = CreateSolidBrush(self.palette.surface_bg);
-            if !self.editor.is_null() {
-                SendMessageW(self.editor, WM_SETFONT, self.editor_font as WPARAM, 1);
-                apply_control_theme(self.editor, self.palette.dark);
-                self.apply_editor_margins();
-            }
         }
-        self.find_bar.update_font(self.ui_fonts.ui);
-        self.find_bar.apply_theme(self.palette.dark);
+        self.ui_fonts = new_ui_fonts;
+        self.reader_fonts = new_reader_fonts;
     }
 
     fn create_editor(&mut self) {
