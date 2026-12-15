@@ -3,6 +3,9 @@
 use crate::core::reader::{
     spans_plain_text, Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document, OutlineEntry,
 };
+pub use crate::core::reader_structured::{
+    is_secret_key, mask_secret_value, parse_env_config_doc, parse_xml_markup_doc,
+};
 
 /// Parses JSON or JSONL into a validated badge + pretty-printed structured code block.
 pub fn parse_json_doc(text: &str) -> Document {
@@ -131,7 +134,7 @@ pub fn parse_csv_doc(text: &str, delimiter: char) -> Document {
         rows.push(cells);
     }
 
-    let alignments = col_numeric
+    let alignments: Vec<Align> = col_numeric
         .into_iter()
         .map(|is_num| {
             if is_num && !rows.is_empty() {
@@ -142,22 +145,46 @@ pub fn parse_csv_doc(text: &str, delimiter: char) -> Document {
         })
         .collect();
 
-    Document {
-        format,
-        blocks: vec![
-            DocBlock::Badge {
-                label: format.badge().to_owned(),
-                ok: true,
-                detail: format!("{} rows × {} columns", rows.len(), col_count),
-            },
-            DocBlock::Table {
-                headers,
-                alignments,
-                rows,
-                source_line: 1,
-            },
-        ],
+    let total_rows = rows.len();
+    let delim_label = if delimiter == '\t' {
+        "tab-delimited"
+    } else {
+        "comma-delimited"
+    };
+    let mut blocks = vec![DocBlock::Badge {
+        label: format.badge().to_owned(),
+        ok: true,
+        detail: format!("{total_rows} rows × {col_count} cols · {delim_label}"),
+    }];
+
+    const CSV_SECTION_SIZE: usize = 40;
+    if total_rows > CSV_SECTION_SIZE {
+        for (chunk_idx, chunk) in rows.chunks(CSV_SECTION_SIZE).enumerate() {
+            let start_row = chunk_idx * CSV_SECTION_SIZE + 1;
+            let end_row = start_row + chunk.len() - 1;
+            let source_line = start_row + 1; // +1 accounts for header line
+            blocks.push(DocBlock::Heading {
+                level: 2,
+                source_line,
+                spans: vec![DocSpan::plain(format!("Rows {start_row}–{end_row}"))],
+            });
+            blocks.push(DocBlock::Table {
+                headers: headers.clone(),
+                alignments: alignments.clone(),
+                rows: chunk.to_vec(),
+                source_line,
+            });
+        }
+    } else {
+        blocks.push(DocBlock::Table {
+            headers,
+            alignments,
+            rows,
+            source_line: 1,
+        });
     }
+
+    Document { format, blocks }
 }
 
 /// Parses RFC-4180 delimited records supporting quoted fields, embedded newlines, and `""` escapes.
@@ -215,30 +242,62 @@ pub fn parse_rfc4180(input: &str, delimiter: char) -> Vec<Vec<String>> {
     rows
 }
 
-/// Parses `.log` files into level-tagged `DocBlock::LogLine` blocks.
+/// Parses `.log` files into a top severity-summary `DocBlock::Badge` followed by
+/// level-tagged `DocBlock::LogLine` blocks.
 pub fn parse_log_doc(text: &str) -> Document {
-    let mut blocks = Vec::new();
+    let mut log_blocks = Vec::new();
+    let mut fatal_count: usize = 0;
+    let mut error_count: usize = 0;
+    let mut warn_count: usize = 0;
+    let mut info_count: usize = 0;
+    let mut debug_count: usize = 0;
+
     for (idx, line) in text.lines().enumerate() {
         let upper = line.to_ascii_uppercase();
         let level = if upper.contains("FATAL") || upper.contains("CRITICAL") {
+            fatal_count += 1;
             "FATAL"
         } else if upper.contains("ERROR") || upper.contains("[ERR]") {
+            error_count += 1;
             "ERROR"
         } else if upper.contains("WARN") {
+            warn_count += 1;
             "WARN"
         } else if upper.contains("INFO") {
+            info_count += 1;
             "INFO"
         } else if upper.contains("DEBUG") || upper.contains("TRACE") {
+            debug_count += 1;
             "DEBUG"
         } else {
             "TEXT"
         };
-        blocks.push(DocBlock::LogLine {
+        log_blocks.push(DocBlock::LogLine {
             level: level.to_owned(),
             text: line.to_owned(),
             source_line: idx + 1,
         });
     }
+
+    let mut parts: Vec<String> = Vec::new();
+    if fatal_count > 0 {
+        parts.push(format!("{fatal_count} FATAL"));
+    }
+    parts.push(format!("{error_count} ERROR"));
+    parts.push(format!("{warn_count} WARN"));
+    parts.push(format!("{info_count} INFO"));
+    if debug_count > 0 {
+        parts.push(format!("{debug_count} DEBUG"));
+    }
+
+    let mut blocks = Vec::with_capacity(log_blocks.len() + 1);
+    blocks.push(DocBlock::Badge {
+        label: DocFormat::Log.badge().to_owned(),
+        ok: fatal_count == 0 && error_count == 0,
+        detail: parts.join(" · "),
+    });
+    blocks.extend(log_blocks);
+
     Document {
         format: DocFormat::Log,
         blocks,
@@ -679,6 +738,60 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                                 title: trimmed.to_owned(),
                                 source_line: *source_line,
                             });
+                        }
+                    }
+                }
+            }
+        }
+        DocFormat::Log => {
+            const MAX_LOG_ERROR_OUTLINE: usize = 30;
+            for block in &doc.blocks {
+                if out.len() >= MAX_LOG_ERROR_OUTLINE {
+                    break;
+                }
+                if let DocBlock::LogLine {
+                    level,
+                    text,
+                    source_line,
+                } = block
+                {
+                    if level == "ERROR" || level == "FATAL" {
+                        let trimmed = text.trim();
+                        let snippet: String = if trimmed.chars().count() > 72 {
+                            let head: String = trimmed.chars().take(72).collect();
+                            format!("{head}…")
+                        } else {
+                            trimmed.to_owned()
+                        };
+                        out.push(OutlineEntry {
+                            level: if level == "FATAL" { 1 } else { 2 },
+                            title: format!("L{source_line} [{level}] {snippet}"),
+                            source_line: *source_line,
+                        });
+                    }
+                }
+            }
+        }
+        DocFormat::EnvConfig => {
+            for block in &doc.blocks {
+                if let DocBlock::Table {
+                    rows, source_line, ..
+                } = block
+                {
+                    for (row_idx, row) in rows.iter().enumerate() {
+                        if out.len() >= MAX_STRUCTURED_OUTLINE {
+                            break;
+                        }
+                        if let Some(first_cell) = row.first() {
+                            let key = spans_plain_text(first_cell);
+                            let trimmed = key.trim();
+                            if !trimmed.is_empty() {
+                                out.push(OutlineEntry {
+                                    level: 2,
+                                    title: trimmed.to_owned(),
+                                    source_line: source_line + row_idx,
+                                });
+                            }
                         }
                     }
                 }

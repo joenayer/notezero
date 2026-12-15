@@ -5,8 +5,8 @@
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::core::reader_formats::{
-    extract_structured_outline, parse_config_doc, parse_csv_doc, parse_diff_doc, parse_json_doc,
-    parse_log_doc,
+    extract_structured_outline, parse_config_doc, parse_csv_doc, parse_diff_doc,
+    parse_env_config_doc, parse_json_doc, parse_log_doc, parse_xml_markup_doc,
 };
 use crate::core::security::is_safe_link;
 
@@ -25,6 +25,8 @@ pub enum DocFormat {
     Diff,
     Yaml,
     Toml,
+    EnvConfig,
+    XmlMarkup,
     PlainText,
 }
 
@@ -39,6 +41,8 @@ impl DocFormat {
             Self::Diff => "DIFF",
             Self::Yaml => "YAML",
             Self::Toml => "TOML",
+            Self::EnvConfig => "ENV",
+            Self::XmlMarkup => "XML",
             Self::PlainText => "TXT",
         }
     }
@@ -193,7 +197,11 @@ pub struct OutlineEntry {
 pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
     if let Some(name) = filename {
         let lower = name.to_ascii_lowercase();
-        if let Some((_, ext)) = lower.rsplit_once('.') {
+        let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+        if base == ".env" || base.starts_with(".env.") {
+            return DocFormat::EnvConfig;
+        }
+        if let Some((_, ext)) = base.rsplit_once('.') {
             match ext {
                 "md" | "markdown" | "mdown" | "mkd" | "mdx" => return DocFormat::Markdown,
                 "json" | "jsonl" | "ndjson" => return DocFormat::Json,
@@ -203,6 +211,8 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
                 "diff" | "patch" => return DocFormat::Diff,
                 "yaml" | "yml" => return DocFormat::Yaml,
                 "toml" => return DocFormat::Toml,
+                "env" | "ini" | "conf" | "properties" | "cfg" => return DocFormat::EnvConfig,
+                "xml" | "svg" | "csproj" | "plist" | "html" | "htm" => return DocFormat::XmlMarkup,
                 _ => {}
             }
         }
@@ -215,6 +225,14 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
         || (trimmed.starts_with('[') && trimmed.ends_with(']'))
     {
         return DocFormat::Json;
+    }
+    if trimmed.starts_with("<?xml")
+        || trimmed.starts_with("<!DOCTYPE html")
+        || trimmed.starts_with("<!doctype html")
+        || trimmed.starts_with("<html")
+        || trimmed.starts_with("<svg")
+    {
+        return DocFormat::XmlMarkup;
     }
     if trimmed.starts_with("# ") || trimmed.starts_with("---\n") || trimmed.starts_with("---\r\n") {
         return DocFormat::Markdown;
@@ -233,6 +251,8 @@ pub fn parse_document(text: &str, filename: Option<&str>) -> Document {
         DocFormat::Diff => parse_diff_doc(text),
         DocFormat::Yaml => parse_config_doc(text, "yaml", DocFormat::Yaml),
         DocFormat::Toml => parse_config_doc(text, "toml", DocFormat::Toml),
+        DocFormat::EnvConfig => parse_env_config_doc(text),
+        DocFormat::XmlMarkup => parse_xml_markup_doc(text),
         DocFormat::PlainText => parse_plain_text(text),
     }
 }

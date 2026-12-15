@@ -7,6 +7,7 @@ pub mod file_watch;
 pub mod reader;
 pub mod reader_formats;
 pub mod reader_html;
+pub mod reader_structured;
 pub mod search;
 pub mod security;
 pub mod session;
