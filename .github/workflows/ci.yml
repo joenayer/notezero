@@ -36,6 +36,9 @@ jobs:
       - name: Run Clippy (-D warnings)
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Run Windows x64 Clippy (-D warnings)
+        run: cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+
       - name: Run unit & integration tests
         run: cargo test --all-targets
 
