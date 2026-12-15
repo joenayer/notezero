@@ -11,22 +11,23 @@ NoteZero is an ultra-lightweight, memory-safe **Rust + native Win32** replacemen
 
 ## Verified Windows 11 Benchmarks
 
-Measured live on Windows 11 x64 (`notezero.exe`, **707,072 bytes / 690.5 KB** stripped standalone binary):
+Measured live on Windows 11 x64 (`v0.1.0` `notezero.exe`, **715,776 bytes / 699.0 KB** stripped standalone binary):
 
 | Metric | Windows 11 Notepad | NoteZero (Rust + Win32) |
 | --- | --- | --- |
-| Deployed footprint | ~151 MB (MSIX + WinUI/XAML) | **690.5 KB** single standalone `.exe` |
-| Cold native startup | ~350–600 ms | **47.49 ms min / 52.81 ms avg** (5 runs) |
-| Idle memory | ~45–60 MB Private | **2.12 MB Private / 13.16 MB Working Set** |
-| Real Markdown doc (`Q1-Plan.md`) | ~50+ MB Private | **2.28 MB Private / 13.66 MB Working Set** |
+| Deployed footprint | ~151 MB (MSIX + WinUI/XAML) | **699.0 KB** single standalone `.exe` |
+| Native startup (`--benchmark-exit`) | ~350–600 ms | **56.20 ms min / 67.90 ms avg** (5 runs) |
+| Idle memory | ~45–60 MB Private | **2.13 MB Private / 13.19 MB Working Set** |
+| Real Markdown doc (`Q1-Plan.md`) | ~50+ MB Private | **2.29 MB Private / 13.66 MB Working Set** |
 | 14.5 MB large file | ~154.6 MB Private | **~44.4 MB Private** |
-| Core memory safety (`src/core/`) | C++ / WinRT | **100% Safe Rust (`0 unsafe`)** |
+| Core memory safety (`src/core/`) | C++ / WinRT | **100% Safe Rust (`0 unsafe`, 47 tests)** |
 | Telemetry & AI upsells | Built-in | **Zero** |
 
 ## Feature Highlights
 
-- **Pure Windows 11 Fluent (Light & Dark Mica)**: Hardware-native DWM Mica backdrop and rounded corners, `#FFFFFF` reading canvas, `#F3F5F9` Fluent chrome, `#F7F9FC` outline surface, `#0067C0` Fluent blue accents, soft blue GFM callouts, crisp zebra tables with automatic status pills (`DONE`, `IN PROGRESS`, `BLOCKED`, `DRAFT`, etc.), and ClearType Segoe UI typography.
+- **Pure Windows 11 Fluent (Light & Dark Mica)**: Hardware-native DWM Mica backdrop and rounded corners, `#FFFFFF` reading canvas, `#F3F5F9` Fluent chrome, `#F7F9FC` outline surface, `#0067C0` Fluent blue accents, soft blue GFM callouts, crisp zebra tables with automatic status pills (`DONE`, `IN PROGRESS`, `BLOCKED`, `DRAFT`, etc.), Per-Monitor V2 High-DPI font scaling, and ClearType Segoe UI typography.
 - **Collapsible Document Outline Sidebar (`Ctrl+Shift+O`)**: 210px native Win32 sidebar powered by a 100% safe-Rust extractor supporting Markdown `#`–`######` headings plus section/key anchors for JSON, YAML, TOML, Diff/Patch, and CSV/TSV. Click any item to jump across Reader, Split, and Source views with live active-item tracking.
+- **Interactive Task Checkboxes, Crash-Proof Session Journal & Live Agent Reload**: Click GFM task checkboxes directly in Reader View (preserving scroll & `\r\n`), recover open tabs and unsaved drafts via atomic FNV-1a-checksummed `NZS1` session journaling (`%LOCALAPPDATA%\NoteZero\sessions\session.nzs`), and auto-reload external AI-agent edits live with non-blocking dirty-conflict status notices.
 - **1-Click Copy Rich Text (`Ctrl+Shift+C`)**: Writes byte-exact Windows `CF_HTML` (Version:0.9) inline-styled HTML alongside a `CF_UNICODETEXT` plain-text fallback for clean pasting into Word, Outlook, Teams, Notion, and Google Docs.
 - **Multi-Format Reader View**: CommonMark + GFM (`pulldown-cmark`), GFM Callout Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), YAML frontmatter tables, JSON/JSONL validator & pretty-printer, RFC-4180 CSV/TSV tables with proportional column widths, `.log` level coloring, `.diff`/`.patch` hunks, YAML/TOML, clickable task checkboxes, LLM paste unescaper (`Ctrl+Shift+V`), and XSS-safe standalone HTML5 export (`Ctrl+E`).
 - **Full Windows 11 Notepad Parity**: Multi-tab bar, UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI, CRLF/LF/CR conversion, `.LOG` auto-timestamp, crash-safe atomic save (`MoveFileExW`), external file reload, inline Find & Replace, drag-and-drop, and `%APPDATA%\NoteZero\notezero.ini` persistence.
