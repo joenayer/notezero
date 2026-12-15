@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **Instant Large-File Open & Reader Viewport Culling (`src/win32/large_file.rs`, PR #13)**:
+  - Single-pass in-place ASCII CRLF→LF compaction & stats, zero-overhead Source-mode auto-routing (`> 256 KiB`), progressive 128 KiB initial / 512 KiB incremental `EDIT` hydration with tail-preserving `merge_hydrated_prefix`, capped 256 KiB Reader preview banner, and $O(\log B)$ Reader viewport culling.
+- **Full Markpad-Parity Core Engines (`src/core/diff_engine.rs`, `src/core/math.rs`, `src/core/mermaid.rs`, `src/core/session.rs`, PR #12)**:
+  - Pure safe-Rust unified diff engine (`compute_unified_diff`, `diff_document`), native Unicode TeX math renderer (`$...$` / `$$...$$`, literal currency `$19.99` safe), pure-Rust Mermaid diagram summary cards (zero Chromium/WebView2/CDN), and 500 ms `RecoveryScheduler`.
+- **Markpad-Parity Win32 UI (`src/win32/parity_features.rs`, `src/core/sync_scroll.rs`, PR #14)**:
+  - **Bidirectional Synchronized Split Scrolling** (`View → Sync Split Scroll` + Settings toggle) with `SyncScrollGuard` anti-jitter/anti-feedback lock.
+  - **500 ms Continuous Unsaved Scratchpad Recovery** via `TIMER_RECOVERY` + atomic `NZS1` journal writes (zero disk writes when idle, preserves unhydrated tails).
+  - **Idle-Debounced Automatic Saving** (`File → Auto-Save`, Settings toggle, status bar indicator) with conflict/modal guards and atomic writes.
+  - **Compare External Changes** (`File → Compare with Disk` + upgraded `Yes: Reload | No: Compare in Diff Tab | Cancel: Keep Local` external-conflict prompt).
+  - **Print / Save as PDF (`Ctrl+P`)** generating zero-CDN `@media print` HTML (`export_print_html`) with XSS-safe escaping, `.env` secret masking, and `PlainText` fallback.
+
 ## [0.2.1] - 2026-12-15
 
 ### Security
