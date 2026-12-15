@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+### Added
+- **Fluent 2 Per-Monitor DPI Chrome Rewrite**: full `LayoutMetrics::for_dpi(dpi)` scaling across tab bar, command bar, outline sidebar, find bar, status bar, and Reader View (`>= 32dp` ergonomic hit targets, `WM_DPICHANGED`, `WM_GETMINMAXINFO` 480×320dp floor, `EM_SETMARGINS` 16dp, cached per-DPI `UiFonts` & `ReaderFonts` with `Segoe UI Variable`, `Cascadia Mono`, and `Segoe Fluent Icons`).
+- **3-Layer Pure-Rust Design Tokens & Themes**: `System`, `Light Mica`, `Dark Mica`, and `Warm Paper` presets (`src/core/design_tokens.rs`) with WCAG-clamped Windows DWM system accent (`HKCU\...\DWM\AccentColor` `0xAABBGGRR`), live `WM_SETTINGCHANGE`/`WM_THEMECHANGED` listeners, and `--theme light|dark|paper|system` CLI flag.
+- **Dark-Mode-Aware Fluent 2 Command Bar**: replaced the classic white Win32 `HMENU` bar with an owner-drawn `36dp` Command Bar (`File`, `Edit`, `View`, `Encoding`, `Help` + Settings gear) opening dark-mode-aware native `TrackPopupMenuEx` popups (`uxtheme.dll` ordinals 135/136 & `DarkMode_Explorer` child controls).
+- **Native Multi-Resolution Fluent App Icon & PE Resources**: embedded `IDI_APP_ICON` (`assets/notezero.ico`) and `VERSIONINFO` (`assets/notezero.rc`) into `notezero.exe`, plus Windows 11 cold-start visual verification harness (`scripts/verify_visual_win11.ps1`).
+- **Guardrails Rules 7–9**: enforced design-token color purity, centralized Win32 font creation in `src/win32/theme.rs`, and zero raw unscaled chrome pixel constants (`scripts/verify_guardrails.py`).
+
+### Fixed
+- **Break-UI Hardening**: strict tab clipping with horizontal tab scroll & middle-truncated filenames, hiding `[MD]` badge on narrow tabs `< 120dp`, responsive compact FindBar labels, Status Bar `DT_END_ELLIPSIS` + singular/plural + thousands separators, auto-collapsing Outline (`720dp`/`880dp`), distinct H1–H6 outline indents, hard-clamped 10+ column tables, `…` overflow clipping on code/diff/badge lines, $O(\log L)$ binary-search `fit_prefix_chars`, muted centered empty-document state, unmodified caret `Ln, Col` tracking, and safe GDI `HFONT` detachment via `WM_SETFONT` before deleting previous fonts on DPI/theme rebuilds.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
