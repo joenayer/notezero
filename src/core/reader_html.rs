@@ -77,6 +77,67 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
     out
 }
 
+/// Exports a print-ready, self-contained HTML5 document with `@media print` styling,
+/// zero external CDN dependencies, a non-empty fallback for `PlainText` documents, and an
+/// automatic `window.print()` trigger on page load for native Print / Save as PDF workflows.
+pub fn export_print_html(doc: &Document, title: &str, raw_fallback: &str) -> String {
+    let palette = SemanticPalette::light_mica();
+    export_print_html_with_palette(doc, title, raw_fallback, &palette)
+}
+
+/// Exports a print-ready HTML5 document using an explicit `SemanticPalette`.
+pub fn export_print_html_with_palette(
+    doc: &Document,
+    title: &str,
+    raw_fallback: &str,
+    palette: &SemanticPalette,
+) -> String {
+    let mut html = export_html_with_palette(doc, title, palette);
+    let bg = palette.canvas_bg.to_css_hex();
+    let fg = palette.text_primary.to_css_hex();
+    let border = palette.divider.to_css_hex();
+    let code_bg = palette.code_bg.to_css_hex();
+
+    let print_css = format!(
+        "@page{{margin:16mm;}}\n\
+         .print-fallback{{font-family:'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0;}}\n\
+         @media print{{\n\
+         body{{background:{bg};color:{fg};-webkit-print-color-adjust:exact;print-color-adjust:exact;}}\n\
+         main{{max-width:none;padding:0;margin:0;}}\n\
+         h1,h2,h3,h4,h5,h6{{break-after:avoid;page-break-after:avoid;}}\n\
+         pre,blockquote,table,.alert{{break-inside:avoid;page-break-inside:avoid;}}\n\
+         pre{{background:{code_bg};border:1px solid {border};white-space:pre-wrap;word-break:break-word;}}\n\
+         a{{color:{fg};text-decoration:underline;}}\n\
+         }}\n"
+    );
+
+    if let Some(style_end) = html.find("</style>") {
+        html.insert_str(style_end, &print_css);
+    }
+
+    if doc.blocks.is_empty() {
+        let fallback_text = if raw_fallback.trim().is_empty() {
+            "(Empty document)"
+        } else {
+            raw_fallback
+        };
+        let fallback_block = format!(
+            "<pre class=\"print-fallback\">{}</pre>\n",
+            escape_html(fallback_text)
+        );
+        if let Some(main_end) = html.find("</main>") {
+            html.insert_str(main_end, &fallback_block);
+        }
+    }
+
+    let print_script =
+        "<script>window.addEventListener('load',function(){window.print();});</script>\n";
+    if let Some(body_end) = html.find("</body>") {
+        html.insert_str(body_end, print_script);
+    }
+    html
+}
+
 /// Formats a parsed `Document` as a Windows `CF_HTML` (Version:0.9) clipboard payload
 /// with exact UTF-8 byte offsets and inline-styled HTML so pasting into Word, Outlook,
 /// Teams, or Google Docs preserves Fluent formatting and CVE-2026-20841 link safety.

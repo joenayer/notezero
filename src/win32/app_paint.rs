@@ -29,6 +29,7 @@ use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::large_file::is_large_file;
 use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
 use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
+use crate::win32::parity_features::{mark_content_edited, sync_reader_to_editor};
 use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::{paint_reader_view, ReaderHit, ReaderPaintOpts};
 use crate::win32::tab_bar::{
@@ -194,6 +195,7 @@ impl AppState {
                 eol: tab.line_ending,
                 encoding: tab.encoding,
                 badge: tab.format.badge(),
+                auto_save: self.settings.auto_save,
                 notice: self
                     .status_notice
                     .as_ref()
@@ -246,6 +248,7 @@ impl AppState {
                 self.tab_mut()
                     .reader
                     .scroll_to_thumb_top(desired_top, (rr.bottom - rr.top).max(1));
+                sync_reader_to_editor(self);
                 self.invalidate();
             }
             return;
@@ -467,6 +470,7 @@ impl AppState {
                     r.scroll_to_thumb_top(y - half, (rr.bottom - rr.top).max(1));
                     r.scrollbar_dragging = true;
                     r.scrollbar_drag_offset = half;
+                    sync_reader_to_editor(self);
                     unsafe {
                         SetCapture(self.hwnd);
                     }
@@ -537,7 +541,7 @@ impl AppState {
                         }
                         tab.reparse(parse_now);
                         tab.reader.scroll_y = saved_scroll;
-                        self.session_dirty = true;
+                        mark_content_edited(self);
                         self.load_active_tab_into_editor();
                         self.invalidate();
                     }

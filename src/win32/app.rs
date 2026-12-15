@@ -47,6 +47,9 @@ use crate::win32::large_file::{
 };
 use crate::win32::menu::{build_accelerators, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
+use crate::win32::parity_features::{
+    mark_content_edited, ParityState, RECOVERY_POLL_MS, TIMER_RECOVERY,
+};
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::session_io::restore_session_tabs;
 use crate::win32::tab_bar::{visible_tab_slots, TabBarState};
@@ -57,7 +60,6 @@ use crate::win32::theme::{
 use crate::win32::{to_wide, LaunchOptions, IDC_EDITOR};
 
 pub(crate) const TIMER_FILE_WATCH: usize = 1;
-pub(crate) const TIMER_SESSION_FLUSH: usize = 2;
 pub(crate) const TIMER_CARET_SYNC: usize = 3;
 pub(crate) const TIMER_LARGE_EDIT_SYNC: usize = 4;
 pub(crate) const TIMER_HYDRATE_EDITOR: usize = 5;
@@ -166,6 +168,7 @@ pub(crate) struct AppState {
     pub(crate) split_ratio: f32,
     pub(crate) split_hover: bool,
     pub(crate) split_dragging: bool,
+    pub(crate) parity: ParityState,
 }
 
 impl AppState {
@@ -400,7 +403,7 @@ impl AppState {
         }
         tab.cursor_byte = utf16_offset_to_utf8_lf(&raw, start_u16 as usize);
         if changed {
-            self.session_dirty = true;
+            mark_content_edited(self);
         }
         unsafe {
             SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
@@ -462,7 +465,7 @@ impl AppState {
     pub(crate) fn refresh_menus(&self) {
         let t = self.tab();
         self.popup_menus
-            .sync_checks(&self.settings, t.encoding, t.line_ending);
+            .sync_checks(&self.settings, t.encoding, t.line_ending, t.path.is_some());
     }
 
     pub(crate) fn client_rect(&self) -> RECT {
@@ -673,6 +676,7 @@ impl AppState {
     pub(crate) fn set_reader_mode(&mut self, mode: ReaderMode) {
         self.sync_from_editor();
         self.settings.reader_mode = mode;
+        self.parity.sync_guard.reset();
         self.refresh_menus();
         self.layout_children();
         self.invalidate();
@@ -682,6 +686,7 @@ impl AppState {
         self.sync_from_editor();
         self.tabs.push(TabState::new_empty(&self.settings));
         self.active = self.tabs.len() - 1;
+        self.parity.sync_guard.reset();
         self.load_active_tab_into_editor();
         self.layout_children();
         self.invalidate();
@@ -693,6 +698,7 @@ impl AppState {
         }
         self.sync_from_editor();
         self.active = idx;
+        self.parity.sync_guard.reset();
         self.load_active_tab_into_editor();
         self.layout_children();
         self.invalidate();
@@ -833,6 +839,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         split_ratio: 0.5,
         split_hover: false,
         split_dragging: false,
+        parity: ParityState::default(),
     });
     if opts.files.iter().any(|p| {
         std::fs::metadata(p)
@@ -860,8 +867,8 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         DragAcceptFiles(hwnd, 1);
         SetTimer(hwnd, TIMER_FILE_WATCH, 2000, None);
-        SetTimer(hwnd, TIMER_SESSION_FLUSH, 5000, None);
-        SetTimer(hwnd, TIMER_CARET_SYNC, 200, None);
+        SetTimer(hwnd, TIMER_RECOVERY, RECOVERY_POLL_MS, None);
+        SetTimer(hwnd, TIMER_CARET_SYNC, 150, None);
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
     }

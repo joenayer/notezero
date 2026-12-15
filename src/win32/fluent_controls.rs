@@ -25,6 +25,8 @@ pub(crate) enum SettingsHit {
     ViewMode(ReaderMode),
     WordWrap,
     Outline,
+    SyncScroll,
+    AutoSave,
     FontDec,
     FontInc,
     ChooseFont,

@@ -15,8 +15,8 @@ use windows_sys::Win32::UI::Controls::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetTimer, EN_CHANGE, WM_CLEAR, WM_CLOSE,
-    WM_COPY, WM_CUT, WM_PASTE,
+    GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR,
+    WM_CLOSE, WM_COPY, WM_CUT, WM_PASTE,
 };
 
 use notezero::core::encoding::{
@@ -42,6 +42,10 @@ use crate::win32::dialogs::{
 use crate::win32::large_file::{
     fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
 };
+use crate::win32::parity_features::{
+    compare_active_tab_with_disk, mark_content_edited, print_active_tab, sync_editor_to_reader,
+    toggle_auto_save, toggle_sync_scroll,
+};
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::{
@@ -51,11 +55,12 @@ use crate::win32::{
     IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
     IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE,
     IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
-    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT,
-    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE,
-    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
-    IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
-    IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
+    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB,
+    IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
+    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
+    IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM,
+    IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
+    IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
     IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
     IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
@@ -208,6 +213,10 @@ impl AppState {
     }
 
     pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
+        if cmd_id == IDC_EDITOR && notify == EN_VSCROLL as u16 {
+            sync_editor_to_reader(self);
+            return;
+        }
         if cmd_id == IDC_EDITOR && notify == EN_CHANGE as u16 && !self.suppress_change {
             if is_large_file(self.tab().text.len())
                 && self.settings.reader_mode == ReaderMode::Source
@@ -218,7 +227,7 @@ impl AppState {
                     tab.dirty = true;
                     tab.editor_dirty = true;
                 }
-                self.session_dirty = true;
+                mark_content_edited(self);
                 unsafe {
                     SetTimer(self.hwnd, TIMER_LARGE_EDIT_SYNC, 400, None);
                 }
@@ -267,6 +276,9 @@ impl AppState {
                     }
                 }
             }
+            IDM_FILE_AUTO_SAVE => toggle_auto_save(self),
+            IDM_FILE_COMPARE_DISK => compare_active_tab_with_disk(self),
+            IDM_FILE_PRINT => print_active_tab(self),
             IDM_FILE_EXPORT_HTML => {
                 self.sync_from_editor();
                 let default_name = format!("{}.html", self.tab().title);
@@ -430,6 +442,7 @@ impl AppState {
                 self.invalidate();
             }
             IDM_VIEW_WORD_WRAP => self.toggle_word_wrap(),
+            IDM_VIEW_SYNC_SCROLL => toggle_sync_scroll(self),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
@@ -629,6 +642,7 @@ impl AppState {
 
         self.settings.reader_mode = target_mode;
         self.settings.add_recent(path);
+        self.parity.sync_guard.reset();
         self.session_dirty = true;
         self.load_active_tab_into_editor();
         self.layout_children();
