@@ -1,5 +1,5 @@
 /target/
 **/*.rs.bk
-*.rustypad.tmp
+*.notezero.tmp
 .DS_Store
 Thumbs.db

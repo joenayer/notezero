@@ -1,15 +1,49 @@
 # AGENTS.md — NoteZero Engineering Contract
 
-## Architecture
-- **`src/core/` (100% Safe Rust, ZERO `unsafe`)**: Encoding, CVE-2026-20841 link security, Unicode search/replace, 128-level undo/redo, INI settings, and the standardized `pulldown-cmark` + multi-format (JSON/CSV/TSV/Log/Diff/YAML/TOML) Reader View + XSS-safe HTML5 exporter.
-- **`src/win32/` (`#[cfg(windows)]` thin Win32 FFI)**: Native Windows 11 Notepad UI (owner-drawn double-buffered tab bar, inline Find & Replace bar, ClearType GDI Reader View, dark-mode owner-drawn status bar, DWM dark titlebar, crash-safe atomic save via `MoveFileExW`).
+NoteZero is a ~690 KB standalone **Rust + native Win32** replacement for Windows 11 Notepad.
+Keep every change minimal, deterministic, and verified before committing.
 
-## Enforced Guardrails (`python3 scripts/verify_guardrails.py`)
-1. **Zero `unsafe` in `src/core/`** — every core module must remain 100% safe Rust.
-2. **Zero `#[allow(...)]` clippy/lint suppressions** across all `.rs` files.
-3. **File size ceiling < 900 lines** for every `.rs` file.
-4. **Zero compiler or Clippy warnings** (`cargo clippy --all-targets -- -D warnings`).
-5. **Cross-compilation gate**: `cargo build --release --target x86_64-pc-windows-gnu` must succeed with 0 warnings.
+## Commands
 
-## Verification
-Run `make verify` before committing.
+```bash
+# Format, lint, unit/integration tests, and SDLC guardrails
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+python3 scripts/verify_guardrails.py
+
+# Windows x64 release cross-compile (requires gcc-mingw-w64-x86-64 + rustup target x86_64-pc-windows-gnu)
+cargo build --release --target x86_64-pc-windows-gnu
+
+# Run the complete local verification gate
+make verify
+```
+
+## Architecture Boundaries
+
+- **`src/core/` (100% Safe Rust, ZERO `unsafe`, OS-independent)**:
+  - `encoding.rs` — UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI decoding & encoding, CRLF/LF/CR conversion, `.LOG` detection, line/word/reading-time stats.
+  - `security.rs` — CVE-2026-20841 link sanitizer (`is_safe_link`) and HTML entity escaper (`escape_html`).
+  - `reader.rs`, `reader_formats.rs`, `reader_html.rs` — `pulldown-cmark` CommonMark + GFM parser, GFM Callout Alerts, YAML frontmatter, JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff/Patch, YAML/TOML, Document Outline extraction, LLM paste cleaner, XSS-safe standalone HTML5 export, and `CF_HTML` rich-text formatter.
+  - `search.rs`, `undo.rs`, `settings.rs` — Unicode find/replace, 128-level undo/redo stack, `%APPDATA%\NoteZero\notezero.ini` persistence.
+- **`src/win32/` (`#[cfg(windows)]` thin Win32/GDI/DWM FFI boundary)**:
+  - Native Windows 11 Fluent Light/Dark Mica UI, owner-drawn double-buffered tab bar, collapsible Document Outline sidebar, inline Find & Replace bar, ClearType GDI Reader View, status bar, clipboard (`CF_HTML` + `CF_UNICODETEXT`), and crash-safe atomic save (`MoveFileExW`).
+  - Keep business logic, parsing, and security validation in `src/core/` so it stays unit-testable on Linux CI without Windows.
+- **`tests/`**:
+  - Core unit & integration test suite (`tests/core_tests.rs`) plus real-world stress fixtures (`fixtures/demo.md`, `fixtures/worst_case.md`).
+
+## Hard Invariants (`scripts/verify_guardrails.py`)
+
+1. **Zero `unsafe` in `src/core/`** — all core modules must remain 100% safe Rust.
+2. **Zero `#[allow(...)]` / `#![allow(...)]` lint suppressions** in `src/` and `tests/`.
+3. **File-size ceiling `< 900` lines** for every `.rs` file in `src/` and `tests/`.
+4. **Zero stale brand leaks** across tracked code and docs (historical notes allowed only in `CHANGELOG.md`).
+5. **Package identity**: `Cargo.toml` `[package].name` must remain `"notezero"`.
+6. **CVE-2026-20841 test coverage**: link-guard tests exercising `is_safe_link` must remain present and passing; every link surface (Reader clicks, HTML5 export, `CF_HTML` copy) must validate through `is_safe_link`.
+7. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+
+## Workflow Hygiene
+
+- Use isolated git worktrees for parallel feature/chore branches.
+- Never commit unverified benchmark numbers or placeholder claims.
+- AI-authored commits and PRs must include `Model:` and `Harness:` trailers.

@@ -1,22 +1,53 @@
 #!/usr/bin/env python3
-"""NoteZero SDLC guardrails verifier.
+"""NoteZero SDLC & agentic-era guardrails verifier.
 
 Enforces:
-1. Zero `#[allow(...)]` suppressions in any `.rs` file under `src/` or `tests/`.
-2. Every `.rs` file under `src/` and `tests/` is strictly under 900 lines.
-3. Zero `unsafe` keyword usage anywhere inside `src/core/`.
+1. Zero `unsafe` keyword usage anywhere inside `src/core/`.
+2. Zero `#[allow(...)]` or `#![allow(...)]` lint suppressions in `src/` or `tests/`.
+3. Every `.rs` file under `src/` and `tests/` is strictly under 900 lines.
+4. Zero stale brand leaks in tracked code/docs (excluding `CHANGELOG.md` historical notes).
+5. `Cargo.toml` `[package]` name equals `notezero`.
+6. Presence of CVE-2026-20841 link-guard tests in `tests/`.
 """
 
 from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAX_LINES = 900
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
+PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
+
+# Constructed via concatenation so this script never triggers its own scan if inspected.
+STALE_BRANDS = (
+    "rusty" + "pad",
+    "ferrite" + "pad",
+    "read" + "pad",
+)
+STALE_BRAND_RE = re.compile("|".join(STALE_BRANDS), re.IGNORECASE)
+BRAND_SCAN_EXCLUDED = {
+    "CHANGELOG.md",
+    "scripts/verify_guardrails.py",
+}
+BINARY_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".webp",
+    ".pdf",
+    ".exe",
+    ".dll",
+    ".zip",
+    ".woff",
+    ".woff2",
+}
 
 
 def strip_comments_and_strings(code: str) -> str:
@@ -52,11 +83,95 @@ def strip_comments_and_strings(code: str) -> str:
     return "".join(out)
 
 
+def list_tracked_files() -> list[pathlib.Path]:
+    """Returns all git-tracked files, falling back to a workspace walk if git is unavailable."""
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+        )
+        raw = proc.stdout.decode("utf-8", errors="replace")
+        paths = [ROOT / p for p in raw.split("\0") if p]
+        return [p for p in paths if p.is_file()]
+    except (OSError, subprocess.CalledProcessError):
+        return sorted(
+            p
+            for p in ROOT.rglob("*")
+            if p.is_file() and ".git" not in p.parts and "target" not in p.parts
+        )
+
+
+def check_cargo_package_name(errors: list[str]) -> None:
+    cargo_toml = ROOT / "Cargo.toml"
+    if not cargo_toml.is_file():
+        errors.append("Cargo.toml: file missing")
+        return
+
+    in_package = False
+    found_name: str | None = None
+    for line in cargo_toml.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_package = stripped == "[package]"
+            continue
+        if in_package:
+            m = PACKAGE_NAME_RE.match(line)
+            if m:
+                found_name = m.group(1)
+                break
+
+    if found_name != "notezero":
+        errors.append(
+            f'Cargo.toml: [package].name is {found_name!r} (must be "notezero")'
+        )
+
+
+def check_cve_link_guard_tests(test_files: list[pathlib.Path], errors: list[str]) -> None:
+    has_cve_test = False
+    has_is_safe_link = False
+    for path in test_files:
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"fn\s+\w*cve_2026_20841\w*\s*\(", text, re.IGNORECASE):
+            has_cve_test = True
+        if "is_safe_link" in text:
+            has_is_safe_link = True
+
+    if not (has_cve_test and has_is_safe_link):
+        errors.append(
+            "tests/: missing CVE-2026-20841 link-guard test covering `is_safe_link`"
+        )
+
+
+def check_stale_brands(errors: list[str]) -> int:
+    tracked = list_tracked_files()
+    scanned = 0
+    for path in tracked:
+        rel_posix = path.relative_to(ROOT).as_posix()
+        if rel_posix in BRAND_SCAN_EXCLUDED:
+            continue
+        if path.suffix.lower() in BINARY_EXTENSIONS:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        scanned += 1
+        for idx, line in enumerate(text.splitlines(), start=1):
+            m = STALE_BRAND_RE.search(line)
+            if m:
+                errors.append(
+                    f"{rel_posix}:{idx}: stale brand reference {m.group(0)!r}"
+                )
+    return scanned
+
+
 def main() -> int:
     errors: list[str] = []
-    rs_files = sorted(
-        list((ROOT / "src").rglob("*.rs")) + list((ROOT / "tests").rglob("*.rs"))
-    )
+    src_files = sorted((ROOT / "src").rglob("*.rs"))
+    test_files = sorted((ROOT / "tests").rglob("*.rs"))
+    rs_files = src_files + test_files
     if not rs_files:
         print("FAIL: no .rs files found", file=sys.stderr)
         return 1
@@ -78,6 +193,10 @@ def main() -> int:
             if UNSAFE_RE.search(cleaned):
                 errors.append(f"{rel}: forbidden `unsafe` in src/core/")
 
+    check_cargo_package_name(errors)
+    check_cve_link_guard_tests(test_files, errors)
+    scanned_files = check_stale_brands(errors)
+
     if errors:
         print("GUARDRAILS FAILED:", file=sys.stderr)
         for err in errors:
@@ -85,8 +204,9 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS: {len(rs_files)} Rust files verified "
-        f"(0 #[allow(...)], all < {MAX_LINES} lines, 0 unsafe in src/core/)."
+        f"GUARDRAILS PASS: {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
+        f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present).'
     )
     return 0
 

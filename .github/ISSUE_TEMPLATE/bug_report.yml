@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a crash, rendering glitch, encoding issue, or unexpected behavior in NoteZero.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in NoteZero. Please provide enough detail to reproduce it cleanly.
+        For security vulnerabilities (including link-handling or XSS issues), please follow `SECURITY.md` instead of opening a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps (and sample Markdown/JSON/CSV/log snippet if relevant).
+      placeholder: |
+        1. Open NoteZero
+        2. Load file ...
+        3. Press ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NoteZero version / commit SHA
+      placeholder: "e.g. v0.1.0 or ab2981d"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version & display DPI
+      placeholder: "e.g. Windows 11 24H2 (26100), 150% scaling"
+    validations:
+      required: true
+  - type: dropdown
+    id: view_mode
+    attributes:
+      label: View mode
+      options:
+        - Reader View
+        - Split View
+        - Source View
+        - CLI (--export-html / flags)
+        - N/A
+    validations:
+      required: false
