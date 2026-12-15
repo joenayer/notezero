@@ -11,6 +11,10 @@ Enforces:
 7. Zero hardcoded CSS hex colors in `src/core/reader_html.rs` (all colors must come from
    `src/core/design_tokens.rs`) AND zero hardcoded `COLORREF`/`rgb(...)` in `src/win32/*.rs`
    outside `src/win32/theme.rs`.
+8. Zero hardcoded font families (`"Segoe UI"`, `"Consolas"`, `"Cascadia"`) or `CreateFontW(`
+   calls in `src/win32/*.rs` outside `src/win32/theme.rs`.
+9. Zero raw unscaled chrome pixel constants (`TAB_BAR_HEIGHT`, `OUTLINE_WIDTH`,
+   `STATUS_BAR_HEIGHT`, `ROW_HEIGHT`, `FIND_BAR_HEIGHT_`) defined in `src/win32/*.rs`.
 """
 
 from __future__ import annotations
@@ -27,6 +31,10 @@ UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
 CSS_HEX_COLOR_RE = re.compile(r"(?<![&\w])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")
 WIN32_RAW_COLOR_RE = re.compile(r"\brgb\s*\(|\bCOLORREF\b|0x00[0-9a-fA-F]{6}\b")
+WIN32_RAW_FONT_RE = re.compile(r'"Segoe UI"|"Consolas"|"Cascadia[^"]*"|\bCreateFontW\s*\(')
+WIN32_UNSCALED_CONST_RE = re.compile(
+    r"\b(?:pub(?:\([^)]*\))?\s+)?const\s+(?:TAB_BAR_HEIGHT|OUTLINE_WIDTH|STATUS_BAR_HEIGHT|ROW_HEIGHT|FIND_BAR_HEIGHT_\w*)\b"
+)
 
 # Constructed via concatenation so this script never triggers its own scan if inspected.
 STALE_BRANDS = (
@@ -170,13 +178,39 @@ def check_design_token_purity(errors: list[str]) -> None:
             rel = path.relative_to(ROOT)
             if rel.as_posix() == "src/win32/theme.rs":
                 continue
-            cleaned = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            cleaned = strip_comments_and_strings(text)
             for idx, line in enumerate(cleaned.splitlines(), start=1):
                 m = WIN32_RAW_COLOR_RE.search(line)
                 if m:
                     errors.append(
                         f"{rel.as_posix()}:{idx}: hardcoded Win32 color {m.group(0)!r} outside src/win32/theme.rs"
                     )
+
+
+def check_win32_fonts_and_dpi(errors: list[str]) -> None:
+    """Rules 8 & 9: Enforce centralized Win32 fonts in theme.rs and zero unscaled chrome constants."""
+    win32_dir = ROOT / "src" / "win32"
+    if not win32_dir.is_dir():
+        return
+    for path in sorted(win32_dir.rglob("*.rs")):
+        rel = path.relative_to(ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for idx, line in enumerate(text.splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            if rel != "src/win32/theme.rs":
+                mf = WIN32_RAW_FONT_RE.search(line)
+                if mf:
+                    errors.append(
+                        f"{rel}:{idx}: hardcoded font/CreateFontW {mf.group(0)!r} outside src/win32/theme.rs (Rule 8)"
+                    )
+            mc = WIN32_UNSCALED_CONST_RE.search(line)
+            if mc:
+                errors.append(
+                    f"{rel}:{idx}: raw unscaled chrome pixel constant {mc.group(0)!r} (Rule 9: use LayoutMetrics::for_dpi)"
+                )
 
 
 def check_stale_brands(errors: list[str]) -> int:
@@ -231,6 +265,7 @@ def main() -> int:
     check_cargo_package_name(errors)
     check_cve_link_guard_tests(test_files, errors)
     check_design_token_purity(errors)
+    check_win32_fonts_and_dpi(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -243,7 +278,7 @@ def main() -> int:
         f"GUARDRAILS PASS: {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
-        f"0 hardcoded colors outside design_tokens/theme)."
+        f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants)."
     )
     return 0
 

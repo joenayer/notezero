@@ -1,0 +1,287 @@
+//! Win32 window procedure (`wnd_proc`) dispatching DPI changes, live OS theme/accent
+//! updates, min window sizing, mouse/hover/wheel events, timers, and clean shutdown.
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    DeleteObject, InvalidateRect, ScreenToClient, SetBkColor, SetTextColor, HDC,
+};
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows_sys::Win32::UI::Shell::HDROP;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, KillTimer, PostQuitMessage,
+    SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO, WM_ACTIVATEAPP, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_THEMECHANGED, WM_TIMER,
+};
+
+use notezero::core::design_tokens::scale_dp;
+
+use crate::win32::app::{AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_SESSION_FLUSH};
+use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
+use crate::win32::file_watch::check_active_tab_external_change;
+use crate::win32::session_io::save_session_journal;
+
+pub(crate) unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut AppState;
+    if ptr.is_null() {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let state = unsafe { &mut *ptr };
+
+    match msg {
+        WM_GETMINMAXINFO => {
+            if lparam != 0 {
+                let mmi = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                mmi.ptMinTrackSize.x = state.metrics.min_window_w;
+                mmi.ptMinTrackSize.y = state.metrics.min_window_h;
+            }
+            0
+        }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam & 0xFFFF) as u32;
+            let suggested = if lparam != 0 {
+                Some(unsafe { *(lparam as *const RECT) })
+            } else {
+                None
+            };
+            state.handle_dpi_changed(new_dpi, suggested);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            let reload = if lparam == 0 {
+                true
+            } else {
+                let p = lparam as *const u16;
+                let mut len = 0usize;
+                while len < 64 && unsafe { *p.add(len) } != 0 {
+                    len += 1;
+                }
+                let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) });
+                s.eq_ignore_ascii_case("ImmersiveColorSet")
+            };
+            if reload {
+                state.refresh_theme_from_settings();
+            }
+            0
+        }
+        WM_THEMECHANGED => {
+            state.refresh_theme_from_settings();
+            0
+        }
+        WM_SIZE => {
+            state.layout_children();
+            state.invalidate();
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            state.handle_paint();
+            0
+        }
+        WM_COMMAND => {
+            let cmd_id = wparam & 0xFFFF;
+            let notify = ((wparam >> 16) & 0xFFFF) as u16;
+            state.handle_command(cmd_id, notify);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            state.handle_mouse_move(x, y);
+            0
+        }
+        WM_MOUSELEAVE => {
+            state.handle_mouse_leave();
+            0
+        }
+        WM_SETCURSOR => {
+            if state.handle_set_cursor(lparam) {
+                return 1;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            state.handle_mouse_down(x, y);
+            0
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            state.handle_mouse_up(x, y);
+            0
+        }
+        WM_MOUSEWHEEL => {
+            handle_mouse_wheel(hwnd, state, wparam, lparam);
+            0
+        }
+        WM_KEYDOWN => {
+            if wparam as u16 == VK_ESCAPE && state.find_bar.visible {
+                state.find_bar.close();
+                state.layout_children();
+                state.invalidate();
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc = wparam as HDC;
+            unsafe {
+                SetTextColor(hdc, state.palette.text_primary);
+                SetBkColor(hdc, state.palette.window_bg);
+            }
+            state.editor_brush as LRESULT
+        }
+        WM_CTLCOLORSTATIC => {
+            let hdc = wparam as HDC;
+            let child = lparam as HWND;
+            if state.find_bar.is_child_control(child) {
+                unsafe {
+                    SetTextColor(hdc, state.palette.text_primary);
+                    SetBkColor(hdc, state.palette.surface_bg);
+                }
+                return state.surface_brush as LRESULT;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_DROPFILES => {
+            state.handle_drop_files(wparam as HDROP);
+            0
+        }
+        WM_TIMER => {
+            if wparam == TIMER_FILE_WATCH {
+                check_active_tab_external_change(state);
+            } else if wparam == TIMER_SESSION_FLUSH && state.session_dirty {
+                state.sync_from_editor();
+                save_session_journal(state);
+                state.session_dirty = false;
+            } else if wparam == TIMER_CARET_SYNC && state.poll_editor_caret() {
+                if let Some(sb_r) = state.status_bar_rect() {
+                    unsafe {
+                        InvalidateRect(hwnd, &sb_r, 0);
+                    }
+                }
+            }
+            0
+        }
+        WM_ACTIVATEAPP => {
+            if wparam != 0 {
+                check_active_tab_external_change(state);
+            } else if state.session_dirty {
+                state.sync_from_editor();
+                save_session_journal(state);
+                state.session_dirty = false;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CLOSE => {
+            handle_close(hwnd, state);
+            0
+        }
+        WM_DESTROY => {
+            unsafe {
+                KillTimer(hwnd, TIMER_FILE_WATCH);
+                KillTimer(hwnd, TIMER_SESSION_FLUSH);
+                KillTimer(hwnd, TIMER_CARET_SYNC);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                let boxed = Box::from_raw(ptr);
+                if !boxed.editor_font.is_null() {
+                    DeleteObject(boxed.editor_font);
+                }
+                if !boxed.editor_brush.is_null() {
+                    DeleteObject(boxed.editor_brush);
+                }
+                if !boxed.surface_brush.is_null() {
+                    DeleteObject(boxed.surface_brush);
+                }
+                PostQuitMessage(0);
+            }
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: LPARAM) {
+    let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
+    let step = -(delta / 120) * scale_dp(60, state.dpi);
+    let mut pt = POINT {
+        x: (lparam & 0xFFFF) as i16 as i32,
+        y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+    };
+    unsafe {
+        ScreenToClient(hwnd, &mut pt);
+    }
+    let tr = state.tab_bar_rect();
+    if pt.x >= tr.left && pt.x < tr.right && pt.y >= tr.top && pt.y < tr.bottom {
+        let dir = if delta > 0 { -1 } else { 1 };
+        let count = state.tabs.len();
+        state.tab_bar.scroll_by(dir, count);
+        state.invalidate();
+        return;
+    }
+    if let Some(or) = state.outline_rect() {
+        if pt.x >= or.left && pt.x < or.right && pt.y >= or.top && pt.y < or.bottom {
+            let metrics = state.metrics;
+            state
+                .outline_bar
+                .scroll_by(step / 2, (or.bottom - or.top).max(1), &metrics);
+            state.invalidate();
+            return;
+        }
+    }
+    if let Some(rr) = state.reader_rect() {
+        let vh = (rr.bottom - rr.top).max(1);
+        state.tab_mut().reader.scroll_by(step, vh);
+        state.invalidate();
+    }
+}
+
+fn handle_close(hwnd: HWND, state: &mut AppState) {
+    state.sync_from_editor();
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].dirty {
+            match prompt_save_changes(hwnd, &state.tabs[i].title) {
+                SaveChoice::Save => {
+                    if !state.save_tab(i, false) {
+                        return;
+                    }
+                }
+                SaveChoice::Cancel => return,
+                SaveChoice::DontSave => {
+                    state.tabs[i].dirty = false;
+                    if state.tabs[i].path.is_none() {
+                        state.tabs[i].text.clear();
+                    }
+                }
+            }
+        }
+    }
+    save_session_journal(state);
+    let mut wr = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    unsafe {
+        if GetWindowRect(hwnd, &mut wr) != 0 {
+            state.settings.window_x = wr.left;
+            state.settings.window_y = wr.top;
+            state.settings.window_w = (wr.right - wr.left).max(state.metrics.min_window_w);
+            state.settings.window_h = (wr.bottom - wr.top).max(state.metrics.min_window_h);
+        }
+    }
+    save_settings(&state.settings);
+    unsafe {
+        DestroyWindow(hwnd);
+    }
+}

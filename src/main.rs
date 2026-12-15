@@ -9,6 +9,8 @@ use std::process::ExitCode;
 
 use notezero::core::encoding::{decode_bytes, Encoding};
 use notezero::core::reader::{export_html, parse_document};
+#[cfg(windows)]
+use notezero::core::settings::ThemeMode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -78,7 +80,9 @@ fn try_run_cli(args: &[String]) -> Option<ExitCode> {
 #[cfg(windows)]
 fn parse_win_launch_options(args: &[String]) -> win32::LaunchOptions {
     let mut opts = win32::LaunchOptions::default();
-    for arg in args {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
         let upper = arg.to_ascii_uppercase();
         if upper == "/A" {
             opts.force_encoding = Some(Encoding::Ansi);
@@ -86,9 +90,17 @@ fn parse_win_launch_options(args: &[String]) -> win32::LaunchOptions {
             opts.force_encoding = Some(Encoding::Utf16Le);
         } else if arg == "--benchmark-exit" {
             opts.benchmark_exit = true;
+        } else if arg == "--theme" {
+            if let Some(val) = args.get(i + 1) {
+                opts.theme_override = Some(ThemeMode::from_config(val));
+                i += 1;
+            }
+        } else if let Some(val) = arg.strip_prefix("--theme=") {
+            opts.theme_override = Some(ThemeMode::from_config(val));
         } else if !arg.starts_with('-') {
             opts.files.push(arg.clone());
         }
+        i += 1;
     }
     opts
 }

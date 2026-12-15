@@ -1,7 +1,9 @@
 //! Native Win32 GUI layer for NoteZero (thin `unsafe` FFI wrapper over `windows-sys`).
 
 pub mod app;
+pub mod app_events;
 pub mod app_paint;
+pub mod command_bar;
 pub mod commands;
 pub mod dialogs;
 pub mod file_watch;
@@ -9,12 +11,14 @@ pub mod find_bar;
 pub mod menu;
 pub mod outline_bar;
 pub mod reader_state;
+pub mod reader_tables;
 pub mod reader_view;
 pub mod session_io;
 pub mod tab_bar;
 pub mod theme;
 
 use notezero::core::encoding::Encoding;
+use notezero::core::settings::ThemeMode;
 
 // Menu & Accelerator Command IDs
 pub const IDM_FILE_NEW_TAB: usize = 1001;
@@ -59,6 +63,9 @@ pub const IDM_VIEW_THEME_DARK: usize = 3011;
 pub const IDM_VIEW_OUTLINE: usize = 3012;
 pub const IDM_VIEW_NEXT_TAB: usize = 3013;
 pub const IDM_VIEW_PREV_TAB: usize = 3014;
+pub const IDM_VIEW_THEME_PAPER: usize = 3015;
+pub const IDM_VIEW_ACCENT_SYSTEM: usize = 3016;
+pub const IDM_VIEW_ACCENT_PRESET: usize = 3017;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;
@@ -91,6 +98,7 @@ pub struct LaunchOptions {
     pub files: Vec<String>,
     pub force_encoding: Option<Encoding>,
     pub benchmark_exit: bool,
+    pub theme_override: Option<ThemeMode>,
 }
 
 /// Converts a Rust `&str` to a NUL-terminated UTF-16 vector for Win32 `*W` APIs.
