@@ -88,6 +88,10 @@ pub struct Settings {
     pub word_wrap: bool,
     pub status_bar: bool,
     pub show_outline: bool,
+    pub auto_save: bool,
+    pub auto_save_delay_ms: u32,
+    pub sync_scroll: bool,
+    pub scratchpad_recovery_ms: u32,
     pub theme: ThemeMode,
     pub accent_mode: AccentMode,
     pub reader_mode: ReaderMode,
@@ -109,6 +113,10 @@ impl Default for Settings {
             word_wrap: true,
             status_bar: true,
             show_outline: true,
+            auto_save: false,
+            auto_save_delay_ms: 1000,
+            sync_scroll: true,
+            scratchpad_recovery_ms: 500,
             theme: ThemeMode::System,
             accent_mode: AccentMode::System,
             reader_mode: ReaderMode::Reader,
@@ -163,6 +171,18 @@ impl Settings {
                 "word_wrap" => s.word_wrap = parse_bool(val, s.word_wrap),
                 "status_bar" => s.status_bar = parse_bool(val, s.status_bar),
                 "show_outline" => s.show_outline = parse_bool(val, s.show_outline),
+                "auto_save" => s.auto_save = parse_bool(val, s.auto_save),
+                "auto_save_delay_ms" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        s.auto_save_delay_ms = n.clamp(250, 60_000);
+                    }
+                }
+                "sync_scroll" => s.sync_scroll = parse_bool(val, s.sync_scroll),
+                "scratchpad_recovery_ms" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        s.scratchpad_recovery_ms = n.clamp(100, 30_000);
+                    }
+                }
                 "theme" => s.theme = ThemeMode::from_config(val),
                 "accent_mode" => s.accent_mode = AccentMode::from_config(val),
                 "reader_mode" => s.reader_mode = ReaderMode::from_config(val),
@@ -210,6 +230,16 @@ impl Settings {
         out.push_str(&format!("word_wrap={}\n", self.word_wrap));
         out.push_str(&format!("status_bar={}\n", self.status_bar));
         out.push_str(&format!("show_outline={}\n", self.show_outline));
+        out.push_str(&format!("auto_save={}\n", self.auto_save));
+        out.push_str(&format!(
+            "auto_save_delay_ms={}\n",
+            self.auto_save_delay_ms.clamp(250, 60_000)
+        ));
+        out.push_str(&format!("sync_scroll={}\n", self.sync_scroll));
+        out.push_str(&format!(
+            "scratchpad_recovery_ms={}\n",
+            self.scratchpad_recovery_ms.clamp(100, 30_000)
+        ));
         out.push_str(&format!("theme={}\n", self.theme.to_config()));
         out.push_str(&format!("accent_mode={}\n", self.accent_mode.to_config()));
         out.push_str(&format!("reader_mode={}\n", self.reader_mode.to_config()));
