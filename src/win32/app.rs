@@ -4,10 +4,10 @@
 
 use std::time::SystemTime;
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HBRUSH, HDC,
-    HFONT, InvalidateRect, PAINTSTRUCT, SetBkColor, SetTextColor, UpdateWindow,
+    HFONT, InvalidateRect, PAINTSTRUCT, ScreenToClient, SetBkColor, SetTextColor, UpdateWindow,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{EM_GETMODIFY, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY};
@@ -15,9 +15,7 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use windows_sys::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, HDROP, ShellExecuteW,
-};
+use windows_sys::Win32::UI::Shell::{DragAcceptFiles, HDROP, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyAcceleratorTable, DestroyWindow,
     DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA,
@@ -34,7 +32,9 @@ use rustypad::core::encoding::{
     Encoding, LineEnding, TextStats, compute_stats, convert_line_ending, cursor_line_col,
     to_utf16_crlf_nul,
 };
-use rustypad::core::reader::{DocFormat, Document, detect_format, parse_document, toggle_task_line};
+use rustypad::core::reader::{
+    DocFormat, Document, extract_outline, toggle_task_line,
+};
 use rustypad::core::security::is_safe_link;
 use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
 use rustypad::core::undo::UndoStack;
@@ -46,10 +46,11 @@ use crate::win32::menu::{
     STATUS_BAR_HEIGHT, StatusInfo, build_accelerators, build_menu_bar, paint_status_bar,
     sync_menu_checks,
 };
+use crate::win32::outline_bar::{OUTLINE_WIDTH, OutlineBarState, paint_outline_bar};
 use crate::win32::reader_view::{ReaderHit, ReaderViewState, paint_reader_view};
 use crate::win32::tab_bar::{TAB_BAR_HEIGHT, TabHit, TabSummary, hit_test_tab_bar, paint_tab_bar};
 use crate::win32::theme::{Palette, apply_dark_titlebar};
-use crate::win32::{IDC_EDITOR, LaunchOptions, from_wide, to_wide};
+use crate::win32::{IDC_EDITOR, LaunchOptions, to_wide};
 
 /// Files larger than 1 MiB auto-disable Win32 `EDIT` word wrap (avoiding $O(N^2)$ layout
 /// freezes) and skip duplicating full-buffer `UndoStack` snapshots.
@@ -89,25 +90,6 @@ impl TabState {
             cursor_byte: 0,
         }
     }
-
-    pub(crate) fn reparse(&mut self, parse_now: bool) {
-        self.format = detect_format(self.path.as_deref(), &self.text);
-        self.stats = compute_stats(&self.text);
-        if parse_now {
-            self.doc = Some(parse_document(&self.text, self.path.as_deref()));
-        } else {
-            self.doc = None;
-        }
-    }
-
-    pub(crate) fn ensure_doc(&mut self) -> &Document {
-        if self.doc.is_none() {
-            let parsed = parse_document(&self.text, self.path.as_deref());
-            self.format = parsed.format;
-            self.doc = Some(parsed);
-        }
-        self.doc.as_ref().expect("doc just populated")
-    }
 }
 
 pub(crate) struct AppState {
@@ -124,6 +106,8 @@ pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
     pub(crate) active: usize,
     pub(crate) find_bar: FindBar,
+    pub(crate) outline_bar: OutlineBarState,
+    pub(crate) status_notice: Option<String>,
     pub(crate) suppress_change: bool,
 }
 
@@ -320,8 +304,36 @@ impl AppState {
         }
     }
 
-    fn reader_rect(&self) -> Option<RECT> {
+    pub(crate) fn outline_rect(&self) -> Option<RECT> {
         let area = self.content_rect();
+        if !self.settings.show_outline || (area.right - area.left) < 460 {
+            return None;
+        }
+        Some(RECT {
+            left: area.left,
+            top: area.top,
+            right: area.left + OUTLINE_WIDTH,
+            bottom: area.bottom,
+        })
+    }
+
+    fn main_pane_rect(&self) -> RECT {
+        let area = self.content_rect();
+        let left = if self.outline_rect().is_some() {
+            area.left + OUTLINE_WIDTH
+        } else {
+            area.left
+        };
+        RECT {
+            left,
+            top: area.top,
+            right: area.right,
+            bottom: area.bottom,
+        }
+    }
+
+    pub(crate) fn reader_rect(&self) -> Option<RECT> {
+        let area = self.main_pane_rect();
         match self.settings.reader_mode {
             ReaderMode::Source => None,
             ReaderMode::Reader => Some(area),
@@ -347,7 +359,7 @@ impl AppState {
                 bottom: TAB_BAR_HEIGHT + self.find_bar.height(),
             });
         }
-        let area = self.content_rect();
+        let area = self.main_pane_rect();
         let h = (area.bottom - area.top).max(1);
         let w = (area.right - area.left).max(1);
         unsafe {
@@ -438,6 +450,7 @@ impl AppState {
             },
             &tab_summaries,
             self.settings.reader_mode,
+            self.settings.show_outline,
             &self.palette,
         );
 
@@ -468,6 +481,29 @@ impl AppState {
             }
         }
 
+        if let Some(or) = self.outline_rect() {
+            let palette = self.palette;
+            let mode = self.settings.reader_mode;
+            let (entries, active_line) = {
+                let tab = &mut self.tabs[self.active];
+                let entries = extract_outline(tab.ensure_doc());
+                let active_ln = if mode == ReaderMode::Source {
+                    cursor_line_col(&tab.text, tab.cursor_byte).0
+                } else {
+                    tab.reader.active_outline_line(&entries)
+                };
+                (entries, active_ln)
+            };
+            paint_outline_bar(
+                hdc,
+                or,
+                &entries,
+                active_line,
+                &mut self.outline_bar,
+                &palette,
+            );
+        }
+
         if self.settings.status_bar {
             let sb_r = RECT {
                 left: cr.left,
@@ -485,6 +521,7 @@ impl AppState {
                 eol: tab.line_ending,
                 encoding: tab.encoding,
                 badge: tab.format.badge(),
+                notice: self.status_notice.as_deref(),
             };
             paint_status_bar(hdc, sb_r, &self.palette, &info);
         }
@@ -495,6 +532,7 @@ impl AppState {
     }
 
     fn handle_click(&mut self, x: i32, y: i32) {
+        self.status_notice = None;
         let cr = self.client_rect();
         let tab_rect = RECT {
             left: cr.left,
@@ -503,6 +541,14 @@ impl AppState {
             bottom: TAB_BAR_HEIGHT,
         };
         match hit_test_tab_bar(tab_rect, self.tabs.len(), x, y) {
+            TabHit::ToggleOutline => {
+                self.toggle_outline();
+                return;
+            }
+            TabHit::CopyRichText => {
+                self.copy_rich_text();
+                return;
+            }
             TabHit::SelectTab(i) => {
                 self.select_tab(i);
                 return;
@@ -520,6 +566,11 @@ impl AppState {
                 return;
             }
             TabHit::None => {}
+        }
+
+        if let Some(line) = self.outline_bar.hit_test(x, y) {
+            self.jump_to_source_line(line);
+            return;
         }
 
         if let Some(hit) = self.tab().reader.hit_test(x, y) {
@@ -555,24 +606,6 @@ impl AppState {
                     }
                 }
             }
-        }
-    }
-
-    fn handle_drop_files(&mut self, hdrop: HDROP) {
-        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0) };
-        for i in 0..count {
-            let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) };
-            if len > 0 {
-                let mut buf = vec![0u16; (len + 1) as usize];
-                unsafe {
-                    DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
-                }
-                let path = from_wide(&buf);
-                self.open_file(&path, None);
-            }
-        }
-        unsafe {
-            DragFinish(hdrop);
         }
     }
 }
@@ -645,6 +678,8 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         tabs: vec![initial_tab],
         active: 0,
         find_bar,
+        outline_bar: OutlineBarState::default(),
+        status_notice: None,
         suppress_change: false,
     });
     state.rebuild_fonts_and_brushes();
@@ -721,9 +756,23 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
+            let step = -(delta / 120) * 60;
+            let mut pt = POINT {
+                x: (lparam & 0xFFFF) as i16 as i32,
+                y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+            };
+            unsafe {
+                ScreenToClient(hwnd, &mut pt);
+            }
+            if let Some(or) = state.outline_rect() {
+                if pt.x >= or.left && pt.x < or.right && pt.y >= or.top && pt.y < or.bottom {
+                    state.outline_bar.scroll_by(step / 2, (or.bottom - or.top).max(1));
+                    state.invalidate();
+                    return 0;
+                }
+            }
             if let Some(rr) = state.reader_rect() {
                 let vh = (rr.bottom - rr.top).max(1);
-                let step = -(delta / 120) * 60;
                 state.tab_mut().reader.scroll_by(step, vh);
                 state.invalidate();
             }

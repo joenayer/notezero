@@ -1,6 +1,8 @@
 //! Multi-format auto-reader parsers for JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff, and YAML/TOML.
 
-use crate::core::reader::{Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document};
+use crate::core::reader::{
+    Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document, OutlineEntry, spans_plain_text,
+};
 
 /// Parses JSON or JSONL into a validated badge + pretty-printed structured code block.
 pub fn parse_json_doc(text: &str) -> Document {
@@ -525,4 +527,145 @@ fn parse_and_format_json(input: &str) -> Result<String, String> {
         return Err(format!("Trailing characters at byte {}", parser.pos));
     }
     Ok(out)
+}
+
+const MAX_STRUCTURED_OUTLINE: usize = 120;
+
+/// Extracts section/key anchors for structured non-Markdown formats (JSON, YAML, TOML,
+/// Diff, and CSV/TSV) so the collapsible Document Outline sidebar works across formats.
+pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEntry>) {
+    match doc.format {
+        DocFormat::Diff => {
+            for block in &doc.blocks {
+                if out.len() >= MAX_STRUCTURED_OUTLINE {
+                    break;
+                }
+                if let DocBlock::DiffLine {
+                    kind,
+                    text,
+                    source_line,
+                } = block
+                {
+                    if *kind == DiffLineKind::Header {
+                        if let Some(rest) = text.strip_prefix("+++ b/") {
+                            out.push(OutlineEntry {
+                                level: 1,
+                                title: rest.trim().to_owned(),
+                                source_line: *source_line,
+                            });
+                        } else if let Some(rest) = text.strip_prefix("diff --git ") {
+                            let label = rest.split_whitespace().last().unwrap_or(rest);
+                            let label = label.strip_prefix("b/").unwrap_or(label);
+                            out.push(OutlineEntry {
+                                level: 1,
+                                title: label.to_owned(),
+                                source_line: *source_line,
+                            });
+                        }
+                    } else if *kind == DiffLineKind::Hunk {
+                        out.push(OutlineEntry {
+                            level: 2,
+                            title: text.trim().to_owned(),
+                            source_line: *source_line,
+                        });
+                    }
+                }
+            }
+        }
+        DocFormat::Json => {
+            for block in &doc.blocks {
+                if let DocBlock::CodeBlock { code, .. } = block {
+                    for (idx, line) in code.lines().enumerate() {
+                        if out.len() >= MAX_STRUCTURED_OUTLINE {
+                            break;
+                        }
+                        if let Some(rest) = line.strip_prefix("  \"") {
+                            if let Some((key, _)) = rest.split_once("\":") {
+                                out.push(OutlineEntry {
+                                    level: 1,
+                                    title: key.to_owned(),
+                                    source_line: idx + 1,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        DocFormat::Toml => {
+            for block in &doc.blocks {
+                if let DocBlock::CodeBlock { code, .. } = block {
+                    for (idx, line) in code.lines().enumerate() {
+                        if out.len() >= MAX_STRUCTURED_OUTLINE {
+                            break;
+                        }
+                        let trimmed = line.trim();
+                        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                            let is_array = trimmed.starts_with("[[") && trimmed.ends_with("]]");
+                            let inner = trimmed.trim_matches(['[', ']']).trim();
+                            if !inner.is_empty() {
+                                let level = if is_array || inner.contains('.') { 2 } else { 1 };
+                                out.push(OutlineEntry {
+                                    level,
+                                    title: inner.to_owned(),
+                                    source_line: idx + 1,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        DocFormat::Yaml => {
+            for block in &doc.blocks {
+                if let DocBlock::CodeBlock { code, .. } = block {
+                    for (idx, line) in code.lines().enumerate() {
+                        if out.len() >= MAX_STRUCTURED_OUTLINE {
+                            break;
+                        }
+                        if line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#') {
+                            continue;
+                        }
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() || trimmed == "---" || trimmed == "..." {
+                            continue;
+                        }
+                        if let Some((key, _)) = trimmed.split_once(':') {
+                            let k = key.trim().trim_matches(['"', '\'']);
+                            if !k.is_empty() {
+                                out.push(OutlineEntry {
+                                    level: 1,
+                                    title: k.to_owned(),
+                                    source_line: idx + 1,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        DocFormat::Csv | DocFormat::Tsv => {
+            for block in &doc.blocks {
+                if let DocBlock::Table {
+                    headers,
+                    source_line,
+                    ..
+                } = block
+                {
+                    for cell in headers.iter().take(MAX_STRUCTURED_OUTLINE) {
+                        let col = spans_plain_text(cell);
+                        let trimmed = col.trim();
+                        if !trimmed.is_empty() {
+                            out.push(OutlineEntry {
+                                level: 1,
+                                title: trimmed.to_owned(),
+                                source_line: *source_line,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }

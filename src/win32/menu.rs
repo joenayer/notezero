@@ -20,13 +20,13 @@ use rustypad::core::encoding::{Encoding, LineEnding, TextStats};
 use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
 use crate::win32::theme::Palette;
 use crate::win32::{
-    IDM_EDIT_COPY, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT,
-    IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
-    IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE,
-    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_ENC_UTF16_BE,
-    IDM_ENC_UTF16_LE, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT,
-    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE,
-    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER,
+    IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND,
+    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE,
+    IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
+    IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM,
+    IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB,
+    IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN,
+    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER,
     IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
     IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
     IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
@@ -72,6 +72,11 @@ pub fn build_menu_bar() -> HMENU {
         add_sep(edit_menu);
         add_item(edit_menu, IDM_EDIT_CUT, "Cu&t\tCtrl+X");
         add_item(edit_menu, IDM_EDIT_COPY, "&Copy\tCtrl+C");
+        add_item(
+            edit_menu,
+            IDM_EDIT_COPY_RICH,
+            "Copy &Rich Text\tCtrl+Shift+C",
+        );
         add_item(edit_menu, IDM_EDIT_PASTE, "&Paste\tCtrl+V");
         add_item(
             edit_menu,
@@ -96,7 +101,12 @@ pub fn build_menu_bar() -> HMENU {
         add_item(view_menu, IDM_VIEW_MODE_READER, "&Reader View\tCtrl+Shift+M");
         add_item(view_menu, IDM_VIEW_MODE_SPLIT, "S&plit View");
         add_item(view_menu, IDM_VIEW_MODE_SOURCE, "&Source View");
-        add_item(view_menu, IDM_VIEW_OUTLINE, "Document &Outline...\tCtrl+Shift+O");
+        add_item(view_menu, IDM_VIEW_OUTLINE, "Document &Outline\tCtrl+Shift+O");
+        add_item(
+            view_menu,
+            IDM_EDIT_COPY_RICH,
+            "Copy &Rich Text\tCtrl+Shift+C",
+        );
         add_sep(view_menu);
         add_item(view_menu, IDM_VIEW_ZOOM_IN, "Zoom &in\tCtrl++");
         add_item(view_menu, IDM_VIEW_ZOOM_OUT, "Zoom &out\tCtrl+-");
@@ -157,6 +167,7 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL, b'W' as u16, IDM_FILE_CLOSE_TAB),
         mk(FCONTROL, b'Z' as u16, IDM_EDIT_UNDO),
         mk(FCONTROL, b'Y' as u16, IDM_EDIT_REDO),
+        mk(FCONTROL | FSHIFT, b'C' as u16, IDM_EDIT_COPY_RICH),
         mk(FCONTROL | FSHIFT, b'V' as u16, IDM_EDIT_PASTE_CLEAN),
         mk(FCONTROL, b'F' as u16, IDM_EDIT_FIND),
         mk(0, VK_F3, IDM_EDIT_FIND_NEXT),
@@ -187,6 +198,7 @@ pub fn sync_menu_checks(hmenu: HMENU, settings: &Settings, enc: Encoding, eol: L
         );
     };
     set(IDM_VIEW_STATUS_BAR, settings.status_bar);
+    set(IDM_VIEW_OUTLINE, settings.show_outline);
     set(IDM_VIEW_WORD_WRAP, settings.word_wrap);
     set(IDM_VIEW_MODE_READER, settings.reader_mode == ReaderMode::Reader);
     set(IDM_VIEW_MODE_SPLIT, settings.reader_mode == ReaderMode::Split);
@@ -212,6 +224,7 @@ pub struct StatusInfo<'a> {
     pub eol: LineEnding,
     pub encoding: Encoding,
     pub badge: &'a str,
+    pub notice: Option<&'a str>,
 }
 
 /// Paints the dark-mode-aware owner-drawn responsive status bar.
@@ -247,7 +260,9 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         SetBkMode(mem_dc, TRANSPARENT as i32);
         SetTextColor(mem_dc, palette.text_muted);
 
-        let left_text = if w >= 620 {
+        let left_text = if let Some(msg) = info.notice {
+            format!("✓ {msg}")
+        } else if w >= 620 {
             format!(
                 "Ln {}, Col {}   |   {} characters, {} words, {} min read",
                 info.line,
@@ -259,6 +274,9 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         } else {
             format!("Ln {}, Col {}   |   {} chars", info.line, info.col, info.stats.chars)
         };
+        if info.notice.is_some() {
+            SetTextColor(mem_dc, palette.accent);
+        }
         let right_text = if w >= 520 {
             format!(
                 "[{}]   |   {}%   |   {}   |   {}",
@@ -293,6 +311,7 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         let lw = to_wide(&left_text);
         let rw = to_wide(&right_text);
         DrawTextW(mem_dc, lw.as_ptr(), -1, &mut left_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(mem_dc, palette.text_muted);
         DrawTextW(mem_dc, rw.as_ptr(), -1, &mut right_r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(mem_dc, old_f);

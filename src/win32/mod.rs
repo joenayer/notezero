@@ -5,6 +5,7 @@ pub mod commands;
 pub mod dialogs;
 pub mod find_bar;
 pub mod menu;
+pub mod outline_bar;
 pub mod reader_view;
 pub mod tab_bar;
 pub mod theme;
@@ -38,6 +39,7 @@ pub const IDM_EDIT_SELECT_ALL: usize = 2013;
 pub const IDM_EDIT_TIME_DATE: usize = 2014;
 pub const IDM_EDIT_FONT: usize = 2015;
 pub const IDM_EDIT_SETTINGS: usize = 2016;
+pub const IDM_EDIT_COPY_RICH: usize = 2017;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;

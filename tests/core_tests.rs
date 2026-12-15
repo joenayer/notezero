@@ -6,8 +6,8 @@ use rustypad::core::encoding::{
 };
 use rustypad::core::reader::{
     AlertKind, Align, DiffLineKind, DocBlock, DocFormat, clean_llm_paste, detect_format,
-    export_html, extract_outline, parse_document, parse_markdown, spans_plain_text,
-    toggle_task_line,
+    export_html, extract_outline, format_cf_html, parse_document, parse_markdown,
+    spans_plain_text, toggle_task_line,
 };
 use rustypad::core::search::{
     SearchOptions, find_all, find_next, find_prev, match_summary, replace_all,
@@ -615,4 +615,105 @@ fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
     let empty_undo = UndoStack::new_empty();
     assert!(empty_undo.is_empty());
     assert!(!empty_undo.can_undo());
+}
+
+// --- Fluent Light Mica Defaults, Structured Outline, and CF_HTML Copy Rich Text ---
+
+#[test]
+fn settings_fluent_light_and_outline_defaults_roundtrip() {
+    let def = Settings::default();
+    assert_eq!(def.theme, ThemeMode::Light);
+    assert!(def.show_outline);
+    assert_eq!(def.reader_mode, ReaderMode::Reader);
+
+    let ini = "[general]\ntheme=dark\nshow_outline=false\n";
+    let parsed = Settings::parse_ini(ini);
+    assert_eq!(parsed.theme, ThemeMode::Dark);
+    assert!(!parsed.show_outline);
+    assert!(parsed.to_ini().contains("show_outline=false"));
+}
+
+#[test]
+fn outline_extracts_markdown_h1_to_h4_and_structured_formats() {
+    let md = "# Top\n\n## Section\n\n### Sub\n\n#### Deep\n";
+    let md_doc = parse_markdown(md);
+    let md_outline = extract_outline(&md_doc);
+    assert_eq!(md_outline.len(), 4);
+    assert_eq!(
+        md_outline.iter().map(|e| (e.level, e.title.as_str())).collect::<Vec<_>>(),
+        vec![(1, "Top"), (2, "Section"), (3, "Sub"), (4, "Deep")]
+    );
+
+    let json_doc = parse_document("{\"meta\":{\"v\":1},\"items\":[1,2]}", Some("plan.json"));
+    let json_outline = extract_outline(&json_doc);
+    assert_eq!(
+        json_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        vec!["meta", "items"]
+    );
+
+    let toml_doc = parse_document("[package]\nname = \"app\"\n\n[profile.release]\nlto = true\n", Some("Cargo.toml"));
+    let toml_outline = extract_outline(&toml_doc);
+    assert_eq!(
+        toml_outline.iter().map(|e| (e.level, e.title.as_str())).collect::<Vec<_>>(),
+        vec![(1, "package"), (2, "profile.release")]
+    );
+
+    let yaml_doc = parse_document("service: api\n  nested: ignored\ndatabase:\n  host: localhost\n", Some("cfg.yaml"));
+    let yaml_outline = extract_outline(&yaml_doc);
+    assert_eq!(
+        yaml_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        vec!["service", "database"]
+    );
+
+    let diff_doc = parse_document(
+        "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n",
+        Some("fix.diff"),
+    );
+    let diff_outline = extract_outline(&diff_doc);
+    assert_eq!(diff_outline.len(), 2);
+    assert_eq!(diff_outline[0].level, 1);
+    assert_eq!(diff_outline[0].title, "src/lib.rs");
+    assert_eq!(diff_outline[1].level, 2);
+    assert!(diff_outline[1].title.starts_with("@@"));
+
+    let csv_doc = parse_document("Owner,Status,Budget\nJoel,DONE,1200\n", Some("q1.csv"));
+    let csv_outline = extract_outline(&csv_doc);
+    assert_eq!(
+        csv_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        vec!["Owner", "Status", "Budget"]
+    );
+}
+
+#[test]
+fn cf_html_offsets_are_byte_exact_and_xss_safe() {
+    let md = "# Q1 Plan — Café\n\n> [!NOTE]\n> Fluent callout with **bold** and [Safe](https://example.com) + [Bad](javascript:alert(1)).\n\n| Task | Status |\n|---|---|\n| Ship | DONE |\n";
+    let doc = parse_markdown(md);
+    let payload = format_cf_html(&doc, false);
+
+    let parse_hdr = |key: &str| -> usize {
+        payload
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .expect("header key present")
+            .trim()
+            .parse::<usize>()
+            .expect("valid byte offset")
+    };
+    let start_html = parse_hdr("StartHTML:");
+    let end_html = parse_hdr("EndHTML:");
+    let start_frag = parse_hdr("StartFragment:");
+    let end_frag = parse_hdr("EndFragment:");
+
+    assert_eq!(end_html, payload.len());
+    assert!(payload[start_html..].starts_with("<!DOCTYPE html>"));
+    assert!(payload[..start_frag].ends_with("<!--StartFragment-->"));
+    assert!(payload[end_frag..].starts_with("<!--EndFragment-->"));
+
+    let fragment = &payload[start_frag..end_frag];
+    assert!(fragment.contains("Q1 Plan — Café"));
+    assert!(fragment.contains("#0067c0"));
+    assert!(fragment.contains("#f0f6fc"));
+    assert!(fragment.contains("https://example.com"));
+    assert!(!fragment.contains("javascript:alert"));
+    assert!(fragment.contains("<table"));
 }

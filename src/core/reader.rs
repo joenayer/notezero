@@ -5,11 +5,12 @@
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::core::reader_formats::{
-    parse_config_doc, parse_csv_doc, parse_diff_doc, parse_json_doc, parse_log_doc,
+    extract_structured_outline, parse_config_doc, parse_csv_doc, parse_diff_doc, parse_json_doc,
+    parse_log_doc,
 };
 use crate::core::security::is_safe_link;
 
-pub use crate::core::reader_html::export_html;
+pub use crate::core::reader_html::{export_html, format_cf_html};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {
@@ -733,7 +734,8 @@ pub fn toggle_task_line(markdown: &str, line_1based: usize) -> Option<String> {
     None
 }
 
-/// Extracts H1–H6 headings from a parsed `Document` for the Outline / TOC panel.
+/// Extracts headings (`#`–`######`) from Markdown documents, or section/key anchors
+/// for structured formats (JSON, YAML, TOML, Diff, CSV/TSV) for the Outline sidebar.
 pub fn extract_outline(doc: &Document) -> Vec<OutlineEntry> {
     let mut entries = Vec::new();
     for block in &doc.blocks {
@@ -744,12 +746,18 @@ pub fn extract_outline(doc: &Document) -> Vec<OutlineEntry> {
         } = block
         {
             let title: String = spans.iter().map(|s| s.text.as_str()).collect();
-            entries.push(OutlineEntry {
-                level: *level,
-                title: title.trim().to_owned(),
-                source_line: *source_line,
-            });
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                entries.push(OutlineEntry {
+                    level: *level,
+                    title: trimmed.to_owned(),
+                    source_line: *source_line,
+                });
+            }
         }
+    }
+    if entries.is_empty() && doc.format != DocFormat::Markdown {
+        extract_structured_outline(doc, &mut entries);
     }
     entries
 }

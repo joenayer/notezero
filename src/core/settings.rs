@@ -62,6 +62,7 @@ pub struct Settings {
     pub zoom_percent: i32,
     pub word_wrap: bool,
     pub status_bar: bool,
+    pub show_outline: bool,
     pub theme: ThemeMode,
     pub reader_mode: ReaderMode,
     pub default_encoding: Encoding,
@@ -81,7 +82,8 @@ impl Default for Settings {
             zoom_percent: 100,
             word_wrap: true,
             status_bar: true,
-            theme: ThemeMode::System,
+            show_outline: true,
+            theme: ThemeMode::Light,
             reader_mode: ReaderMode::Reader,
             default_encoding: Encoding::Utf8,
             default_line_ending: LineEnding::Crlf,
@@ -133,6 +135,7 @@ impl Settings {
                 }
                 "word_wrap" => s.word_wrap = parse_bool(val, s.word_wrap),
                 "status_bar" => s.status_bar = parse_bool(val, s.status_bar),
+                "show_outline" => s.show_outline = parse_bool(val, s.show_outline),
                 "theme" => s.theme = ThemeMode::from_config(val),
                 "reader_mode" => s.reader_mode = ReaderMode::from_config(val),
                 "default_encoding" => s.default_encoding = Encoding::from_config(val),
@@ -172,6 +175,7 @@ impl Settings {
         out.push_str(&format!("zoom_percent={}\n", self.zoom_percent.clamp(25, 500)));
         out.push_str(&format!("word_wrap={}\n", self.word_wrap));
         out.push_str(&format!("status_bar={}\n", self.status_bar));
+        out.push_str(&format!("show_outline={}\n", self.show_outline));
         out.push_str(&format!("theme={}\n", self.theme.to_config()));
         out.push_str(&format!("reader_mode={}\n", self.reader_mode.to_config()));
         out.push_str(&format!(
