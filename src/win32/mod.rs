@@ -1,0 +1,106 @@
+//! Native Win32 GUI layer for FerritePad (thin `unsafe` FFI wrapper over `windows-sys`).
+
+pub mod app;
+pub mod commands;
+pub mod dialogs;
+pub mod find_bar;
+pub mod menu;
+pub mod reader_view;
+pub mod tab_bar;
+pub mod theme;
+
+use ferritepad::core::encoding::Encoding;
+
+// Menu & Accelerator Command IDs
+pub const IDM_FILE_NEW_TAB: usize = 1001;
+pub const IDM_FILE_NEW_WINDOW: usize = 1002;
+pub const IDM_FILE_OPEN: usize = 1003;
+pub const IDM_FILE_SAVE: usize = 1004;
+pub const IDM_FILE_SAVE_AS: usize = 1005;
+pub const IDM_FILE_SAVE_ALL: usize = 1006;
+pub const IDM_FILE_EXPORT_HTML: usize = 1007;
+pub const IDM_FILE_CLOSE_TAB: usize = 1008;
+pub const IDM_FILE_EXIT: usize = 1009;
+
+pub const IDM_EDIT_UNDO: usize = 2001;
+pub const IDM_EDIT_REDO: usize = 2002;
+pub const IDM_EDIT_CUT: usize = 2003;
+pub const IDM_EDIT_COPY: usize = 2004;
+pub const IDM_EDIT_PASTE: usize = 2005;
+pub const IDM_EDIT_PASTE_CLEAN: usize = 2006;
+pub const IDM_EDIT_DELETE: usize = 2007;
+pub const IDM_EDIT_FIND: usize = 2008;
+pub const IDM_EDIT_FIND_NEXT: usize = 2009;
+pub const IDM_EDIT_FIND_PREV: usize = 2010;
+pub const IDM_EDIT_REPLACE: usize = 2011;
+pub const IDM_EDIT_GOTO: usize = 2012;
+pub const IDM_EDIT_SELECT_ALL: usize = 2013;
+pub const IDM_EDIT_TIME_DATE: usize = 2014;
+pub const IDM_EDIT_FONT: usize = 2015;
+pub const IDM_EDIT_SETTINGS: usize = 2016;
+
+pub const IDM_VIEW_ZOOM_IN: usize = 3001;
+pub const IDM_VIEW_ZOOM_OUT: usize = 3002;
+pub const IDM_VIEW_ZOOM_RESET: usize = 3003;
+pub const IDM_VIEW_STATUS_BAR: usize = 3004;
+pub const IDM_VIEW_WORD_WRAP: usize = 3005;
+pub const IDM_VIEW_MODE_READER: usize = 3006;
+pub const IDM_VIEW_MODE_SPLIT: usize = 3007;
+pub const IDM_VIEW_MODE_SOURCE: usize = 3008;
+pub const IDM_VIEW_THEME_SYSTEM: usize = 3009;
+pub const IDM_VIEW_THEME_LIGHT: usize = 3010;
+pub const IDM_VIEW_THEME_DARK: usize = 3011;
+pub const IDM_VIEW_OUTLINE: usize = 3012;
+pub const IDM_VIEW_NEXT_TAB: usize = 3013;
+pub const IDM_VIEW_PREV_TAB: usize = 3014;
+
+pub const IDM_ENC_UTF8: usize = 4001;
+pub const IDM_ENC_UTF8_BOM: usize = 4002;
+pub const IDM_ENC_UTF16_LE: usize = 4003;
+pub const IDM_ENC_UTF16_BE: usize = 4004;
+pub const IDM_ENC_ANSI: usize = 4005;
+
+pub const IDM_EOL_CRLF: usize = 4101;
+pub const IDM_EOL_LF: usize = 4102;
+pub const IDM_EOL_CR: usize = 4103;
+
+pub const IDM_HELP_ABOUT: usize = 5001;
+
+// Child Control IDs
+pub const IDC_EDITOR: usize = 6001;
+pub const IDC_FIND_INPUT: usize = 6101;
+pub const IDC_REPLACE_INPUT: usize = 6102;
+pub const IDC_FIND_NEXT: usize = 6103;
+pub const IDC_FIND_PREV: usize = 6104;
+pub const IDC_REPLACE_NEXT: usize = 6105;
+pub const IDC_REPLACE_ALL: usize = 6106;
+pub const IDC_MATCH_CASE: usize = 6107;
+pub const IDC_WRAP_AROUND: usize = 6108;
+pub const IDC_FIND_CLOSE: usize = 6109;
+pub const IDC_FIND_COUNT: usize = 6110;
+
+/// CLI options forwarded to the Win32 GUI startup.
+#[derive(Debug, Clone, Default)]
+pub struct LaunchOptions {
+    pub files: Vec<String>,
+    pub force_encoding: Option<Encoding>,
+    pub benchmark_exit: bool,
+}
+
+/// Converts a Rust `&str` to a NUL-terminated UTF-16 vector for Win32 `*W` APIs.
+pub fn to_wide(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+/// Converts a UTF-16 slice (stopping at the first NUL if present) to a Rust `String`.
+pub fn from_wide(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+/// Launches the native Win32 FerritePad application.
+pub fn run(opts: LaunchOptions) -> i32 {
+    app::run_app(opts)
+}

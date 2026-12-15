@@ -1,0 +1,686 @@
+//! Command dispatch, Find/Replace actions, clipboard helpers, and UTF-16 offset mapping
+//! for `AppState`.
+
+use std::path::Path;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::UI::Controls::{
+    EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EN_CHANGE, GetWindowTextLengthW, GetWindowTextW, SendMessageW, WM_CLEAR, WM_CLOSE, WM_COPY,
+    WM_CUT, WM_PASTE,
+};
+
+use ferritepad::core::encoding::{
+    Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
+    decode_bytes_with, encode_bytes, is_dot_log,
+};
+use ferritepad::core::reader::{
+    clean_llm_paste, export_html, extract_outline, parse_document,
+};
+use ferritepad::core::search::{find_next, find_prev, match_summary, replace_all};
+use ferritepad::core::settings::{ReaderMode, ThemeMode};
+use ferritepad::core::undo::UndoStack;
+
+use crate::win32::app::{AppState, TabState};
+use crate::win32::dialogs::{
+    SaveChoice, atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
+    prompt_save_changes, save_file_dialog, show_info,
+};
+use crate::win32::reader_view::ReaderViewState;
+use crate::win32::{
+    IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
+    IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY, IDM_EDIT_CUT,
+    IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT,
+    IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE,
+    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI,
+    IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_EOL_CR, IDM_EOL_CRLF,
+    IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
+    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS,
+    IDM_HELP_ABOUT, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
+    IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
+    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET, from_wide, to_wide,
+};
+
+const CF_UNICODETEXT: u32 = 13;
+
+impl AppState {
+    pub(crate) fn set_editor_selection(&self, start_lf: usize, end_lf: usize) {
+        let text = &self.tab().text;
+        let s = utf8_lf_to_utf16_crlf(text, start_lf);
+        let e = utf8_lf_to_utf16_crlf(text, end_lf);
+        unsafe {
+            SendMessageW(self.editor, EM_SETSEL, s, e as LPARAM);
+            SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
+        }
+    }
+
+    pub(crate) fn run_find(&mut self, forward: bool) {
+        self.sync_from_editor();
+        let query = self.find_bar.query();
+        let opts = self.find_bar.options();
+        if query.is_empty() {
+            self.find_bar.set_match_count(0, 0, false);
+            self.invalidate();
+            return;
+        }
+        let text = self.tab().text.clone();
+        let from = if forward {
+            (self.tab().cursor_byte + 1).min(text.len())
+        } else {
+            self.tab().cursor_byte
+        };
+        let hit = if forward {
+            find_next(&text, &query, from, opts)
+        } else {
+            find_prev(&text, &query, from, opts)
+        };
+        if let Some(m) = hit {
+            self.tab_mut().cursor_byte = m.start;
+            self.set_editor_selection(m.start, m.end);
+            let (cur, total) = match_summary(&text, &query, m.start, opts);
+            self.find_bar.set_match_count(cur, total, true);
+        } else {
+            self.find_bar.set_match_count(0, 0, true);
+        }
+        self.invalidate();
+    }
+
+    pub(crate) fn run_replace_next(&mut self) {
+        self.sync_from_editor();
+        let query = self.find_bar.query();
+        let rep = self.find_bar.replacement();
+        let opts = self.find_bar.options();
+        if query.is_empty() {
+            return;
+        }
+        let text = self.tab().text.clone();
+        if let Some(m) = find_next(&text, &query, self.tab().cursor_byte, opts) {
+            let mut updated = String::with_capacity(text.len() + rep.len());
+            updated.push_str(&text[..m.start]);
+            updated.push_str(&rep);
+            updated.push_str(&text[m.end..]);
+            let next_pos = m.start + rep.len();
+            let tab = self.tab_mut();
+            tab.text = updated.clone();
+            tab.dirty = true;
+            tab.undo.push(updated);
+            tab.cursor_byte = next_pos;
+            tab.reparse();
+            self.load_active_tab_into_editor();
+            self.set_editor_selection(next_pos, next_pos);
+            let (cur, total) = match_summary(&self.tab().text, &query, next_pos, opts);
+            self.find_bar.set_match_count(cur, total, true);
+            self.invalidate();
+        }
+    }
+
+    pub(crate) fn run_replace_all(&mut self) {
+        self.sync_from_editor();
+        let query = self.find_bar.query();
+        let rep = self.find_bar.replacement();
+        let opts = self.find_bar.options();
+        if query.is_empty() {
+            return;
+        }
+        let (updated, count) = replace_all(&self.tab().text, &query, &rep, opts);
+        if count > 0 {
+            let tab = self.tab_mut();
+            tab.text = updated.clone();
+            tab.dirty = true;
+            tab.undo.push(updated);
+            tab.reparse();
+            self.load_active_tab_into_editor();
+        }
+        self.find_bar.set_match_count(0, 0, true);
+        self.invalidate();
+    }
+
+    pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
+        if cmd_id == IDC_EDITOR && notify == EN_CHANGE as u16 && !self.suppress_change {
+            self.sync_from_editor();
+            self.update_window_title();
+            self.invalidate();
+            return;
+        }
+        if cmd_id == IDC_FIND_INPUT && notify == EN_CHANGE as u16 {
+            let q = self.find_bar.query();
+            let opts = self.find_bar.options();
+            let (cur, total) = match_summary(&self.tab().text, &q, self.tab().cursor_byte, opts);
+            self.find_bar.set_match_count(cur, total, !q.is_empty());
+            self.invalidate();
+            return;
+        }
+
+        match cmd_id {
+            IDM_FILE_NEW_TAB => self.new_tab(),
+            IDM_FILE_NEW_WINDOW => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).spawn();
+                }
+            }
+            IDM_FILE_OPEN => {
+                if let Some(p) = open_file_dialog(self.hwnd) {
+                    self.open_file(&p, None);
+                }
+            }
+            IDM_FILE_SAVE => {
+                self.save_tab(self.active, false);
+            }
+            IDM_FILE_SAVE_AS => {
+                self.save_tab(self.active, true);
+            }
+            IDM_FILE_SAVE_ALL => {
+                for i in 0..self.tabs.len() {
+                    if self.tabs[i].dirty {
+                        self.save_tab(i, false);
+                    }
+                }
+            }
+            IDM_FILE_EXPORT_HTML => {
+                self.sync_from_editor();
+                let default_name = format!("{}.html", self.tab().title);
+                if let Some(out_path) = save_file_dialog(self.hwnd, &default_name, true) {
+                    let html = export_html(&self.tab().doc, &self.tab().title, self.palette.dark);
+                    if let Err(err) = atomic_write_file(&out_path, html.as_bytes()) {
+                        show_info(self.hwnd, "Export Failed", &err);
+                    }
+                }
+            }
+            IDM_FILE_CLOSE_TAB => {
+                self.close_tab(self.active);
+            }
+            IDM_FILE_EXIT => unsafe {
+                SendMessageW(self.hwnd, WM_CLOSE, 0, 0);
+            },
+            IDM_EDIT_UNDO => {
+                if let Some(prev) = self.tab_mut().undo.undo().map(str::to_owned) {
+                    let tab = self.tab_mut();
+                    tab.text = prev;
+                    tab.dirty = true;
+                    tab.reparse();
+                    self.load_active_tab_into_editor();
+                    self.invalidate();
+                }
+            }
+            IDM_EDIT_REDO => {
+                if let Some(next) = self.tab_mut().undo.redo().map(str::to_owned) {
+                    let tab = self.tab_mut();
+                    tab.text = next;
+                    tab.dirty = true;
+                    tab.reparse();
+                    self.load_active_tab_into_editor();
+                    self.invalidate();
+                }
+            }
+            IDM_EDIT_CUT => unsafe {
+                SendMessageW(self.editor, WM_CUT, 0, 0);
+            },
+            IDM_EDIT_COPY => {
+                if self.settings.reader_mode == ReaderMode::Reader {
+                    copy_text_to_clipboard(self.hwnd, &self.tab().text);
+                } else {
+                    unsafe {
+                        SendMessageW(self.editor, WM_COPY, 0, 0);
+                    }
+                }
+            }
+            IDM_EDIT_PASTE => unsafe {
+                SendMessageW(self.editor, WM_PASTE, 0, 0);
+            },
+            IDM_EDIT_PASTE_CLEAN => {
+                if let Some(clip) = read_text_from_clipboard(self.hwnd) {
+                    let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);
+                    let w = to_wide(&cleaned);
+                    unsafe {
+                        SendMessageW(self.editor, EM_REPLACESEL, 1, w.as_ptr() as LPARAM);
+                    }
+                }
+            }
+            IDM_EDIT_DELETE => unsafe {
+                SendMessageW(self.editor, WM_CLEAR, 0, 0);
+            },
+            IDM_EDIT_FIND => {
+                self.find_bar.open(false);
+                self.layout_children();
+                self.invalidate();
+            }
+            IDM_EDIT_REPLACE => {
+                self.find_bar.open(true);
+                self.layout_children();
+                self.invalidate();
+            }
+            IDM_EDIT_FIND_NEXT | IDC_FIND_NEXT => self.run_find(true),
+            IDM_EDIT_FIND_PREV | IDC_FIND_PREV => self.run_find(false),
+            IDC_REPLACE_NEXT => self.run_replace_next(),
+            IDC_REPLACE_ALL => self.run_replace_all(),
+            IDC_MATCH_CASE | IDC_WRAP_AROUND => self.run_find(true),
+            IDC_FIND_CLOSE => {
+                self.find_bar.close();
+                self.layout_children();
+                unsafe {
+                    SetFocus(self.editor);
+                }
+                self.invalidate();
+            }
+            IDM_EDIT_GOTO => {
+                let (cur_ln, _) = cursor_line_col(&self.tab().text, self.tab().cursor_byte);
+                let total_ln = compute_stats(&self.tab().text).lines;
+                let next_ln = if cur_ln >= total_ln { 1 } else { cur_ln + 1 };
+                let idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, next_ln - 1, 0) };
+                if idx >= 0 {
+                    unsafe {
+                        SendMessageW(self.editor, EM_SETSEL, idx as WPARAM, idx as LPARAM);
+                        SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
+                    }
+                }
+                show_info(
+                    self.hwnd,
+                    "Go To Line",
+                    &format!("Current line: {cur_ln} of {total_ln}."),
+                );
+            }
+            IDM_EDIT_SELECT_ALL => unsafe {
+                SendMessageW(self.editor, EM_SETSEL, 0, -1);
+            },
+            IDM_EDIT_TIME_DATE => {
+                let ts = to_wide(&format_local_timestamp());
+                unsafe {
+                    SendMessageW(self.editor, EM_REPLACESEL, 1, ts.as_ptr() as LPARAM);
+                }
+            }
+            IDM_EDIT_FONT => {
+                if let Some((name, pt)) = choose_font_dialog(
+                    self.hwnd,
+                    &self.settings.font_name,
+                    self.settings.font_size,
+                ) {
+                    self.settings.font_name = name;
+                    self.settings.font_size = pt;
+                    self.rebuild_fonts_and_brushes();
+                    self.invalidate();
+                }
+            }
+            IDM_EDIT_SETTINGS => {
+                let msg = format!(
+                    "Font: {} {}pt\nZoom: {}%\nTheme: {}\nReader Mode: {}\nWord Wrap: {}\nDefault Encoding: {}\nDefault EOL: {}",
+                    self.settings.font_name,
+                    self.settings.font_size,
+                    self.settings.zoom_percent,
+                    self.settings.theme.to_config(),
+                    self.settings.reader_mode.to_config(),
+                    self.settings.word_wrap,
+                    self.settings.default_encoding.display_name(),
+                    self.settings.default_line_ending.display_name(),
+                );
+                show_info(self.hwnd, "FerritePad Settings", &msg);
+            }
+            IDM_VIEW_ZOOM_IN => {
+                self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(500);
+                self.rebuild_fonts_and_brushes();
+                self.invalidate();
+            }
+            IDM_VIEW_ZOOM_OUT => {
+                self.settings.zoom_percent = (self.settings.zoom_percent - 10).max(25);
+                self.rebuild_fonts_and_brushes();
+                self.invalidate();
+            }
+            IDM_VIEW_ZOOM_RESET => {
+                self.settings.zoom_percent = 100;
+                self.rebuild_fonts_and_brushes();
+                self.invalidate();
+            }
+            IDM_VIEW_STATUS_BAR => {
+                self.settings.status_bar = !self.settings.status_bar;
+                self.refresh_menus();
+                self.layout_children();
+                self.invalidate();
+            }
+            IDM_VIEW_WORD_WRAP => self.toggle_word_wrap(),
+            IDM_VIEW_MODE_READER => {
+                let next = if self.settings.reader_mode == ReaderMode::Reader {
+                    ReaderMode::Source
+                } else {
+                    ReaderMode::Reader
+                };
+                self.set_reader_mode(next);
+            }
+            IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
+            IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
+            IDM_VIEW_THEME_SYSTEM => self.apply_theme(ThemeMode::System),
+            IDM_VIEW_THEME_LIGHT => self.apply_theme(ThemeMode::Light),
+            IDM_VIEW_THEME_DARK => self.apply_theme(ThemeMode::Dark),
+            IDM_VIEW_OUTLINE => {
+                let outline = extract_outline(&self.tab().doc);
+                let summary = if outline.is_empty() {
+                    "No headings found in this document.".to_owned()
+                } else {
+                    outline
+                        .iter()
+                        .map(|e| {
+                            format!(
+                                "{}H{} {} (Ln {})",
+                                "  ".repeat(usize::from(e.level - 1)),
+                                e.level,
+                                e.title,
+                                e.source_line
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                show_info(self.hwnd, "Document Outline", &summary);
+            }
+            IDM_VIEW_NEXT_TAB => {
+                let next = (self.active + 1) % self.tabs.len();
+                self.select_tab(next);
+            }
+            IDM_VIEW_PREV_TAB => {
+                let prev = if self.active == 0 {
+                    self.tabs.len() - 1
+                } else {
+                    self.active - 1
+                };
+                self.select_tab(prev);
+            }
+            IDM_ENC_UTF8 => self.set_encoding(Encoding::Utf8),
+            IDM_ENC_UTF8_BOM => self.set_encoding(Encoding::Utf8Bom),
+            IDM_ENC_UTF16_LE => self.set_encoding(Encoding::Utf16Le),
+            IDM_ENC_UTF16_BE => self.set_encoding(Encoding::Utf16Be),
+            IDM_ENC_ANSI => self.set_encoding(Encoding::Ansi),
+            IDM_EOL_CRLF => self.set_line_ending(LineEnding::Crlf),
+            IDM_EOL_LF => self.set_line_ending(LineEnding::Lf),
+            IDM_EOL_CR => self.set_line_ending(LineEnding::Cr),
+            IDM_HELP_ABOUT => {
+                show_info(
+                    self.hwnd,
+                    "About FerritePad",
+                    "FerritePad 0.1.0\nUltra-lightweight Rust + Native Win32 Windows 11 Notepad\nwith CommonMark/GFM, JSON, CSV, Log & Diff Reader View\nand CVE-2026-20841 Link Guard.",
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn set_encoding(&mut self, enc: Encoding) {
+        self.tab_mut().encoding = enc;
+        self.tab_mut().dirty = true;
+        self.refresh_menus();
+        self.update_window_title();
+        self.invalidate();
+    }
+
+    fn set_line_ending(&mut self, eol: LineEnding) {
+        self.tab_mut().line_ending = eol;
+        self.tab_mut().dirty = true;
+        self.refresh_menus();
+        self.update_window_title();
+        self.invalidate();
+    }
+
+    pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
+        let Ok(bytes) = std::fs::read(path) else {
+            show_info(self.hwnd, "FerritePad", &format!("Could not open file:\n{path}"));
+            return;
+        };
+        let decoded = match force_enc {
+            Some(enc) => decode_bytes_with(&bytes, enc),
+            None => decode_bytes(&bytes),
+        };
+        let mut text = decoded.text;
+        let mut dirty = false;
+        if is_dot_log(&text) {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format_local_timestamp());
+            text.push('\n');
+            dirty = true;
+        }
+        let title = Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path)
+            .to_owned();
+        let doc = parse_document(&text, Some(path));
+        let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        let new_tab = TabState {
+            path: Some(path.to_owned()),
+            title,
+            text: text.clone(),
+            encoding: decoded.encoding,
+            line_ending: decoded.line_ending,
+            dirty,
+            undo: UndoStack::new(text),
+            doc,
+            reader: ReaderViewState::default(),
+            last_mtime: mtime,
+            cursor_byte: 0,
+        };
+
+        let reuse = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && !self.tabs[0].dirty
+            && self.tabs[0].text.is_empty();
+        if reuse {
+            self.tabs[0] = new_tab;
+            self.active = 0;
+        } else {
+            self.sync_from_editor();
+            self.tabs.push(new_tab);
+            self.active = self.tabs.len() - 1;
+        }
+
+        self.settings.reader_mode = if self.tab().doc.format.supports_reader_default() {
+            ReaderMode::Reader
+        } else {
+            ReaderMode::Source
+        };
+        self.settings.add_recent(path);
+        self.load_active_tab_into_editor();
+        self.layout_children();
+        self.invalidate();
+    }
+
+    pub(crate) fn save_tab(&mut self, idx: usize, save_as: bool) -> bool {
+        if idx == self.active {
+            self.sync_from_editor();
+        }
+        let target_path = if !save_as {
+            self.tabs[idx].path.clone()
+        } else {
+            None
+        }
+        .or_else(|| save_file_dialog(self.hwnd, &self.tabs[idx].title, false));
+
+        let Some(path) = target_path else {
+            return false;
+        };
+        let (bytes, _lossy) = encode_bytes(
+            &self.tabs[idx].text,
+            self.tabs[idx].encoding,
+            self.tabs[idx].line_ending,
+        );
+        if let Err(err) = atomic_write_file(&path, &bytes) {
+            show_info(self.hwnd, "Save Failed", &err);
+            return false;
+        }
+        let title = Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path)
+            .to_owned();
+        let tab = &mut self.tabs[idx];
+        tab.path = Some(path.clone());
+        tab.title = title;
+        tab.dirty = false;
+        tab.last_mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        tab.reparse();
+        self.settings.add_recent(&path);
+        if idx == self.active {
+            self.update_window_title();
+        }
+        self.invalidate();
+        true
+    }
+
+    pub(crate) fn close_tab(&mut self, idx: usize) -> bool {
+        if idx >= self.tabs.len() {
+            return true;
+        }
+        if idx == self.active {
+            self.sync_from_editor();
+        }
+        if self.tabs[idx].dirty {
+            match prompt_save_changes(self.hwnd, &self.tabs[idx].title) {
+                SaveChoice::Save => {
+                    if !self.save_tab(idx, false) {
+                        return false;
+                    }
+                }
+                SaveChoice::Cancel => return false,
+                SaveChoice::DontSave => {}
+            }
+        }
+        if self.tabs.len() == 1 {
+            self.tabs[0] = TabState::new_empty(&self.settings);
+            self.active = 0;
+        } else {
+            self.tabs.remove(idx);
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len() - 1;
+            }
+        }
+        self.load_active_tab_into_editor();
+        self.layout_children();
+        self.invalidate();
+        true
+    }
+
+    pub(crate) fn check_external_reload(&mut self) {
+        let Some(path) = self.tab().path.clone() else {
+            return;
+        };
+        if self.tab().dirty {
+            return;
+        }
+        let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
+            return;
+        };
+        if self.tab().last_mtime == Some(mtime) {
+            return;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            let decoded = decode_bytes(&bytes);
+            let tab = self.tab_mut();
+            tab.text = decoded.text.clone();
+            tab.encoding = decoded.encoding;
+            tab.line_ending = decoded.line_ending;
+            tab.undo.reset(decoded.text);
+            tab.last_mtime = Some(mtime);
+            tab.reparse();
+            self.load_active_tab_into_editor();
+            self.invalidate();
+        }
+    }
+}
+
+pub(crate) fn read_edit_text(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; (len + 1) as usize];
+    unsafe {
+        GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    }
+    from_wide(&buf)
+}
+
+pub(crate) fn utf16_offset_to_utf8_lf(crlf_text: &str, u16_pos: usize) -> usize {
+    let mut u16_seen = 0usize;
+    let mut lf_bytes = 0usize;
+    for ch in crlf_text.chars() {
+        if u16_seen >= u16_pos {
+            break;
+        }
+        u16_seen += ch.len_utf16();
+        if ch != '\r' {
+            lf_bytes += ch.len_utf8();
+        }
+    }
+    lf_bytes
+}
+
+pub(crate) fn utf8_lf_to_utf16_crlf(lf_text: &str, lf_byte: usize) -> usize {
+    let clamped = lf_byte.min(lf_text.len());
+    let mut safe = clamped;
+    while safe > 0 && !lf_text.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    let mut u16_count = 0usize;
+    for ch in lf_text[..safe].chars() {
+        if ch == '\n' {
+            u16_count += 2;
+        } else {
+            u16_count += ch.len_utf16();
+        }
+    }
+    u16_count
+}
+
+fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
+    let wide = to_wide(&convert_line_ending(text, LineEnding::Crlf));
+    let byte_len = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if !hmem.is_null() {
+            let ptr = GlobalLock(hmem).cast::<u16>();
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem);
+                SetClipboardData(CF_UNICODETEXT, hmem);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+fn read_text_from_clipboard(hwnd: HWND) -> Option<String> {
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let result = if !handle.is_null() {
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if ptr.is_null() {
+                None
+            } else {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                let s = String::from_utf16_lossy(slice);
+                GlobalUnlock(handle);
+                Some(s)
+            }
+        } else {
+            None
+        };
+        CloseClipboard();
+        result
+    }
+}
