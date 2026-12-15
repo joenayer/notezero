@@ -11,7 +11,9 @@ use crate::core::reader_formats::{
 use crate::core::security::is_safe_link;
 
 pub use crate::core::checkbox::toggle_task_line;
-pub use crate::core::reader_html::{export_html, format_cf_html};
+pub use crate::core::reader_html::{
+    export_html, export_html_with_palette, format_cf_html, format_cf_html_with_palette,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {
@@ -310,6 +312,7 @@ pub fn parse_markdown(text: &str) -> Document {
     let mut current_spans: Vec<DocSpan> = Vec::new();
     let mut heading_level: Option<(u8, usize)> = None;
     let mut para_line: Option<usize> = None;
+    let mut html_block_line: Option<usize> = None;
     let mut code_block: Option<(String, String, usize)> = None;
 
     // Quote nesting stack: each frame holds (blocks, source_line)
@@ -351,6 +354,12 @@ pub fn parse_markdown(text: &str) -> Document {
                 Tag::Paragraph => {
                     if active_item.is_none() {
                         para_line = Some(src_line);
+                        current_spans.clear();
+                    }
+                }
+                Tag::HtmlBlock => {
+                    if active_item.is_none() {
+                        html_block_line = Some(src_line);
                         current_spans.clear();
                     }
                 }
@@ -476,6 +485,35 @@ pub fn parse_markdown(text: &str) -> Document {
                             &mut quote_stack,
                             &mut blocks,
                         );
+                    }
+                }
+                TagEnd::HtmlBlock => {
+                    if let Some(last) = current_spans.last_mut() {
+                        let trimmed = last.text.trim_end_matches(['\r', '\n']);
+                        if trimmed.len() != last.text.len() {
+                            last.text = trimmed.to_owned();
+                        }
+                    }
+                    while current_spans.last().is_some_and(|s| s.text.is_empty()) {
+                        current_spans.pop();
+                    }
+                    if let Some(item) = active_item.as_mut() {
+                        if !item.spans.is_empty() && !current_spans.is_empty() {
+                            item.spans.push(DocSpan::plain(" "));
+                        }
+                        item.spans.append(&mut current_spans);
+                    } else if let Some(line) = html_block_line.take() {
+                        let spans = std::mem::take(&mut current_spans);
+                        if !spans.is_empty() {
+                            push_block(
+                                DocBlock::Paragraph {
+                                    source_line: line,
+                                    spans,
+                                },
+                                &mut quote_stack,
+                                &mut blocks,
+                            );
+                        }
                     }
                 }
                 TagEnd::CodeBlock => {

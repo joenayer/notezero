@@ -22,6 +22,7 @@ make verify
 ## Architecture Boundaries
 
 - **`src/core/` (100% Safe Rust, ZERO `unsafe`, OS-independent)**:
+  - `design_tokens.rs` — Pure-Rust single source of truth for `Rgb`, WCAG 2.1 `contrast_ratio`/`ensure_contrast`, 3 curated `SemanticPalette` presets (`light_mica`, `dark_mica`, `warm_paper`) + dynamic DWM accent clamping, `scale_dp`/`LayoutMetrics`, and optical-size `TypeScale`.
   - `encoding.rs` — UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI decoding & encoding, CRLF/LF/CR conversion, `.LOG` detection, line/word/reading-time stats.
   - `security.rs` — CVE-2026-20841 link sanitizer (`is_safe_link`) and HTML entity escaper (`escape_html`).
   - `reader.rs`, `reader_formats.rs`, `reader_html.rs` — `pulldown-cmark` CommonMark + GFM parser, GFM Callout Alerts, YAML frontmatter, JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff/Patch, YAML/TOML, Document Outline extraction, LLM paste cleaner, XSS-safe standalone HTML5 export, and `CF_HTML` rich-text formatter.
@@ -40,7 +41,8 @@ make verify
 4. **Zero stale brand leaks** across tracked code and docs (historical notes allowed only in `CHANGELOG.md`).
 5. **Package identity**: `Cargo.toml` `[package].name` must remain `"notezero"`.
 6. **CVE-2026-20841 test coverage**: link-guard tests exercising `is_safe_link` must remain present and passing; every link surface (Reader clicks, HTML5 export, `CF_HTML` copy) must validate through `is_safe_link`.
-7. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+7. **Design-token color purity**: zero hardcoded CSS hex colors in `src/core/reader_html.rs` (all colors must come from `src/core/design_tokens.rs`) AND zero hardcoded `COLORREF`/`rgb(...)` in `src/win32/*.rs` outside `src/win32/theme.rs`.
+8. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
 
 ## Workflow Hygiene
 

@@ -1,5 +1,5 @@
 //! INI settings serializer/parser with safe clamping, MRU recent files,
-//! ThemeMode (System/Light/Dark), and ReaderMode (Reader/Split/Source).
+//! ThemeMode (System/Light/Dark/Paper), AccentMode (System/Preset), and ReaderMode (Reader/Split/Source).
 
 use crate::core::encoding::{Encoding, LineEnding};
 
@@ -10,6 +10,7 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+    Paper,
 }
 
 impl ThemeMode {
@@ -17,6 +18,7 @@ impl ThemeMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "light" => Self::Light,
             "dark" => Self::Dark,
+            "paper" => Self::Paper,
             _ => Self::System,
         }
     }
@@ -26,6 +28,29 @@ impl ThemeMode {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::Paper => "paper",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentMode {
+    System,
+    Preset,
+}
+
+impl AccentMode {
+    pub fn from_config(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "preset" => Self::Preset,
+            _ => Self::System,
+        }
+    }
+
+    pub fn to_config(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Preset => "preset",
         }
     }
 }
@@ -64,6 +89,7 @@ pub struct Settings {
     pub status_bar: bool,
     pub show_outline: bool,
     pub theme: ThemeMode,
+    pub accent_mode: AccentMode,
     pub reader_mode: ReaderMode,
     pub default_encoding: Encoding,
     pub default_line_ending: LineEnding,
@@ -77,13 +103,14 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            font_name: "Consolas".to_owned(),
+            font_name: "Cascadia Mono".to_owned(),
             font_size: 11,
             zoom_percent: 100,
             word_wrap: true,
             status_bar: true,
             show_outline: true,
-            theme: ThemeMode::Light,
+            theme: ThemeMode::System,
+            accent_mode: AccentMode::System,
             reader_mode: ReaderMode::Reader,
             default_encoding: Encoding::Utf8,
             default_line_ending: LineEnding::Crlf,
@@ -137,6 +164,7 @@ impl Settings {
                 "status_bar" => s.status_bar = parse_bool(val, s.status_bar),
                 "show_outline" => s.show_outline = parse_bool(val, s.show_outline),
                 "theme" => s.theme = ThemeMode::from_config(val),
+                "accent_mode" => s.accent_mode = AccentMode::from_config(val),
                 "reader_mode" => s.reader_mode = ReaderMode::from_config(val),
                 "default_encoding" => s.default_encoding = Encoding::from_config(val),
                 "default_line_ending" => s.default_line_ending = LineEnding::from_config(val),
@@ -183,6 +211,7 @@ impl Settings {
         out.push_str(&format!("status_bar={}\n", self.status_bar));
         out.push_str(&format!("show_outline={}\n", self.show_outline));
         out.push_str(&format!("theme={}\n", self.theme.to_config()));
+        out.push_str(&format!("accent_mode={}\n", self.accent_mode.to_config()));
         out.push_str(&format!("reader_mode={}\n", self.reader_mode.to_config()));
         out.push_str(&format!(
             "default_encoding={}\n",

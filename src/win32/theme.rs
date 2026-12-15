@@ -130,7 +130,7 @@ impl Palette {
 
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {
-            ThemeMode::Light => Self::light(),
+            ThemeMode::Light | ThemeMode::Paper => Self::light(),
             ThemeMode::Dark => Self::dark(),
             ThemeMode::System => {
                 if is_system_dark_mode() {

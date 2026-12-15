@@ -1,20 +1,42 @@
-//! XSS-safe standalone HTML5 exporter for NoteZero `Document` AST.
+//! XSS-safe standalone HTML5 exporter and Windows `CF_HTML` formatter for NoteZero `Document` AST.
+//! All color values come exclusively from `crate::core::design_tokens::SemanticPalette`.
 
+use crate::core::design_tokens::SemanticPalette;
 use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document};
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
 
-/// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page.
+/// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
+/// NoteZero's `light_mica()` or `dark_mica()` semantic palette.
 /// All text is HTML-escaped and all links are validated through `is_safe_link`.
 pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
-    let (bg, fg, muted, card, callout_bg, border, accent, code_bg) = if dark {
-        (
-            "#1e1e1e", "#e8e8e8", "#a0a0a0", "#25282e", "#1c2836", "#3a3d44", "#60cdff", "#2a2d33",
-        )
+    let palette = if dark {
+        SemanticPalette::dark_mica()
     } else {
-        (
-            "#ffffff", "#1b1f24", "#5b6572", "#f7f9fc", "#f0f6fc", "#e0e5ec", "#0067c0", "#f3f5f9",
-        )
+        SemanticPalette::light_mica()
     };
+    export_html_with_palette(doc, title, &palette)
+}
+
+/// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
+/// an arbitrary `SemanticPalette` (Light Mica, Dark Mica, Warm Paper, or dynamic accent).
+pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticPalette) -> String {
+    let bg = palette.canvas_bg.to_css_hex();
+    let fg = palette.text_primary.to_css_hex();
+    let muted = palette.text_secondary.to_css_hex();
+    let card = palette.pane_bg.to_css_hex();
+    let callout_bg = palette.callout_bg.to_css_hex();
+    let border = palette.divider.to_css_hex();
+    let accent = palette.accent.to_css_hex();
+    let code_bg = palette.code_bg.to_css_hex();
+    let alert_note = palette.alert_note.to_css_hex();
+    let alert_tip = palette.alert_tip.to_css_hex();
+    let alert_important = palette.alert_important.to_css_hex();
+    let alert_warning = palette.alert_warning.to_css_hex();
+    let alert_caution = palette.alert_caution.to_css_hex();
+    let badge_ok = palette.pill_ok_fg.to_css_hex();
+    let badge_err = palette.pill_err_fg.to_css_hex();
+    let diff_add = palette.diff_add_bg.to_css_hex();
+    let diff_del = palette.diff_del_bg.to_css_hex();
 
     let mut out = String::with_capacity(4096);
     out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
@@ -23,28 +45,28 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
     out.push_str(&escape_html(title));
     out.push_str("</title>\n<style>\n");
     out.push_str(&format!(
-        "body{{margin:0;background:{bg};color:{fg};font:15px/1.65 'Segoe UI',system-ui,sans-serif;}}\n\
-         main{{max-width:780px;margin:0 auto;padding:32px 24px 64px;}}\n\
+        "body{{margin:0;background:{bg};color:{fg};font:15px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;}}\n\
+         main{{max-width:740px;margin:0 auto;padding:32px 24px 64px;}}\n\
          h1,h2,h3,h4,h5,h6{{line-height:1.3;margin:1.4em 0 0.5em;}}\n\
          h1,h2{{border-bottom:1px solid {border};padding-bottom:6px;}}\n\
          a{{color:{accent};text-decoration:none;}}a:hover{{text-decoration:underline;}}\n\
-         code{{background:{code_bg};padding:2px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;}}\n\
+         code{{background:{code_bg};padding:2px 5px;border-radius:4px;font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;}}\n\
          pre{{background:{code_bg};border:1px solid {border};border-radius:8px;padding:14px 16px;overflow-x:auto;}}\n\
          pre code{{background:none;padding:0;}}\n\
          blockquote{{margin:1em 0;padding:4px 16px;border-left:4px solid {border};color:{muted};}}\n\
-         .alert{{margin:1em 0;padding:12px 16px;border-left:4px solid {accent};background:{callout_bg};border-radius:6px;}}\n\
+         .alert{{margin:1em 0;padding:12px 16px;border-left:4px solid {alert_note};background:{callout_bg};border-radius:6px;}}\n\
          .alert-title{{font-weight:700;margin-bottom:4px;}}\n\
-         .alert-warning{{border-left-color:#c97a00;}}.alert-caution{{border-left-color:#c42b1c;}}\n\
-         .alert-tip{{border-left-color:#0f7b0f;}}.alert-important{{border-left-color:#8250df;}}\n\
+         .alert-note{{border-left-color:{alert_note};}}.alert-warning{{border-left-color:{alert_warning};}}.alert-caution{{border-left-color:{alert_caution};}}\n\
+         .alert-tip{{border-left-color:{alert_tip};}}.alert-important{{border-left-color:{alert_important};}}\n\
          table{{border-collapse:collapse;width:100%;margin:1em 0;font-size:0.95em;}}\n\
          th,td{{border:1px solid {border};padding:6px 10px;}}\n\
          th{{background:{card};font-weight:600;}}\n\
          tr:nth-child(even) td{{background:{card};}}\n\
          .badge{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.85em;font-weight:600;margin-bottom:12px;border:1px solid {border};}}\n\
-         .badge-ok{{color:#0f7b0f;}}.badge-err{{color:#c42b1c;}}\n\
-         .log-line,.diff-line{{font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;padding:1px 8px;}}\n\
-         .diff-add{{background:rgba(46,160,67,0.18);}}.diff-del{{background:rgba(248,81,73,0.18);}}.diff-hunk{{color:{accent};font-weight:600;}}\n\
-         .log-ERROR,.log-FATAL{{color:#c42b1c;}}.log-WARN{{color:#c97a00;}}.log-INFO{{color:{accent};}}.log-DEBUG{{color:{muted};}}\n\
+         .badge-ok{{color:{badge_ok};}}.badge-err{{color:{badge_err};}}\n\
+         .log-line,.diff-line{{font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;}}\n\
+         .diff-add{{background:{diff_add};}}.diff-del{{background:{diff_del};}}.diff-hunk{{color:{accent};font-weight:600;}}\n\
+         .log-ERROR,.log-FATAL{{color:{alert_caution};}}.log-WARN{{color:{alert_warning};}}.log-INFO{{color:{accent};}}.log-DEBUG{{color:{muted};}}\n\
          hr{{border:none;border-top:1px solid {border};margin:24px 0;}}\n"
     ));
     out.push_str("</style>\n</head>\n<body>\n<main>\n");
@@ -57,28 +79,35 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
 /// with exact UTF-8 byte offsets and inline-styled HTML so pasting into Word, Outlook,
 /// Teams, or Google Docs preserves Fluent formatting and CVE-2026-20841 link safety.
 pub fn format_cf_html(doc: &Document, dark: bool) -> String {
-    let (fg, card, callout_bg, border, accent, code_bg) = if dark {
-        (
-            "#e8e8e8", "#25282e", "#1c2836", "#3a3d44", "#60cdff", "#2a2d33",
-        )
+    let palette = if dark {
+        SemanticPalette::dark_mica()
     } else {
-        (
-            "#1b1f24", "#f7f9fc", "#f0f6fc", "#e0e5ec", "#0067c0", "#f3f5f9",
-        )
+        SemanticPalette::light_mica()
     };
+    format_cf_html_with_palette(doc, &palette)
+}
+
+/// Formats a parsed `Document` as a Windows `CF_HTML` (Version:0.9) clipboard payload
+/// using an arbitrary `SemanticPalette`.
+pub fn format_cf_html_with_palette(doc: &Document, palette: &SemanticPalette) -> String {
+    let fg = palette.text_primary.to_css_hex();
+    let card = palette.pane_bg.to_css_hex();
+    let callout_bg = palette.callout_bg.to_css_hex();
+    let border = palette.divider.to_css_hex();
+    let code_bg = palette.code_bg.to_css_hex();
 
     let mut fragment = String::with_capacity(2048);
     fragment.push_str(&format!(
-        "<div style=\"font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:{fg};\">"
+        "<div style=\"font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:{fg};\">"
     ));
     render_rich_blocks(
         &doc.blocks,
         &mut fragment,
-        card,
-        callout_bg,
-        border,
-        accent,
-        code_bg,
+        palette,
+        &card,
+        &callout_bg,
+        &border,
+        &code_bg,
     );
     fragment.push_str("</div>");
 
@@ -102,13 +131,23 @@ pub fn format_cf_html(doc: &Document, dark: bool) -> String {
     out
 }
 
+fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
+    match kind {
+        AlertKind::Note => palette.alert_note.to_css_hex(),
+        AlertKind::Tip => palette.alert_tip.to_css_hex(),
+        AlertKind::Important => palette.alert_important.to_css_hex(),
+        AlertKind::Warning => palette.alert_warning.to_css_hex(),
+        AlertKind::Caution => palette.alert_caution.to_css_hex(),
+    }
+}
+
 fn render_rich_blocks(
     blocks: &[DocBlock],
     out: &mut String,
+    palette: &SemanticPalette,
     card: &str,
     callout_bg: &str,
     border: &str,
-    accent: &str,
     code_bg: &str,
 ) {
     for block in blocks {
@@ -133,7 +172,7 @@ fn render_rich_blocks(
             }
             DocBlock::CodeBlock { code, .. } => {
                 out.push_str(&format!(
-                    "<pre style=\"background:{code_bg};border:1px solid {border};border-radius:6px;padding:12px;font-family:Consolas,monospace;font-size:13px;\"><code>{}</code></pre>",
+                    "<pre style=\"background:{code_bg};border:1px solid {border};border-radius:6px;padding:12px;font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;\"><code>{}</code></pre>",
                     escape_html(code)
                 ));
             }
@@ -141,7 +180,7 @@ fn render_rich_blocks(
                 out.push_str(&format!(
                     "<blockquote style=\"margin:10px 0;padding:4px 14px;border-left:4px solid {border};\">"
                 ));
-                render_rich_blocks(inner, out, card, callout_bg, border, accent, code_bg);
+                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
                 out.push_str("</blockquote>");
             }
             DocBlock::Alert {
@@ -149,11 +188,12 @@ fn render_rich_blocks(
                 blocks: inner,
                 ..
             } => {
+                let alert_hex = alert_color_hex(palette, *kind);
                 out.push_str(&format!(
-                    "<div style=\"margin:12px 0;padding:10px 14px;border-left:4px solid {accent};background:{callout_bg};border-radius:6px;\"><div style=\"font-weight:700;color:{accent};margin-bottom:4px;\">{}</div>",
+                    "<div style=\"margin:12px 0;padding:10px 14px;border-left:4px solid {alert_hex};background:{callout_bg};border-radius:6px;\"><div style=\"font-weight:700;color:{alert_hex};margin-bottom:4px;\">{}</div>",
                     kind.label()
                 ));
-                render_rich_blocks(inner, out, card, callout_bg, border, accent, code_bg);
+                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
                 out.push_str("</div>");
             }
             DocBlock::List { items } => {
@@ -227,7 +267,7 @@ fn render_rich_blocks(
             }
             DocBlock::LogLine { text, .. } | DocBlock::DiffLine { text, .. } => {
                 out.push_str(&format!(
-                    "<div style=\"font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;\">{}</div>",
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;\">{}</div>",
                     escape_html(text)
                 ));
             }
