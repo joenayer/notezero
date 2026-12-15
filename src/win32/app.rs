@@ -2,55 +2,73 @@
 //! dark-mode owner-drawn status bar, drag-and-drop, crash-safe atomic save, external file
 //! auto-reload on `WM_ACTIVATEAPP`, `.LOG` auto-timestamp, and Reader/Split/Source modes.
 
-use std::time::SystemTime;
-
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HBRUSH, HDC,
-    HFONT, InvalidateRect, PAINTSTRUCT, ScreenToClient, SetBkColor, SetTextColor, UpdateWindow,
+    CreateFontW, CreateSolidBrush, DeleteObject, InvalidateRect, ScreenToClient, SetBkColor,
+    SetTextColor, UpdateWindow, HBRUSH, HDC, HFONT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{EM_GETMODIFY, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY};
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use windows_sys::Win32::UI::Shell::{DragAcceptFiles, HDROP, ShellExecuteW};
+use windows_sys::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyAcceleratorTable, DestroyWindow,
-    DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, HMENU, IDC_ARROW, LoadCursorW,
-    MSG, MoveWindow, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOW, SendMessageW,
-    SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateAcceleratorW, TranslateMessage,
-    WM_ACTIVATEAPP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT,
-    WM_SETREDRAW, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE, WS_VSCROLL,
+    CreateWindowExW, DefWindowProcW, DestroyAcceleratorTable, DestroyWindow, DispatchMessageW,
+    GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW,
+    MoveWindow, PostQuitMessage, RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowTextW, ShowWindow, TranslateAcceleratorW, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA, HMENU, IDC_ARROW,
+    MSG, SW_HIDE, SW_SHOW, WM_ACTIVATEAPP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT, WM_SETREDRAW, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
 use notezero::core::encoding::{
-    Encoding, LineEnding, TextStats, compute_stats, convert_line_ending, cursor_line_col,
-    to_utf16_crlf_nul,
+    compute_stats, convert_line_ending, to_utf16_crlf_nul, Encoding, LineEnding, TextStats,
 };
-use notezero::core::reader::{
-    DocFormat, Document, extract_outline, toggle_task_line,
-};
-use notezero::core::security::is_safe_link;
+use notezero::core::file_watch::FileStamp;
+use notezero::core::reader::{DocFormat, Document};
 use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
-use crate::win32::dialogs::{SaveChoice, load_settings, prompt_save_changes, save_settings};
+use crate::win32::dialogs::{load_settings, prompt_save_changes, save_settings, SaveChoice};
+use crate::win32::file_watch::check_active_tab_external_change;
 use crate::win32::find_bar::FindBar;
-use crate::win32::menu::{
-    STATUS_BAR_HEIGHT, StatusInfo, build_accelerators, build_menu_bar, paint_status_bar,
-    sync_menu_checks,
-};
-use crate::win32::outline_bar::{OUTLINE_WIDTH, OutlineBarState, paint_outline_bar};
-use crate::win32::reader_view::{ReaderHit, ReaderViewState, paint_reader_view};
-use crate::win32::tab_bar::{TAB_BAR_HEIGHT, TabHit, TabSummary, hit_test_tab_bar, paint_tab_bar};
-use crate::win32::theme::{Palette, apply_dark_titlebar};
-use crate::win32::{IDC_EDITOR, LaunchOptions, to_wide};
+use crate::win32::menu::{build_accelerators, build_menu_bar, sync_menu_checks, STATUS_BAR_HEIGHT};
+use crate::win32::outline_bar::{OutlineBarState, OUTLINE_WIDTH};
+use crate::win32::reader_view::ReaderViewState;
+use crate::win32::session_io::{restore_session_tabs, save_session_journal};
+use crate::win32::tab_bar::TAB_BAR_HEIGHT;
+use crate::win32::theme::{apply_dark_titlebar, Palette};
+use crate::win32::{to_wide, LaunchOptions, IDC_EDITOR};
+
+const TIMER_FILE_WATCH: usize = 1;
+const TIMER_SESSION_FLUSH: usize = 2;
+
+pub(crate) struct StatusNotice {
+    pub(crate) text: String,
+    pub(crate) warning: bool,
+}
+
+impl StatusNotice {
+    pub(crate) fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            warning: false,
+        }
+    }
+
+    pub(crate) fn warn(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            warning: true,
+        }
+    }
+}
 
 /// Files larger than 1 MiB auto-disable Win32 `EDIT` word wrap (avoiding $O(N^2)$ layout
 /// freezes) and skip duplicating full-buffer `UndoStack` snapshots.
@@ -68,7 +86,9 @@ pub(crate) struct TabState {
     pub(crate) doc: Option<Document>,
     pub(crate) stats: TextStats,
     pub(crate) reader: ReaderViewState,
-    pub(crate) last_mtime: Option<SystemTime>,
+    pub(crate) file_stamp: Option<FileStamp>,
+    pub(crate) conflict_notified_stamp: Option<FileStamp>,
+    pub(crate) missing_notified: bool,
     pub(crate) cursor_byte: usize,
 }
 
@@ -86,7 +106,9 @@ impl TabState {
             doc: None,
             stats: compute_stats(""),
             reader: ReaderViewState::default(),
-            last_mtime: None,
+            file_stamp: None,
+            conflict_notified_stamp: None,
+            missing_notified: false,
             cursor_byte: 0,
         }
     }
@@ -107,7 +129,8 @@ pub(crate) struct AppState {
     pub(crate) active: usize,
     pub(crate) find_bar: FindBar,
     pub(crate) outline_bar: OutlineBarState,
-    pub(crate) status_notice: Option<String>,
+    pub(crate) status_notice: Option<StatusNotice>,
+    pub(crate) session_dirty: bool,
     pub(crate) suppress_change: bool,
 }
 
@@ -120,7 +143,17 @@ impl AppState {
         &mut self.tabs[self.active]
     }
 
+    pub(crate) fn window_dpi(&self) -> u32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        if dpi == 0 {
+            96
+        } else {
+            dpi
+        }
+    }
+
     pub(crate) fn rebuild_fonts_and_brushes(&mut self) {
+        let dpi = self.window_dpi() as i32;
         unsafe {
             if !self.editor_font.is_null() {
                 DeleteObject(self.editor_font);
@@ -134,7 +167,7 @@ impl AppState {
             let pt = (self.settings.font_size as f32 * (self.settings.zoom_percent as f32 / 100.0))
                 .round()
                 .clamp(7.0, 96.0) as i32;
-            let height = -((pt * 96) / 72);
+            let height = -((pt * dpi) / 72);
             let face = to_wide(&self.settings.font_name);
             self.editor_font =
                 CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, face.as_ptr());
@@ -220,15 +253,20 @@ impl AppState {
         let normalized = convert_line_ending(&raw, LineEnding::Lf);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
+        let mut changed = false;
         if tab.text != normalized {
             tab.text = normalized;
             tab.dirty = true;
+            changed = true;
             if tab.text.len() <= LARGE_FILE_THRESHOLD {
                 tab.undo.push(tab.text.clone());
             }
             tab.reparse(parse_now);
         }
         tab.cursor_byte = utf16_offset_to_utf8_lf(&raw, start_u16 as usize);
+        if changed {
+            self.session_dirty = true;
+        }
         unsafe {
             SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
         }
@@ -273,7 +311,7 @@ impl AppState {
         sync_menu_checks(self.hmenu, &self.settings, t.encoding, t.line_ending);
     }
 
-    fn client_rect(&self) -> RECT {
+    pub(crate) fn client_rect(&self) -> RECT {
         let mut r = RECT {
             left: 0,
             top: 0,
@@ -423,191 +461,6 @@ impl AppState {
         self.layout_children();
         self.invalidate();
     }
-
-    fn handle_paint(&mut self) {
-        let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-        let hdc = unsafe { BeginPaint(self.hwnd, &mut ps) };
-        let cr = self.client_rect();
-
-        let tab_summaries: Vec<TabSummary> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, t)| TabSummary {
-                title: t.title.clone(),
-                badge: t.format.badge(),
-                dirty: t.dirty,
-                active: i == self.active,
-            })
-            .collect();
-        paint_tab_bar(
-            hdc,
-            RECT {
-                left: cr.left,
-                top: cr.top,
-                right: cr.right,
-                bottom: TAB_BAR_HEIGHT,
-            },
-            &tab_summaries,
-            self.settings.reader_mode,
-            self.settings.show_outline,
-            &self.palette,
-        );
-
-        if self.find_bar.visible {
-            let fb_r = RECT {
-                left: cr.left,
-                top: TAB_BAR_HEIGHT,
-                right: cr.right,
-                bottom: TAB_BAR_HEIGHT + self.find_bar.height(),
-            };
-            unsafe {
-                FillRect(hdc, &fb_r, self.surface_brush);
-            }
-        }
-
-        if let Some(rr) = self.reader_rect() {
-            let query = if self.find_bar.visible {
-                self.find_bar.query()
-            } else {
-                String::new()
-            };
-            let palette = self.palette;
-            let zoom = self.settings.zoom_percent;
-            let tab = &mut self.tabs[self.active];
-            let _ = tab.ensure_doc();
-            if let Some(ref doc) = tab.doc {
-                paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, zoom, &query);
-            }
-        }
-
-        if let Some(or) = self.outline_rect() {
-            let palette = self.palette;
-            let mode = self.settings.reader_mode;
-            let (entries, active_line) = {
-                let tab = &mut self.tabs[self.active];
-                let entries = extract_outline(tab.ensure_doc());
-                let active_ln = if mode == ReaderMode::Source {
-                    cursor_line_col(&tab.text, tab.cursor_byte).0
-                } else {
-                    tab.reader.active_outline_line(&entries)
-                };
-                (entries, active_ln)
-            };
-            paint_outline_bar(
-                hdc,
-                or,
-                &entries,
-                active_line,
-                &mut self.outline_bar,
-                &palette,
-            );
-        }
-
-        if self.settings.status_bar {
-            let sb_r = RECT {
-                left: cr.left,
-                top: (cr.bottom - STATUS_BAR_HEIGHT).max(0),
-                right: cr.right,
-                bottom: cr.bottom,
-            };
-            let tab = self.tab();
-            let (line, col) = cursor_line_col(&tab.text, tab.cursor_byte);
-            let info = StatusInfo {
-                line,
-                col,
-                stats: tab.stats,
-                zoom_percent: self.settings.zoom_percent,
-                eol: tab.line_ending,
-                encoding: tab.encoding,
-                badge: tab.format.badge(),
-                notice: self.status_notice.as_deref(),
-            };
-            paint_status_bar(hdc, sb_r, &self.palette, &info);
-        }
-
-        unsafe {
-            EndPaint(self.hwnd, &ps);
-        }
-    }
-
-    fn handle_click(&mut self, x: i32, y: i32) {
-        self.status_notice = None;
-        let cr = self.client_rect();
-        let tab_rect = RECT {
-            left: cr.left,
-            top: cr.top,
-            right: cr.right,
-            bottom: TAB_BAR_HEIGHT,
-        };
-        match hit_test_tab_bar(tab_rect, self.tabs.len(), x, y) {
-            TabHit::ToggleOutline => {
-                self.toggle_outline();
-                return;
-            }
-            TabHit::CopyRichText => {
-                self.copy_rich_text();
-                return;
-            }
-            TabHit::SelectTab(i) => {
-                self.select_tab(i);
-                return;
-            }
-            TabHit::CloseTab(i) => {
-                self.close_tab(i);
-                return;
-            }
-            TabHit::NewTab => {
-                self.new_tab();
-                return;
-            }
-            TabHit::SetMode(m) => {
-                self.set_reader_mode(m);
-                return;
-            }
-            TabHit::None => {}
-        }
-
-        if let Some(line) = self.outline_bar.hit_test(x, y) {
-            self.jump_to_source_line(line);
-            return;
-        }
-
-        if let Some(hit) = self.tab().reader.hit_test(x, y) {
-            match hit {
-                ReaderHit::Link(url) => {
-                    if is_safe_link(&url) {
-                        let verb = to_wide("open");
-                        let target = to_wide(&url);
-                        unsafe {
-                            ShellExecuteW(
-                                self.hwnd,
-                                verb.as_ptr(),
-                                target.as_ptr(),
-                                std::ptr::null(),
-                                std::ptr::null(),
-                                SW_SHOW,
-                            );
-                        }
-                    }
-                }
-                ReaderHit::TaskCheckbox(line_1based) => {
-                    if let Some(updated) = toggle_task_line(&self.tab().text, line_1based) {
-                        let parse_now = self.settings.reader_mode != ReaderMode::Source;
-                        let tab = self.tab_mut();
-                        tab.text = updated.clone();
-                        tab.dirty = true;
-                        if tab.text.len() <= LARGE_FILE_THRESHOLD {
-                            tab.undo.push(updated);
-                        }
-                        tab.reparse(parse_now);
-                        self.load_active_tab_into_editor();
-                        self.invalidate();
-                    }
-                }
-            }
-        }
-    }
 }
 
 pub fn run_app(opts: LaunchOptions) -> i32 {
@@ -680,14 +533,19 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         find_bar,
         outline_bar: OutlineBarState::default(),
         status_notice: None,
+        session_dirty: false,
         suppress_change: false,
     });
     state.rebuild_fonts_and_brushes();
     state.create_editor();
     state.load_active_tab_into_editor();
 
-    for path in &opts.files {
-        state.open_file(path, opts.force_encoding);
+    if opts.files.is_empty() && !opts.benchmark_exit {
+        restore_session_tabs(&mut state);
+    } else {
+        for path in &opts.files {
+            state.open_file(path, opts.force_encoding);
+        }
     }
     state.layout_children();
 
@@ -695,6 +553,8 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         DragAcceptFiles(hwnd, 1);
+        SetTimer(hwnd, TIMER_FILE_WATCH, 2000, None);
+        SetTimer(hwnd, TIMER_SESSION_FLUSH, 5000, None);
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
     }
@@ -766,7 +626,9 @@ unsafe extern "system" fn wnd_proc(
             }
             if let Some(or) = state.outline_rect() {
                 if pt.x >= or.left && pt.x < or.right && pt.y >= or.top && pt.y < or.bottom {
-                    state.outline_bar.scroll_by(step / 2, (or.bottom - or.top).max(1));
+                    state
+                        .outline_bar
+                        .scroll_by(step / 2, (or.bottom - or.top).max(1));
                     state.invalidate();
                     return 0;
                 }
@@ -811,9 +673,23 @@ unsafe extern "system" fn wnd_proc(
             state.handle_drop_files(wparam as HDROP);
             0
         }
+        WM_TIMER => {
+            if wparam == TIMER_FILE_WATCH {
+                check_active_tab_external_change(state);
+            } else if wparam == TIMER_SESSION_FLUSH && state.session_dirty {
+                state.sync_from_editor();
+                save_session_journal(state);
+                state.session_dirty = false;
+            }
+            0
+        }
         WM_ACTIVATEAPP => {
             if wparam != 0 {
-                state.check_external_reload();
+                check_active_tab_external_change(state);
+            } else if state.session_dirty {
+                state.sync_from_editor();
+                save_session_journal(state);
+                state.session_dirty = false;
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -828,10 +704,16 @@ unsafe extern "system" fn wnd_proc(
                             }
                         }
                         SaveChoice::Cancel => return 0,
-                        SaveChoice::DontSave => {}
+                        SaveChoice::DontSave => {
+                            state.tabs[i].dirty = false;
+                            if state.tabs[i].path.is_none() {
+                                state.tabs[i].text.clear();
+                            }
+                        }
                     }
                 }
             }
+            save_session_journal(state);
             let mut wr = RECT {
                 left: 0,
                 top: 0,
@@ -854,6 +736,8 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_DESTROY => {
             unsafe {
+                KillTimer(hwnd, TIMER_FILE_WATCH);
+                KillTimer(hwnd, TIMER_SESSION_FLUSH);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let boxed = Box::from_raw(ptr);
                 if !boxed.ui_font.is_null() {

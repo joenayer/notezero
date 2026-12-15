@@ -1,7 +1,7 @@
 //! Multi-format auto-reader parsers for JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff, and YAML/TOML.
 
 use crate::core::reader::{
-    Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document, OutlineEntry, spans_plain_text,
+    spans_plain_text, Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document, OutlineEntry,
 };
 
 /// Parses JSON or JSONL into a validated badge + pretty-printed structured code block.
@@ -339,11 +339,19 @@ impl<'a> JsonParser<'a> {
             b'f' => self.parse_literal(b"false", out),
             b'n' => self.parse_literal(b"null", out),
             b'-' | b'0'..=b'9' => self.parse_number(out),
-            _ => Err(format!("Unexpected token '{}' at byte {}", b as char, self.pos)),
+            _ => Err(format!(
+                "Unexpected token '{}' at byte {}",
+                b as char, self.pos
+            )),
         }
     }
 
-    fn parse_object(&mut self, out: &mut String, indent: usize, depth: usize) -> Result<(), String> {
+    fn parse_object(
+        &mut self,
+        out: &mut String,
+        indent: usize,
+        depth: usize,
+    ) -> Result<(), String> {
         self.pos += 1; // '{'
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -447,7 +455,12 @@ impl<'a> JsonParser<'a> {
                         }
                         self.pos += 4;
                     }
-                    _ => return Err(format!("Invalid escape '\\{}' at byte {}", esc as char, self.pos)),
+                    _ => {
+                        return Err(format!(
+                            "Invalid escape '\\{}' at byte {}",
+                            esc as char, self.pos
+                        ))
+                    }
                 }
             } else if b < 0x20 {
                 return Err(format!("Unescaped control character at byte {}", self.pos));
@@ -604,7 +617,11 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                             let is_array = trimmed.starts_with("[[") && trimmed.ends_with("]]");
                             let inner = trimmed.trim_matches(['[', ']']).trim();
                             if !inner.is_empty() {
-                                let level = if is_array || inner.contains('.') { 2 } else { 1 };
+                                let level = if is_array || inner.contains('.') {
+                                    2
+                                } else {
+                                    1
+                                };
                                 out.push(OutlineEntry {
                                     level,
                                     title: inner.to_owned(),
@@ -623,7 +640,8 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                         if out.len() >= MAX_STRUCTURED_OUTLINE {
                             break;
                         }
-                        if line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#') {
+                        if line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#')
+                        {
                             continue;
                         }
                         let trimmed = line.trim();

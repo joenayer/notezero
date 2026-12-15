@@ -58,19 +58,32 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
 /// Teams, or Google Docs preserves Fluent formatting and CVE-2026-20841 link safety.
 pub fn format_cf_html(doc: &Document, dark: bool) -> String {
     let (fg, card, callout_bg, border, accent, code_bg) = if dark {
-        ("#e8e8e8", "#25282e", "#1c2836", "#3a3d44", "#60cdff", "#2a2d33")
+        (
+            "#e8e8e8", "#25282e", "#1c2836", "#3a3d44", "#60cdff", "#2a2d33",
+        )
     } else {
-        ("#1b1f24", "#f7f9fc", "#f0f6fc", "#e0e5ec", "#0067c0", "#f3f5f9")
+        (
+            "#1b1f24", "#f7f9fc", "#f0f6fc", "#e0e5ec", "#0067c0", "#f3f5f9",
+        )
     };
 
     let mut fragment = String::with_capacity(2048);
     fragment.push_str(&format!(
         "<div style=\"font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:{fg};\">"
     ));
-    render_rich_blocks(&doc.blocks, &mut fragment, card, callout_bg, border, accent, code_bg);
+    render_rich_blocks(
+        &doc.blocks,
+        &mut fragment,
+        card,
+        callout_bg,
+        border,
+        accent,
+        code_bg,
+    );
     fragment.push_str("</div>");
 
-    let prefix = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->";
+    let prefix =
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->";
     let suffix = "<!--EndFragment--></body></html>";
     let header_template = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
     let header_len = header_template.len();
@@ -316,7 +329,9 @@ fn render_blocks(blocks: &[DocBlock], out: &mut String) {
             }
             DocBlock::ThematicBreak => out.push_str("<hr>\n"),
             DocBlock::Frontmatter { entries } => {
-                out.push_str("<table>\n<thead><tr><th>Property</th><th>Value</th></tr></thead>\n<tbody>\n");
+                out.push_str(
+                    "<table>\n<thead><tr><th>Property</th><th>Value</th></tr></thead>\n<tbody>\n",
+                );
                 for (k, v) in entries {
                     out.push_str(&format!(
                         "<tr><td><strong>{}</strong></td><td>{}</td></tr>\n",

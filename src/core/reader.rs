@@ -10,6 +10,7 @@ use crate::core::reader_formats::{
 };
 use crate::core::security::is_safe_link;
 
+pub use crate::core::checkbox::toggle_task_line;
 pub use crate::core::reader_html::{export_html, format_cf_html};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,7 +356,9 @@ pub fn parse_markdown(text: &str) -> Document {
                 }
                 Tag::CodeBlock(kind) => {
                     let lang = match kind {
-                        CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_owned(),
+                        CodeBlockKind::Fenced(l) => {
+                            l.split_whitespace().next().unwrap_or("").to_owned()
+                        }
                         CodeBlockKind::Indented => String::new(),
                     };
                     code_block = Some((lang, String::new(), src_line));
@@ -700,7 +703,12 @@ pub(crate) fn push_text_with_autolinks(out: &mut Vec<DocSpan>, text: &str, base:
         let mut end = candidate
             .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
             .unwrap_or(candidate.len());
-        while end > 0 && matches!(candidate.as_bytes()[end - 1], b'.' | b',' | b';' | b')' | b']') {
+        while end > 0
+            && matches!(
+                candidate.as_bytes()[end - 1],
+                b'.' | b',' | b';' | b')' | b']'
+            )
+        {
             end -= 1;
         }
         let url = &candidate[..end];
@@ -713,25 +721,6 @@ pub(crate) fn push_text_with_autolinks(out: &mut Vec<DocSpan>, text: &str, base:
         });
         rest = &candidate[end..];
     }
-}
-
-/// Toggles a Markdown GFM task checkbox (`- [ ]` <-> `- [x]`) on a 1-based line number.
-pub fn toggle_task_line(markdown: &str, line_1based: usize) -> Option<String> {
-    if line_1based == 0 {
-        return None;
-    }
-    let mut lines: Vec<String> = markdown.split('\n').map(ToOwned::to_owned).collect();
-    let idx = line_1based - 1;
-    let target = lines.get_mut(idx)?;
-    if let Some(pos) = target.find("[ ]") {
-        target.replace_range(pos..pos + 3, "[x]");
-        return Some(lines.join("\n"));
-    }
-    if let Some(pos) = target.find("[x]").or_else(|| target.find("[X]")) {
-        target.replace_range(pos..pos + 3, "[ ]");
-        return Some(lines.join("\n"));
-    }
-    None
 }
 
 /// Extracts headings (`#`–`######`) from Markdown documents, or section/key anchors

@@ -6,16 +6,17 @@ use windows_sys::Win32::Graphics::Gdi::HFONT;
 use windows_sys::Win32::UI::Controls::BST_CHECKED;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CreateWindowExW, ES_AUTOHSCROLL,
-    GetWindowTextLengthW, GetWindowTextW, HMENU, MoveWindow, SW_HIDE, SW_SHOW, SendMessageW,
-    SetWindowTextW, ShowWindow, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
+    CreateWindowExW, GetWindowTextLengthW, GetWindowTextW, MoveWindow, SendMessageW,
+    SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
+    ES_AUTOHSCROLL, HMENU, SW_HIDE, SW_SHOW, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
-use notezero::core::search::SearchOptions;
 use crate::win32::{
-    IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
-    IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, from_wide, to_wide,
+    from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT,
+    IDC_FIND_PREV, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT,
+    IDC_WRAP_AROUND,
 };
+use notezero::core::search::SearchOptions;
 
 const EM_SETCUEBANNER: u32 = 0x1501;
 const SS_CENTERIMAGE: u32 = 0x0200;

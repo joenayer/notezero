@@ -61,10 +61,7 @@ pub fn find_all(haystack: &str, needle: &str, opts: SearchOptions) -> Vec<MatchS
                 matches.push(MatchSpan { start, end });
                 offset = end;
             } else {
-                let step = haystack[start..]
-                    .chars()
-                    .next()
-                    .map_or(1, char::len_utf8);
+                let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
                 offset = start + step;
             }
         }
@@ -72,7 +69,10 @@ pub fn find_all(haystack: &str, needle: &str, opts: SearchOptions) -> Vec<MatchS
     }
 
     // Unicode-safe case-insensitive matching preserving original byte boundaries.
-    let needle_chars: Vec<String> = needle.chars().map(|c| c.to_lowercase().to_string()).collect();
+    let needle_chars: Vec<String> = needle
+        .chars()
+        .map(|c| c.to_lowercase().to_string())
+        .collect();
     let hay_chars: Vec<(usize, usize, String)> = haystack
         .char_indices()
         .map(|(idx, ch)| (idx, idx + ch.len_utf8(), ch.to_lowercase().to_string()))

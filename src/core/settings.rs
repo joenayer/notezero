@@ -170,9 +170,15 @@ impl Settings {
     pub fn to_ini(&self) -> String {
         let mut out = String::with_capacity(512);
         out.push_str("[general]\n");
-        out.push_str(&format!("font_name={}\n", self.font_name.replace(['\r', '\n'], "")));
+        out.push_str(&format!(
+            "font_name={}\n",
+            self.font_name.replace(['\r', '\n'], "")
+        ));
         out.push_str(&format!("font_size={}\n", self.font_size.clamp(8, 72)));
-        out.push_str(&format!("zoom_percent={}\n", self.zoom_percent.clamp(25, 500)));
+        out.push_str(&format!(
+            "zoom_percent={}\n",
+            self.zoom_percent.clamp(25, 500)
+        ));
         out.push_str(&format!("word_wrap={}\n", self.word_wrap));
         out.push_str(&format!("status_bar={}\n", self.status_bar));
         out.push_str(&format!("show_outline={}\n", self.show_outline));

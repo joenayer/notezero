@@ -37,7 +37,11 @@ impl UndoStack {
 
     /// Pushes a new snapshot if it differs from the current snapshot, clearing any redo tail.
     pub fn push(&mut self, text: String) {
-        if self.snapshots.get(self.index).is_some_and(|cur| *cur == text) {
+        if self
+            .snapshots
+            .get(self.index)
+            .is_some_and(|cur| *cur == text)
+        {
             return;
         }
         self.snapshots.truncate(self.index + 1);
@@ -76,9 +80,7 @@ impl UndoStack {
     }
 
     pub fn current(&self) -> &str {
-        self.snapshots
-            .get(self.index)
-            .map_or("", String::as_str)
+        self.snapshots.get(self.index).map_or("", String::as_str)
     }
 
     pub fn len(&self) -> usize {

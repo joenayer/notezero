@@ -6,9 +6,9 @@
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-    DrawTextW, FillRect, HDC, LineTo, MoveToEx, PS_SOLID, RoundRect, SRCCOPY, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    DeleteDC, DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, RoundRect, SelectObject,
+    SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC,
+    PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::theme::Palette;
@@ -236,8 +236,38 @@ pub fn paint_tab_bar(
         DeleteObject(bg_brush);
 
         let font_face = to_wide("Segoe UI");
-        let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
-        let bold_font = CreateFontW(-12, 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
+        let font = CreateFontW(
+            -13,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5,
+            0,
+            font_face.as_ptr(),
+        );
+        let bold_font = CreateFontW(
+            -12,
+            0,
+            0,
+            0,
+            600,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5,
+            0,
+            font_face.as_ptr(),
+        );
         let old_font = SelectObject(mem_dc, font);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
@@ -253,7 +283,15 @@ pub fn paint_tab_bar(
         };
         let out_b = CreateSolidBrush(out_bg);
         let old_ob = SelectObject(mem_dc, out_b);
-        RoundRect(mem_dc, out_r.left, out_r.top, out_r.right, out_r.bottom, 6, 6);
+        RoundRect(
+            mem_dc,
+            out_r.left,
+            out_r.top,
+            out_r.right,
+            out_r.bottom,
+            6,
+            6,
+        );
         SelectObject(mem_dc, old_ob);
         DeleteObject(out_b);
 

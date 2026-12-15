@@ -1,0 +1,187 @@
+//! Crash-proof session journal & unsaved draft recovery under `%LOCALAPPDATA%\NoteZero\sessions\`.
+//! Uses atomic temp-file + `FlushFileBuffers` + `MoveFileExW` writes via `atomic_write_file`.
+
+use std::path::{Path, PathBuf};
+
+use notezero::core::encoding::{compute_stats, decode_bytes};
+use notezero::core::file_watch::FileStamp;
+use notezero::core::reader::{detect_format, parse_document};
+use notezero::core::session::{
+    deserialize_session, serialize_session, SessionSnapshot, SessionTab, MAX_DRAFT_BYTES,
+};
+use notezero::core::settings::ReaderMode;
+use notezero::core::undo::UndoStack;
+
+use crate::win32::app::{AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD};
+use crate::win32::dialogs::atomic_write_file;
+use crate::win32::reader_view::ReaderViewState;
+
+fn session_file_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
+    let mut dir = PathBuf::from(base);
+    dir.push("NoteZero");
+    dir.push("sessions");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.push("session.nzs");
+    Some(dir)
+}
+
+/// Builds a `SessionSnapshot` from the current tabs and persists it atomically.
+pub(crate) fn save_session_journal(state: &AppState) {
+    let Some(path) = session_file_path() else {
+        return;
+    };
+    let tabs: Vec<SessionTab> = state
+        .tabs
+        .iter()
+        .map(|t| {
+            let need_draft = (t.dirty || t.path.is_none()) && t.text.len() <= MAX_DRAFT_BYTES;
+            SessionTab {
+                path: t.path.clone(),
+                title: t.title.clone(),
+                encoding: t.encoding,
+                line_ending: t.line_ending,
+                dirty: t.dirty,
+                cursor_byte: t.cursor_byte,
+                scroll_y: t.reader.scroll_y,
+                draft_text: if need_draft && (!t.text.is_empty() || t.dirty) {
+                    Some(t.text.clone())
+                } else {
+                    None
+                },
+            }
+        })
+        .collect();
+
+    let only_empty_untitled =
+        tabs.len() == 1 && tabs[0].path.is_none() && !tabs[0].dirty && tabs[0].draft_text.is_none();
+    if only_empty_untitled {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+
+    let snapshot = SessionSnapshot {
+        active_index: state.active,
+        tabs,
+    };
+    let bytes = serialize_session(&snapshot);
+    if let Some(path_str) = path.to_str() {
+        let _ = atomic_write_file(path_str, &bytes);
+    }
+}
+
+/// Attempts to restore tabs and unsaved drafts from `%LOCALAPPDATA%\NoteZero\sessions\session.nzs`.
+pub(crate) fn restore_session_tabs(state: &mut AppState) {
+    let Some(path) = session_file_path() else {
+        return;
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(snapshot) = deserialize_session(&bytes) else {
+        // Corrupted or truncated journal — ignore safely rather than crashing.
+        return;
+    };
+    if snapshot.tabs.is_empty() {
+        return;
+    }
+
+    let mut restored = Vec::with_capacity(snapshot.tabs.len());
+    let mut recovered_drafts = 0usize;
+
+    for st in snapshot.tabs {
+        let (text, encoding, line_ending, file_stamp, dirty) = if let Some(draft) = st.draft_text {
+            if st.dirty {
+                recovered_drafts += 1;
+            }
+            let stamp = st.path.as_deref().and_then(FileStamp::read_from_path);
+            (draft, st.encoding, st.line_ending, stamp, st.dirty)
+        } else if let Some(ref file_path) = st.path {
+            let Ok(disk_bytes) = std::fs::read(file_path) else {
+                continue;
+            };
+            let decoded = decode_bytes(&disk_bytes);
+            let stamp = FileStamp::read_from_path(file_path);
+            (
+                decoded.text,
+                decoded.encoding,
+                decoded.line_ending,
+                stamp,
+                false,
+            )
+        } else {
+            continue;
+        };
+
+        let title = st.path.as_deref().map_or_else(
+            || {
+                if st.title.is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    st.title.clone()
+                }
+            },
+            |p| {
+                Path::new(p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(p)
+                    .to_owned()
+            },
+        );
+        let format = detect_format(st.path.as_deref(), &text);
+        let stats = compute_stats(&text);
+        let doc = if state.settings.reader_mode != ReaderMode::Source {
+            Some(parse_document(&text, st.path.as_deref()))
+        } else {
+            None
+        };
+        let undo = if text.len() > LARGE_FILE_THRESHOLD {
+            UndoStack::new_empty()
+        } else {
+            UndoStack::new(text.clone())
+        };
+        let reader = ReaderViewState {
+            scroll_y: st.scroll_y.max(0),
+            ..Default::default()
+        };
+        let cursor_byte = st.cursor_byte.min(text.len());
+
+        restored.push(TabState {
+            path: st.path,
+            title,
+            text,
+            encoding,
+            line_ending,
+            dirty,
+            undo,
+            format,
+            doc,
+            stats,
+            reader,
+            file_stamp,
+            conflict_notified_stamp: None,
+            missing_notified: false,
+            cursor_byte,
+        });
+    }
+
+    if restored.is_empty() {
+        return;
+    }
+
+    let count = restored.len();
+    state.tabs = restored;
+    state.active = snapshot.active_index.min(count - 1);
+    if state.tab().format.supports_reader_default() {
+        state.settings.reader_mode = ReaderMode::Reader;
+    }
+    state.status_notice = Some(if recovered_drafts > 0 {
+        StatusNotice::info(format!(
+            "Recovered {recovered_drafts} unsaved draft(s) from session journal"
+        ))
+    } else {
+        StatusNotice::info(format!("Restored {count} tab(s) from previous session"))
+    });
+    state.load_active_tab_into_editor();
+}

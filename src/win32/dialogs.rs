@@ -8,19 +8,19 @@ use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{HWND, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::LOGFONTW;
 use windows_sys::Win32::Storage::FileSystem::{
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    CF_INITTOLOGFONTSTRUCT, CF_SCREENFONTS, CHOOSEFONTW, ChooseFontW, GetOpenFileNameW,
-    GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    ChooseFontW, GetOpenFileNameW, GetSaveFileNameW, CF_INITTOLOGFONTSTRUCT, CF_SCREENFONTS,
+    CHOOSEFONTW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL, MessageBoxW,
+    MessageBoxW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL,
 };
 
-use notezero::core::settings::Settings;
 use crate::win32::{from_wide, to_wide};
+use notezero::core::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveChoice {
@@ -115,7 +115,11 @@ pub fn save_file_dialog(hwnd: HWND, default_name: &str, html_only: bool) -> Opti
 }
 
 /// Opens the native Win32 Font chooser dialog and returns `(font_name, point_size)`.
-pub fn choose_font_dialog(hwnd: HWND, current_name: &str, current_pt: i32) -> Option<(String, i32)> {
+pub fn choose_font_dialog(
+    hwnd: HWND,
+    current_name: &str,
+    current_pt: i32,
+) -> Option<(String, i32)> {
     let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
     lf.lfHeight = -((current_pt.clamp(8, 72) * 96) / 72);
     lf.lfWeight = 400;

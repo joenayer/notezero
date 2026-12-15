@@ -1,12 +1,16 @@
 //! Native Win32 GUI layer for NoteZero (thin `unsafe` FFI wrapper over `windows-sys`).
 
 pub mod app;
+pub mod app_paint;
 pub mod commands;
 pub mod dialogs;
+pub mod file_watch;
 pub mod find_bar;
 pub mod menu;
 pub mod outline_bar;
+pub mod reader_state;
 pub mod reader_view;
+pub mod session_io;
 pub mod tab_bar;
 pub mod theme;
 
