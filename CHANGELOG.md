@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- **Anti-Aliased Fluent 2 GDI+ Vector Craft (`src/win32/fluent_draw.rs`)**: dynamically loaded `gdiplus.dll` with automatic GDI fallback powering anti-aliased rounded tabs, segmented view-mode pills, 6dp dirty indicators, callout cards with rounded-corner-clipped left accent bars, status pills, checkboxes, and outline selection pills.
+- **Native Fluent 2 Settings Dialog (`src/win32/settings_dialog.rs`)**: DWM-themed, DPI-scaled modal Settings window (`Ctrl+,` or `⚙`) with live-apply and `notezero.ini` persistence for Theme (`System` / `Light Mica` / `Dark Mica` / `Warm Paper`), Accent (`Windows Accent` / `NoteZero Blue`), Default View Mode (`Reader` / `Split` / `Source`), Word Wrap, Document Outline, and Editor Font Size (`9pt`–`24pt` stepper + `Choose Font...`).
+- **Draggable Split View Divider & Drag-Scrollable Overlay Scrollbars**: interactive `4dp` Split divider (`split_ratio` clamped `0.25..=0.75`, `IDC_SIZEWE`, double-click reset to `0.5`) and Windows 11 `3dp -> 6dp` hover/drag-scrollable overlay scrollbars for Reader View and Document Outline.
+- **Native Windows 11 Keyboard Shortcuts**: `Ctrl+,` (Settings), `Ctrl+1/2/3` (Reader / Split / Source), `Ctrl+Shift+O` (Document Outline), `Ctrl+Shift+C` (Copy Rich Text `CF_HTML`), `Ctrl+Tab` / `Ctrl+Shift+Tab` (Next/Previous Tab), and `Ctrl+0` (Reset Zoom).
+- **Universal `.env`/`.ini`/`.xml`/`.html`/`.csv`/`.log` Auto-Readers (`src/core/reader_structured.rs`, `src/core/reader_formats.rs`)**:
+  - `EnvConfig` (`.env`, `.env.*`, `.ini`, `.conf`, `.properties`, `.cfg`) with `[Section]` H2 outline headings, `Key | Value` tables, summary badge, and screenshare-safe secret masking (`••••••••`).
+  - `XmlMarkup` (`.xml`, `.svg`, `.csproj`, `.plist`, `.html`, `.htm`) with literal indented text (zero HTML/script execution), element count badge, outline anchors, and attribute tables.
+  - Upgraded `.csv`/`.tsv` (delimiter-aware `rows × cols` badge + 40-row outline sections for large tables) and `.log` (live severity-count badge + capped first-30 Error/Fatal outline jump entries).
+- **Zero-Admin Windows 11 Explorer Integration & File Formats Guide**: per-user `HKCU` context menu & "Open with" installer/uninstaller (`scripts/install_context_menu.ps1`, `scripts/uninstall_context_menu.ps1`) and `docs/FILE_FORMATS.md`.
+
+### Fixed
+- Avoided PowerShell wildcard expansion on `HKCU:\Software\Classes\*` in `scripts/install_context_menu.ps1` by creating registry keys via `[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey()`.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added
