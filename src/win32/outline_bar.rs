@@ -5,9 +5,9 @@
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
-    FillRect, HDC, LineTo, MoveToEx, PS_SOLID, RoundRect, SRCCOPY, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    DeleteDC, DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, RoundRect, SelectObject,
+    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID,
+    SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::theme::Palette;

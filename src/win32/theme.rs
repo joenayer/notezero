@@ -5,9 +5,7 @@ use std::ffi::c_void;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{CreateFontW, DeleteObject, HFONT};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
-};
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 use crate::win32::to_wide;
 use notezero::core::reader::DocSpan;
@@ -60,26 +58,26 @@ impl Palette {
     pub const fn light() -> Self {
         Self {
             dark: false,
-            window_bg: rgb(255, 255, 255),        // #FFFFFF reading canvas
-            surface_bg: rgb(243, 245, 249),       // #F3F5F9 Fluent chrome
-            tab_strip_bg: rgb(243, 245, 249),     // #F3F5F9 Fluent chrome
-            tab_active_bg: rgb(255, 255, 255),    // #FFFFFF active tab
-            outline_bg: rgb(247, 249, 252),       // #F7F9FC Outline sidebar surface
+            window_bg: rgb(255, 255, 255),     // #FFFFFF reading canvas
+            surface_bg: rgb(243, 245, 249),    // #F3F5F9 Fluent chrome
+            tab_strip_bg: rgb(243, 245, 249),  // #F3F5F9 Fluent chrome
+            tab_active_bg: rgb(255, 255, 255), // #FFFFFF active tab
+            outline_bg: rgb(247, 249, 252),    // #F7F9FC Outline sidebar surface
             outline_active_bg: rgb(230, 241, 251), // #E6F1FB soft Fluent blue active row
-            callout_bg: rgb(240, 246, 252),       // #F0F6FC soft blue callout
-            text_primary: rgb(27, 31, 36),        // #1B1F24 crisp Fluent ink
-            text_muted: rgb(91, 101, 114),        // #5B6572 secondary metadata
-            border: rgb(224, 229, 236),           // #E0E5EC hairline divider
-            accent: rgb(0, 103, 192),             // #0067C0 Windows Fluent blue
+            callout_bg: rgb(240, 246, 252),    // #F0F6FC soft blue callout
+            text_primary: rgb(27, 31, 36),     // #1B1F24 crisp Fluent ink
+            text_muted: rgb(91, 101, 114),     // #5B6572 secondary metadata
+            border: rgb(224, 229, 236),        // #E0E5EC hairline divider
+            accent: rgb(0, 103, 192),          // #0067C0 Windows Fluent blue
             accent_fg: rgb(255, 255, 255),
-            code_bg: rgb(243, 245, 249),          // #F3F5F9 subtle code card
-            table_stripe_bg: rgb(248, 250, 252),  // #F8FAFC crisp table zebra
+            code_bg: rgb(243, 245, 249), // #F3F5F9 subtle code card
+            table_stripe_bg: rgb(248, 250, 252), // #F8FAFC crisp table zebra
             find_highlight_bg: rgb(255, 235, 130),
-            alert_note: rgb(0, 103, 192),         // #0067C0
-            alert_tip: rgb(15, 123, 15),          // #0F7B0F
-            alert_important: rgb(130, 80, 223),   // #8250DF
-            alert_warning: rgb(157, 93, 0),       // #9D5D00
-            alert_caution: rgb(196, 43, 28),      // #C42B1C
+            alert_note: rgb(0, 103, 192),       // #0067C0
+            alert_tip: rgb(15, 123, 15),        // #0F7B0F
+            alert_important: rgb(130, 80, 223), // #8250DF
+            alert_warning: rgb(157, 93, 0),     // #9D5D00
+            alert_caution: rgb(196, 43, 28),    // #C42B1C
             diff_add_bg: rgb(223, 246, 221),
             diff_del_bg: rgb(253, 231, 233),
             pill_ok_bg: rgb(223, 246, 221),
@@ -185,8 +183,7 @@ pub fn is_system_dark_mode() -> bool {
 /// Applies DWM immersive dark mode, Windows 11 Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`),
 /// and rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`) via dynamic `dwmapi.dll` lookup.
 pub fn apply_dark_titlebar(hwnd: HWND, dark: bool) {
-    type DwmSetWindowAttributeFn =
-        unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+    type DwmSetWindowAttributeFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
 
     let dll = to_wide("dwmapi.dll");
     let hmod = unsafe { LoadLibraryW(dll.as_ptr()) };
@@ -229,13 +226,29 @@ pub struct ReaderFonts {
 }
 
 impl ReaderFonts {
-    pub fn create(zoom_percent: i32) -> Self {
-        let scale = (zoom_percent.clamp(25, 500) as f32) / 100.0;
+    pub fn create(zoom_percent: i32, dpi: u32) -> Self {
+        let dpi_scale = (dpi.clamp(72, 384) as f32) / 96.0;
+        let scale = ((zoom_percent.clamp(25, 500) as f32) / 100.0) * dpi_scale;
         let px = |base: f32| -> i32 { -((base * scale).round() as i32).max(9) };
         let ui = to_wide("Segoe UI");
         let mono = to_wide("Consolas");
         let mk = |face: &[u16], h: i32, weight: i32, italic: u32, strike: u32| unsafe {
-            CreateFontW(h, 0, 0, 0, weight, italic, 0, strike, 0, 0, 0, 5, 0, face.as_ptr())
+            CreateFontW(
+                h,
+                0,
+                0,
+                0,
+                weight,
+                italic,
+                0,
+                strike,
+                0,
+                0,
+                0,
+                5,
+                0,
+                face.as_ptr(),
+            )
         };
         Self {
             body: mk(&ui, px(15.0), 400, 0, 0),

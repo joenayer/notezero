@@ -8,48 +8,49 @@ use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::UI::Controls::{
     EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EN_CHANGE, GetWindowTextLengthW, GetWindowTextW, SendMessageW, WM_CLEAR, WM_CLOSE, WM_COPY,
+    GetWindowTextLengthW, GetWindowTextW, SendMessageW, EN_CHANGE, WM_CLEAR, WM_CLOSE, WM_COPY,
     WM_CUT, WM_PASTE,
 };
 
 use notezero::core::encoding::{
-    Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
-    decode_bytes_with, encode_bytes, is_dot_log,
+    compute_stats, convert_line_ending, cursor_line_col, decode_bytes, decode_bytes_with,
+    encode_bytes, is_dot_log, Encoding, LineEnding,
 };
+use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{
-    Document, clean_llm_paste, detect_format, export_html, format_cf_html, parse_document,
+    clean_llm_paste, detect_format, export_html, format_cf_html, parse_document, Document,
 };
 use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
 use notezero::core::settings::{ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD, TabState};
+use crate::win32::app::{AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD};
 use crate::win32::dialogs::{
-    SaveChoice, atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
-    prompt_save_changes, save_file_dialog, show_info,
+    atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
+    prompt_save_changes, save_file_dialog, show_info, SaveChoice,
 };
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::{
-    IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
-    IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH,
-    IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV,
-    IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO,
-    IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO,
-    IDM_ENC_ANSI, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_EOL_CR,
-    IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML,
-    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
-    IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
-    IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
-    IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_SYSTEM,
-    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET, from_wide,
-    to_wide,
+    from_wide, to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
+    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY,
+    IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT,
+    IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
+    IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE,
+    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
+    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT,
+    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE,
+    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER,
+    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
+    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
+    IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
+    IDM_VIEW_ZOOM_RESET,
 };
 
 const CF_UNICODETEXT: u32 = 13;
@@ -354,11 +355,9 @@ impl AppState {
                 }
             }
             IDM_EDIT_FONT => {
-                if let Some((name, pt)) = choose_font_dialog(
-                    self.hwnd,
-                    &self.settings.font_name,
-                    self.settings.font_size,
-                ) {
+                if let Some((name, pt)) =
+                    choose_font_dialog(self.hwnd, &self.settings.font_name, self.settings.font_size)
+                {
                     self.settings.font_name = name;
                     self.settings.font_size = pt;
                     self.rebuild_fonts_and_brushes();
@@ -462,9 +461,9 @@ impl AppState {
             format_cf_html(doc, dark)
         };
         if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
-            self.status_notice = Some("Copied rich text".to_owned());
+            self.status_notice = Some(StatusNotice::info("Copied rich text"));
         } else {
-            self.status_notice = Some("Clipboard busy — try again".to_owned());
+            self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
         }
         self.invalidate();
     }
@@ -513,7 +512,11 @@ impl AppState {
 
     pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
         let Ok(bytes) = std::fs::read(path) else {
-            show_info(self.hwnd, "NoteZero", &format!("Could not open file:\n{path}"));
+            show_info(
+                self.hwnd,
+                "NoteZero",
+                &format!("Could not open file:\n{path}"),
+            );
             return;
         };
         let decoded = match force_enc {
@@ -553,7 +556,7 @@ impl AppState {
         } else {
             UndoStack::new(text.clone())
         };
-        let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        let file_stamp = FileStamp::read_from_path(path);
         let new_tab = TabState {
             path: Some(path.to_owned()),
             title,
@@ -566,7 +569,9 @@ impl AppState {
             doc,
             stats,
             reader: ReaderViewState::default(),
-            last_mtime: mtime,
+            file_stamp,
+            conflict_notified_stamp: None,
+            missing_notified: false,
             cursor_byte: 0,
         };
 
@@ -585,6 +590,7 @@ impl AppState {
 
         self.settings.reader_mode = target_mode;
         self.settings.add_recent(path);
+        self.session_dirty = true;
         self.load_active_tab_into_editor();
         self.layout_children();
         self.invalidate();
@@ -623,9 +629,12 @@ impl AppState {
         tab.path = Some(path.clone());
         tab.title = title;
         tab.dirty = false;
-        tab.last_mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        tab.file_stamp = FileStamp::read_from_path(&path);
+        tab.conflict_notified_stamp = None;
+        tab.missing_notified = false;
         tab.reparse(parse_now);
         self.settings.add_recent(&path);
+        self.session_dirty = true;
         if idx == self.active {
             self.update_window_title();
         }
@@ -660,44 +669,11 @@ impl AppState {
                 self.active = self.tabs.len() - 1;
             }
         }
+        self.session_dirty = true;
         self.load_active_tab_into_editor();
         self.layout_children();
         self.invalidate();
         true
-    }
-
-    pub(crate) fn check_external_reload(&mut self) {
-        let Some(path) = self.tab().path.clone() else {
-            return;
-        };
-        if self.tab().dirty {
-            return;
-        }
-        let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
-            return;
-        };
-        if self.tab().last_mtime == Some(mtime) {
-            return;
-        }
-        if let Ok(bytes) = std::fs::read(&path) {
-            let decoded = decode_bytes(&bytes);
-            drop(bytes);
-            let parse_now = self.settings.reader_mode != ReaderMode::Source;
-            let tab = self.tab_mut();
-            if decoded.text.len() > LARGE_FILE_THRESHOLD {
-                tab.text = decoded.text;
-                tab.undo = UndoStack::new_empty();
-            } else {
-                tab.text = decoded.text.clone();
-                tab.undo.reset(decoded.text);
-            }
-            tab.encoding = decoded.encoding;
-            tab.line_ending = decoded.line_ending;
-            tab.last_mtime = Some(mtime);
-            tab.reparse(parse_now);
-            self.load_active_tab_into_editor();
-            self.invalidate();
-        }
     }
 }
 

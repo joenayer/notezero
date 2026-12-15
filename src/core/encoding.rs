@@ -399,7 +399,10 @@ pub fn to_utf16_crlf_nul(text: &str) -> Vec<u16> {
                 i += 1;
             }
         } else {
-            let ch = text[i..].chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
+            let ch = text[i..]
+                .chars()
+                .next()
+                .unwrap_or(char::REPLACEMENT_CHARACTER);
             let mut buf = [0u16; 2];
             out.extend_from_slice(ch.encode_utf16(&mut buf));
             i += ch.len_utf8();

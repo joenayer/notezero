@@ -1,16 +1,16 @@
 //! Comprehensive test suite for NoteZero's 100% safe Rust core.
 
 use notezero::core::encoding::{
-    Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
-    decode_bytes_with, detect_line_ending, encode_bytes, is_dot_log,
+    compute_stats, convert_line_ending, cursor_line_col, decode_bytes, decode_bytes_with,
+    detect_line_ending, encode_bytes, is_dot_log, Encoding, LineEnding,
 };
 use notezero::core::reader::{
-    AlertKind, Align, DiffLineKind, DocBlock, DocFormat, clean_llm_paste, detect_format,
-    export_html, extract_outline, format_cf_html, parse_document, parse_markdown,
-    spans_plain_text, toggle_task_line,
+    clean_llm_paste, detect_format, export_html, extract_outline, format_cf_html, parse_document,
+    parse_markdown, spans_plain_text, toggle_task_line, AlertKind, Align, DiffLineKind, DocBlock,
+    DocFormat,
 };
 use notezero::core::search::{
-    SearchOptions, find_all, find_next, find_prev, match_summary, replace_all,
+    find_all, find_next, find_prev, match_summary, replace_all, SearchOptions,
 };
 use notezero::core::security::{escape_html, is_safe_link};
 use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
@@ -54,7 +54,10 @@ fn security_blocks_cve_2026_20841_payloads() {
         "https://example.com\nX-Injected: true",
     ];
     for url in malicious {
-        assert!(!is_safe_link(url), "expected unsafe link to be blocked: {url}");
+        assert!(
+            !is_safe_link(url),
+            "expected unsafe link to be blocked: {url}"
+        );
     }
 }
 
@@ -126,7 +129,10 @@ fn encoding_line_endings_and_dot_log() {
     assert_eq!(detect_line_ending("a\r\nb\r\n"), LineEnding::Crlf);
     assert_eq!(detect_line_ending("a\nb\n"), LineEnding::Lf);
     assert_eq!(detect_line_ending("a\rb\r"), LineEnding::Cr);
-    assert_eq!(convert_line_ending("a\r\nb\rc\n", LineEnding::Lf), "a\nb\nc\n");
+    assert_eq!(
+        convert_line_ending("a\r\nb\rc\n", LineEnding::Lf),
+        "a\nb\nc\n"
+    );
     assert_eq!(convert_line_ending("a\nb", LineEnding::Crlf), "a\r\nb");
     assert!(is_dot_log(".LOG\nfirst entry"));
     assert!(is_dot_log(".LOG\r\nfirst entry"));
@@ -260,8 +266,20 @@ fn reader_frontmatter_and_gfm_alerts() {
     let md = "---\ntitle: Spec\nauthor: Joel\n---\n\n> [!WARNING]\n> Watch out!\n\n> [!TIP]\n> Use shortcuts.\n";
     let doc = parse_markdown(md);
     assert!(matches!(&doc.blocks[0], DocBlock::Frontmatter { entries } if entries.len() == 2));
-    assert!(matches!(&doc.blocks[1], DocBlock::Alert { kind: AlertKind::Warning, .. }));
-    assert!(matches!(&doc.blocks[2], DocBlock::Alert { kind: AlertKind::Tip, .. }));
+    assert!(matches!(
+        &doc.blocks[1],
+        DocBlock::Alert {
+            kind: AlertKind::Warning,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &doc.blocks[2],
+        DocBlock::Alert {
+            kind: AlertKind::Tip,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -299,11 +317,15 @@ fn reader_json_and_jsonl_validation() {
     let doc = parse_document("{\"app\":\"NoteZero\",\"fast\":true}", Some("config.json"));
     assert_eq!(doc.format, DocFormat::Json);
     assert!(matches!(&doc.blocks[0], DocBlock::Badge { ok: true, .. }));
-    assert!(matches!(&doc.blocks[1], DocBlock::CodeBlock { code, .. } if code.contains("  \"app\": \"NoteZero\"")));
+    assert!(
+        matches!(&doc.blocks[1], DocBlock::CodeBlock { code, .. } if code.contains("  \"app\": \"NoteZero\""))
+    );
 
     let jsonl = "{\"id\":1}\n{\"id\":2}\n";
     let doc_l = parse_document(jsonl, Some("events.jsonl"));
-    assert!(matches!(&doc_l.blocks[0], DocBlock::Badge { label, ok: true, .. } if label == "Valid JSONL"));
+    assert!(
+        matches!(&doc_l.blocks[0], DocBlock::Badge { label, ok: true, .. } if label == "Valid JSONL")
+    );
 
     let bad = parse_document("{broken:", Some("bad.json"));
     assert!(matches!(&bad.blocks[0], DocBlock::Badge { ok: false, .. }));
@@ -350,10 +372,34 @@ fn reader_log_diff_yaml_toml() {
         Some("fix.patch"),
     );
     assert_eq!(diff.format, DocFormat::Diff);
-    assert!(matches!(&diff.blocks[0], DocBlock::DiffLine { kind: DiffLineKind::Header, .. }));
-    assert!(matches!(&diff.blocks[1], DocBlock::DiffLine { kind: DiffLineKind::Hunk, .. }));
-    assert!(matches!(&diff.blocks[2], DocBlock::DiffLine { kind: DiffLineKind::Removed, .. }));
-    assert!(matches!(&diff.blocks[3], DocBlock::DiffLine { kind: DiffLineKind::Added, .. }));
+    assert!(matches!(
+        &diff.blocks[0],
+        DocBlock::DiffLine {
+            kind: DiffLineKind::Header,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &diff.blocks[1],
+        DocBlock::DiffLine {
+            kind: DiffLineKind::Hunk,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &diff.blocks[2],
+        DocBlock::DiffLine {
+            kind: DiffLineKind::Removed,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &diff.blocks[3],
+        DocBlock::DiffLine {
+            kind: DiffLineKind::Added,
+            ..
+        }
+    ));
 
     assert_eq!(detect_format(Some("app.yaml"), "k: v"), DocFormat::Yaml);
     assert_eq!(detect_format(Some("Cargo.toml"), "[pkg]"), DocFormat::Toml);
@@ -521,7 +567,9 @@ fn reader_markdown_autolinks_and_nested_blockquotes() {
     let doc = parse_markdown(md);
     match &doc.blocks[0] {
         DocBlock::Paragraph { spans, .. } => {
-            assert!(spans.iter().any(|s| s.style.link.as_deref() == Some("https://example.com/docs") && s.style.link_safe));
+            assert!(spans.iter().any(|s| s.style.link.as_deref()
+                == Some("https://example.com/docs")
+                && s.style.link_safe));
         }
         other => panic!("expected Paragraph, got {other:?}"),
     }
@@ -551,7 +599,10 @@ fn reader_json_nested_arrays_escapes_and_empty() {
     assert!(matches!(&doc.blocks[0], DocBlock::Badge { ok: true, .. }));
 
     let empty_json = parse_document("   ", Some("empty.json"));
-    assert!(matches!(&empty_json.blocks[0], DocBlock::Badge { ok: false, .. }));
+    assert!(matches!(
+        &empty_json.blocks[0],
+        DocBlock::Badge { ok: false, .. }
+    ));
 }
 
 #[test]
@@ -575,7 +626,7 @@ fn reader_html_export_respects_light_and_dark_themes() {
 #[test]
 fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
     use notezero::core::encoding::{
-        LineEnding, compute_stats, convert_line_ending, decode_bytes, to_utf16_crlf_nul,
+        compute_stats, convert_line_ending, decode_bytes, to_utf16_crlf_nul, LineEnding,
     };
     use notezero::core::undo::UndoStack;
     use std::time::Instant;
@@ -609,7 +660,10 @@ fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
     let w = to_utf16_crlf_nul(mixed);
     let back = String::from_utf16(&w[..w.len() - 1]).expect("valid utf16");
     assert_eq!(back, "héllo 🚀\r\nworld\r\nend");
-    assert_eq!(convert_line_ending(&back, LineEnding::Lf), "héllo 🚀\nworld\nend");
+    assert_eq!(
+        convert_line_ending(&back, LineEnding::Lf),
+        "héllo 🚀\nworld\nend"
+    );
 
     // Empty UndoStack for large-file mode retains zero snapshots
     let empty_undo = UndoStack::new_empty();
@@ -640,28 +694,46 @@ fn outline_extracts_markdown_h1_to_h4_and_structured_formats() {
     let md_outline = extract_outline(&md_doc);
     assert_eq!(md_outline.len(), 4);
     assert_eq!(
-        md_outline.iter().map(|e| (e.level, e.title.as_str())).collect::<Vec<_>>(),
+        md_outline
+            .iter()
+            .map(|e| (e.level, e.title.as_str()))
+            .collect::<Vec<_>>(),
         vec![(1, "Top"), (2, "Section"), (3, "Sub"), (4, "Deep")]
     );
 
     let json_doc = parse_document("{\"meta\":{\"v\":1},\"items\":[1,2]}", Some("plan.json"));
     let json_outline = extract_outline(&json_doc);
     assert_eq!(
-        json_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        json_outline
+            .iter()
+            .map(|e| e.title.as_str())
+            .collect::<Vec<_>>(),
         vec!["meta", "items"]
     );
 
-    let toml_doc = parse_document("[package]\nname = \"app\"\n\n[profile.release]\nlto = true\n", Some("Cargo.toml"));
+    let toml_doc = parse_document(
+        "[package]\nname = \"app\"\n\n[profile.release]\nlto = true\n",
+        Some("Cargo.toml"),
+    );
     let toml_outline = extract_outline(&toml_doc);
     assert_eq!(
-        toml_outline.iter().map(|e| (e.level, e.title.as_str())).collect::<Vec<_>>(),
+        toml_outline
+            .iter()
+            .map(|e| (e.level, e.title.as_str()))
+            .collect::<Vec<_>>(),
         vec![(1, "package"), (2, "profile.release")]
     );
 
-    let yaml_doc = parse_document("service: api\n  nested: ignored\ndatabase:\n  host: localhost\n", Some("cfg.yaml"));
+    let yaml_doc = parse_document(
+        "service: api\n  nested: ignored\ndatabase:\n  host: localhost\n",
+        Some("cfg.yaml"),
+    );
     let yaml_outline = extract_outline(&yaml_doc);
     assert_eq!(
-        yaml_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        yaml_outline
+            .iter()
+            .map(|e| e.title.as_str())
+            .collect::<Vec<_>>(),
         vec!["service", "database"]
     );
 
@@ -679,7 +751,10 @@ fn outline_extracts_markdown_h1_to_h4_and_structured_formats() {
     let csv_doc = parse_document("Owner,Status,Budget\nJoel,DONE,1200\n", Some("q1.csv"));
     let csv_outline = extract_outline(&csv_doc);
     assert_eq!(
-        csv_outline.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
+        csv_outline
+            .iter()
+            .map(|e| e.title.as_str())
+            .collect::<Vec<_>>(),
         vec!["Owner", "Status", "Budget"]
     );
 }

@@ -7,7 +7,7 @@ mod win32;
 use std::path::Path;
 use std::process::ExitCode;
 
-use notezero::core::encoding::{Encoding, decode_bytes};
+use notezero::core::encoding::{decode_bytes, Encoding};
 use notezero::core::reader::{export_html, parse_document};
 
 fn main() -> ExitCode {
