@@ -8,6 +8,9 @@ Enforces:
 4. Zero stale brand leaks in tracked code/docs (excluding `CHANGELOG.md` historical notes).
 5. `Cargo.toml` `[package]` name equals `notezero`.
 6. Presence of CVE-2026-20841 link-guard tests in `tests/`.
+7. Zero hardcoded CSS hex colors in `src/core/reader_html.rs` (all colors must come from
+   `src/core/design_tokens.rs`) AND zero hardcoded `COLORREF`/`rgb(...)` in `src/win32/*.rs`
+   outside `src/win32/theme.rs`.
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ MAX_LINES = 900
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
+CSS_HEX_COLOR_RE = re.compile(r"(?<![&\w])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")
+WIN32_RAW_COLOR_RE = re.compile(r"\brgb\s*\(|\bCOLORREF\b|0x00[0-9a-fA-F]{6}\b")
 
 # Constructed via concatenation so this script never triggers its own scan if inspected.
 STALE_BRANDS = (
@@ -144,6 +149,36 @@ def check_cve_link_guard_tests(test_files: list[pathlib.Path], errors: list[str]
         )
 
 
+def check_design_token_purity(errors: list[str]) -> None:
+    """Rule 7: Enforce single source of truth for colors across reader_html.rs and src/win32/."""
+    reader_html = ROOT / "src" / "core" / "reader_html.rs"
+    if reader_html.is_file():
+        for idx, line in enumerate(reader_html.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            m = CSS_HEX_COLOR_RE.search(line)
+            if m:
+                errors.append(
+                    f"src/core/reader_html.rs:{idx}: hardcoded CSS hex color {m.group(0)!r} "
+                    "(must come from src/core/design_tokens.rs)"
+                )
+
+    win32_dir = ROOT / "src" / "win32"
+    if win32_dir.is_dir():
+        for path in sorted(win32_dir.rglob("*.rs")):
+            rel = path.relative_to(ROOT)
+            if rel.as_posix() == "src/win32/theme.rs":
+                continue
+            cleaned = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+            for idx, line in enumerate(cleaned.splitlines(), start=1):
+                m = WIN32_RAW_COLOR_RE.search(line)
+                if m:
+                    errors.append(
+                        f"{rel.as_posix()}:{idx}: hardcoded Win32 color {m.group(0)!r} outside src/win32/theme.rs"
+                    )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -195,6 +230,7 @@ def main() -> int:
 
     check_cargo_package_name(errors)
     check_cve_link_guard_tests(test_files, errors)
+    check_design_token_purity(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -206,7 +242,8 @@ def main() -> int:
     print(
         f"GUARDRAILS PASS: {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
-        f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present).'
+        f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
+        f"0 hardcoded colors outside design_tokens/theme)."
     )
     return 0
 

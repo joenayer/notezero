@@ -13,7 +13,7 @@ use notezero::core::search::{
     find_all, find_next, find_prev, match_summary, replace_all, SearchOptions,
 };
 use notezero::core::security::{escape_html, is_safe_link};
-use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
+use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 // --- Security (CVE-2026-20841) ---
@@ -534,7 +534,7 @@ fn settings_ignores_comments_and_unknown_keys() {
     let s = Settings::parse_ini(ini);
     assert!(!s.word_wrap);
     assert!(!s.status_bar);
-    assert_eq!(s.font_name, "Consolas");
+    assert_eq!(s.font_name, "Cascadia Mono");
 }
 
 #[test]
@@ -676,15 +676,40 @@ fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
 #[test]
 fn settings_fluent_light_and_outline_defaults_roundtrip() {
     let def = Settings::default();
-    assert_eq!(def.theme, ThemeMode::Light);
+    assert_eq!(def.theme, ThemeMode::System);
+    assert_eq!(def.accent_mode, AccentMode::System);
+    assert_eq!(def.font_name, "Cascadia Mono");
     assert!(def.show_outline);
     assert_eq!(def.reader_mode, ReaderMode::Reader);
 
-    let ini = "[general]\ntheme=dark\nshow_outline=false\n";
+    let ini = "[general]\ntheme=paper\naccent_mode=preset\nshow_outline=false\n";
     let parsed = Settings::parse_ini(ini);
-    assert_eq!(parsed.theme, ThemeMode::Dark);
+    assert_eq!(parsed.theme, ThemeMode::Paper);
+    assert_eq!(parsed.accent_mode, AccentMode::Preset);
     assert!(!parsed.show_outline);
-    assert!(parsed.to_ini().contains("show_outline=false"));
+    let serialized = parsed.to_ini();
+    assert!(serialized.contains("theme=paper"));
+    assert!(serialized.contains("accent_mode=preset"));
+    assert!(serialized.contains("show_outline=false"));
+}
+
+#[test]
+fn reader_standalone_html_block_renders_as_escaped_literal_text() {
+    let md = "# Heading\n\n<script>alert(1)</script>\n\nAfter.\n";
+    let doc = parse_markdown(md);
+    let has_literal_script = doc.blocks.iter().any(|b| match b {
+        DocBlock::Paragraph { spans, .. } => spans_plain_text(spans) == "<script>alert(1)</script>",
+        _ => false,
+    });
+    assert!(
+        has_literal_script,
+        "standalone HTML block must be preserved as literal text paragraph, got: {:?}",
+        doc.blocks
+    );
+
+    let html = export_html(&doc, "XSS Check", false);
+    assert!(!html.contains("<script>alert(1)</script>"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
 }
 
 #[test]
