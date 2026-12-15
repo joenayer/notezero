@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HBRUSH, HDC,
-    HFONT, InvalidateRect, PAINTSTRUCT, SetBkColor, SetTextColor, UpdateWindow,
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, HFONT,
+    InvalidateRect, PAINTSTRUCT, SetBkColor, SetTextColor, UpdateWindow,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{EM_GETMODIFY, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY};
@@ -48,7 +48,7 @@ use crate::win32::menu::{
 };
 use crate::win32::reader_view::{ReaderHit, ReaderViewState, paint_reader_view};
 use crate::win32::tab_bar::{TAB_BAR_HEIGHT, TabHit, TabSummary, hit_test_tab_bar, paint_tab_bar};
-use crate::win32::theme::{Palette, apply_dark_titlebar};
+use crate::win32::theme::{Palette, apply_dark_titlebar, resolve_font_face};
 use crate::win32::{IDC_EDITOR, LaunchOptions, from_wide, to_wide};
 
 /// Files larger than 1 MiB auto-disable Win32 `EDIT` word wrap (avoiding $O(N^2)$ layout
@@ -151,7 +151,8 @@ impl AppState {
                 .round()
                 .clamp(7.0, 96.0) as i32;
             let height = -((pt * 96) / 72);
-            let face = to_wide(&self.settings.font_name);
+            let resolved = resolve_font_face(&self.settings.font_name, "Consolas");
+            let face = to_wide(resolved);
             self.editor_font =
                 CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, face.as_ptr());
             self.editor_brush = CreateSolidBrush(self.palette.window_bg);
@@ -448,9 +449,7 @@ impl AppState {
                 right: cr.right,
                 bottom: TAB_BAR_HEIGHT + self.find_bar.height(),
             };
-            unsafe {
-                FillRect(hdc, &fb_r, self.surface_brush);
-            }
+            self.find_bar.paint_background(hdc, fb_r, &self.palette);
         }
 
         if let Some(rr) = self.reader_rect() {
@@ -625,7 +624,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     }
 
     apply_dark_titlebar(hwnd, palette.dark);
-    let ui_face = to_wide("Segoe UI");
+    let ui_face = to_wide(resolve_font_face("Segoe UI Variable Text", "Segoe UI"));
     let ui_font =
         unsafe { CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, ui_face.as_ptr()) };
     let find_bar = FindBar::create(hwnd, hinst, ui_font);

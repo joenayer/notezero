@@ -76,7 +76,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            font_name: "Consolas".to_owned(),
+            font_name: "Cascadia Code".to_owned(),
             font_size: 11,
             zoom_percent: 100,
             word_wrap: true,

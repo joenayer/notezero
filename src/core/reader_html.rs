@@ -1,4 +1,5 @@
-//! XSS-safe standalone HTML5 exporter for RustyPad `Document` AST.
+//! XSS-safe standalone HTML5 exporter for RustyPad `Document` AST,
+//! styled with the RustyPad Oxidized Copper + Obsidian/Alabaster design language.
 
 use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document};
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
@@ -6,10 +7,34 @@ use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
 /// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page.
 /// All text is HTML-escaped and all links are validated through `is_safe_link`.
 pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
-    let (bg, fg, muted, card, border, accent, code_bg) = if dark {
-        ("#1e1e1e", "#e8e8e8", "#a0a0a0", "#252526", "#3a3a3d", "#60cdff", "#2d2d30")
+    let (
+        bg,
+        elevated,
+        card,
+        border,
+        fg,
+        muted,
+        accent,
+        accent_hover,
+        accent_tint,
+        warn,
+        warn_tint,
+        success,
+        success_tint,
+        danger,
+        danger_tint,
+    ) = if dark {
+        (
+            "#1E1F22", "#272A30", "#23262C", "#343840", "#F2F4F8", "#A6AEBC", "#D96B27",
+            "#E57A35", "#33241C", "#E5A93C", "#332B1D", "#4D8B68", "#1D2D24", "#D94B4B",
+            "#331E1E",
+        )
     } else {
-        ("#ffffff", "#1f2328", "#59636e", "#f6f8fa", "#d0d7de", "#0969da", "#eff1f3")
+        (
+            "#FAF8F5", "#F0ECE6", "#F5F2EC", "#DDD6CC", "#1E1F22", "#5C626E", "#C45A1B",
+            "#D96B27", "#FDF1E8", "#B87D14", "#FBF3E0", "#357350", "#E9F4EE", "#C03535",
+            "#FBECEC",
+        )
     };
 
     let mut out = String::with_capacity(4096);
@@ -19,28 +44,30 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
     out.push_str(&escape_html(title));
     out.push_str("</title>\n<style>\n");
     out.push_str(&format!(
-        "body{{margin:0;background:{bg};color:{fg};font:15px/1.65 'Segoe UI',system-ui,sans-serif;}}\n\
+        "body{{margin:0;background:{bg};color:{fg};font:15px/1.65 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;}}\n\
          main{{max-width:780px;margin:0 auto;padding:32px 24px 64px;}}\n\
-         h1,h2,h3,h4,h5,h6{{line-height:1.3;margin:1.4em 0 0.5em;}}\n\
-         h1,h2{{border-bottom:1px solid {border};padding-bottom:6px;}}\n\
-         a{{color:{accent};text-decoration:none;}}a:hover{{text-decoration:underline;}}\n\
-         code{{background:{code_bg};padding:2px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;}}\n\
+         h1,h2{{font-family:'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif;line-height:1.3;margin:1.4em 0 0.5em;border-bottom:1px solid {border};padding-bottom:6px;}}\n\
+         h3,h4,h5,h6{{line-height:1.35;margin:1.3em 0 0.45em;}}\n\
+         a{{color:{accent};text-decoration:none;}}a:hover{{color:{accent_hover};text-decoration:underline;}}\n\
+         code{{background:{card};border:1px solid {border};padding:1px 5px;border-radius:4px;font-family:'Cascadia Code',Consolas,monospace;font-size:0.9em;}}\n\
          pre{{background:{card};border:1px solid {border};border-radius:8px;padding:14px 16px;overflow-x:auto;}}\n\
-         pre code{{background:none;padding:0;}}\n\
+         pre code{{background:none;border:none;padding:0;}}\n\
          blockquote{{margin:1em 0;padding:4px 16px;border-left:4px solid {border};color:{muted};}}\n\
-         .alert{{margin:1em 0;padding:12px 16px;border-left:4px solid {accent};background:{card};border-radius:6px;}}\n\
-         .alert-title{{font-weight:700;margin-bottom:4px;}}\n\
-         .alert-warning{{border-left-color:#d29922;}}.alert-caution{{border-left-color:#f85149;}}\n\
-         .alert-tip{{border-left-color:#3fb950;}}.alert-important{{border-left-color:#a371f7;}}\n\
+         .alert{{margin:1em 0;padding:12px 16px;border-left:4px solid {accent};background:{accent_tint};border-radius:6px;}}\n\
+         .alert-title{{font-weight:700;margin-bottom:4px;color:{accent};}}\n\
+         .alert-tip{{border-left-color:{success};background:{success_tint};}}.alert-tip .alert-title{{color:{success};}}\n\
+         .alert-important{{border-left-color:{accent_hover};background:{accent_tint};}}.alert-important .alert-title{{color:{accent_hover};}}\n\
+         .alert-warning{{border-left-color:{warn};background:{warn_tint};}}.alert-warning .alert-title{{color:{warn};}}\n\
+         .alert-caution{{border-left-color:{danger};background:{danger_tint};}}.alert-caution .alert-title{{color:{danger};}}\n\
          table{{border-collapse:collapse;width:100%;margin:1em 0;font-size:0.95em;}}\n\
-         th,td{{border:1px solid {border};padding:6px 10px;}}\n\
-         th{{background:{card};font-weight:600;}}\n\
+         th,td{{border:1px solid {border};padding:7px 10px;}}\n\
+         th{{background:{elevated};font-weight:600;}}\n\
          tr:nth-child(even) td{{background:{card};}}\n\
-         .badge{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.85em;font-weight:600;margin-bottom:12px;border:1px solid {border};}}\n\
-         .badge-ok{{color:#3fb950;}}.badge-err{{color:#f85149;}}\n\
-         .log-line,.diff-line{{font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;padding:1px 8px;}}\n\
-         .diff-add{{background:rgba(46,160,67,0.18);}}.diff-del{{background:rgba(248,81,73,0.18);}}.diff-hunk{{color:{accent};font-weight:600;}}\n\
-         .log-ERROR,.log-FATAL{{color:#f85149;}}.log-WARN{{color:#d29922;}}.log-INFO{{color:{accent};}}.log-DEBUG{{color:{muted};}}\n\
+         .badge{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.85em;font-weight:600;margin-bottom:12px;background:{elevated};border:1px solid {border};}}\n\
+         .badge-ok{{color:{success};}}.badge-err{{color:{danger};}}\n\
+         .log-line,.diff-line{{font-family:'Cascadia Code',Consolas,monospace;font-size:13px;white-space:pre-wrap;padding:1px 8px;}}\n\
+         .diff-add{{background:{success_tint};}}.diff-del{{background:{danger_tint};}}.diff-hunk{{background:{elevated};color:{accent};font-weight:600;}}\n\
+         .log-ERROR,.log-FATAL{{color:{danger};}}.log-WARN{{color:{warn};}}.log-INFO{{color:{accent};}}.log-DEBUG{{color:{muted};}}\n\
          hr{{border:none;border-top:1px solid {border};margin:24px 0;}}\n"
     ));
     out.push_str("</style>\n</head>\n<body>\n<main>\n");

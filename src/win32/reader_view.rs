@@ -16,7 +16,7 @@ use rustypad::core::reader::{
     AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document, spans_plain_text,
 };
 use rustypad::core::security::is_safe_link;
-use crate::win32::theme::Palette;
+use crate::win32::theme::{Palette, resolve_font_face};
 use crate::win32::to_wide;
 
 #[derive(Debug, Clone)]
@@ -77,8 +77,9 @@ impl FontSet {
     fn create(zoom_percent: i32) -> Self {
         let scale = (zoom_percent.clamp(25, 500) as f32) / 100.0;
         let px = |base: f32| -> i32 { -((base * scale).round() as i32).max(9) };
-        let ui = to_wide("Segoe UI");
-        let mono = to_wide("Consolas");
+        let ui = to_wide(resolve_font_face("Segoe UI Variable Text", "Segoe UI"));
+        let display = to_wide(resolve_font_face("Segoe UI Variable Display", "Segoe UI"));
+        let mono = to_wide(resolve_font_face("Cascadia Code", "Consolas"));
         let mk = |face: &[u16], h: i32, weight: i32, italic: u32, strike: u32| unsafe {
             CreateFontW(h, 0, 0, 0, weight, italic, 0, strike, 0, 0, 0, 5, 0, face.as_ptr())
         };
@@ -89,8 +90,8 @@ impl FontSet {
             bold_italic: mk(&ui, px(15.0), 700, 1, 0),
             strike: mk(&ui, px(15.0), 400, 0, 1),
             code: mk(&mono, px(13.5), 400, 0, 0),
-            h1: mk(&ui, px(28.0), 700, 0, 0),
-            h2: mk(&ui, px(22.0), 700, 0, 0),
+            h1: mk(&display, px(28.0), 700, 0, 0),
+            h2: mk(&display, px(22.0), 700, 0, 0),
             h3: mk(&ui, px(18.0), 600, 0, 0),
             h4: mk(&ui, px(16.0), 600, 0, 0),
             small: mk(&ui, px(12.5), 600, 0, 0),
@@ -413,20 +414,21 @@ impl<'a> PaintCtx<'a> {
                     blocks: inner,
                     ..
                 } => {
-                    let accent = match kind {
-                        AlertKind::Note => self.palette.alert_note,
-                        AlertKind::Tip => self.palette.alert_tip,
-                        AlertKind::Important => self.palette.alert_important,
-                        AlertKind::Warning => self.palette.alert_warning,
-                        AlertKind::Caution => self.palette.alert_caution,
+                    let (accent, tint) = match kind {
+                        AlertKind::Note => (self.palette.alert_note, self.palette.alert_note_tint),
+                        AlertKind::Tip => (self.palette.alert_tip, self.palette.alert_tip_tint),
+                        AlertKind::Important => (self.palette.alert_important, self.palette.alert_note_tint),
+                        AlertKind::Warning => (self.palette.alert_warning, self.palette.alert_warning_tint),
+                        AlertKind::Caution => (self.palette.alert_caution, self.palette.alert_caution_tint),
                     };
                     let top = y;
-                    self.draw_text_at(left + 18, top + 6, kind.label(), self.fonts.bold, accent);
+                    self.fill_box(left, top, left + max_w, top + self.line_h + 10, tint);
+                    self.draw_text_at(left + 16, top + 5, kind.label(), self.fonts.bold, accent);
                     let end_y = self.render_blocks(
                         inner,
-                        left + 18,
-                        top + self.line_h + 10,
-                        (max_w - 26).max(80),
+                        left + 16,
+                        top + self.line_h + 14,
+                        (max_w - 24).max(80),
                     );
                     self.fill_box(left, top, left + 4, end_y, accent);
                     y = end_y + 8;
@@ -443,7 +445,7 @@ impl<'a> PaintCtx<'a> {
                                 ix + 15,
                                 box_top + 15,
                                 if checked {
-                                    self.palette.accent
+                                    self.palette.accent_pill_bg
                                 } else {
                                     self.palette.window_bg
                                 },

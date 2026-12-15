@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use rustypad::core::encoding::{Encoding, LineEnding, TextStats};
 use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
-use crate::win32::theme::Palette;
+use crate::win32::theme::{Palette, resolve_font_face};
 use crate::win32::{
     IDM_EDIT_COPY, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT,
     IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
@@ -241,7 +241,7 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         SelectObject(mem_dc, old_p);
         DeleteObject(pen);
 
-        let face = to_wide("Segoe UI");
+        let face = to_wide(resolve_font_face("Segoe UI Variable Text", "Segoe UI"));
         let font = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, face.as_ptr());
         let old_f = SelectObject(mem_dc, font);
         SetBkMode(mem_dc, TRANSPARENT as i32);

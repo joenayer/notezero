@@ -488,7 +488,7 @@ fn settings_ignores_comments_and_unknown_keys() {
     let s = Settings::parse_ini(ini);
     assert!(!s.word_wrap);
     assert!(!s.status_bar);
-    assert_eq!(s.font_name, "Consolas");
+    assert_eq!(s.font_name, "Cascadia Code");
 }
 
 #[test]
@@ -567,8 +567,11 @@ fn reader_html_export_respects_light_and_dark_themes() {
     let doc = parse_markdown("# Hello\n\n`code`\n");
     let dark = export_html(&doc, "T", true);
     let light = export_html(&doc, "T", false);
-    assert!(dark.contains("#1e1e1e"));
-    assert!(light.contains("#ffffff"));
+    assert!(dark.contains("#1E1F22"));
+    assert!(dark.contains("#D96B27"));
+    assert!(light.contains("#FAF8F5"));
+    assert!(light.contains("#C45A1B"));
+    assert!(dark.contains("Cascadia Code"));
     assert!(dark.contains("<h1>Hello</h1>"));
 }
 

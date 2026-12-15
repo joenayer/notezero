@@ -1,8 +1,11 @@
 //! Inline Find & Replace bar with accessible UIA button labels, Match Case,
-//! Wrap Around, and live match counter.
+//! Wrap Around, live match counter, and RustyPad Copper-Rust surface styling.
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows_sys::Win32::Graphics::Gdi::{
+    CreatePen, CreateSolidBrush, DeleteObject, FillRect, HDC, HFONT, LineTo, MoveToEx, PS_SOLID,
+    SelectObject,
+};
 use windows_sys::Win32::UI::Controls::BST_CHECKED;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -12,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use rustypad::core::search::SearchOptions;
+use crate::win32::theme::Palette;
 use crate::win32::{
     IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
     IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, from_wide, to_wide,
@@ -207,9 +211,9 @@ impl FindBar {
         let w = (area.right - area.left).max(320);
         let y1 = area.top + 6;
         let h = 26;
-        let input_w = (w - 490).clamp(140, 300);
+        let input_w = (w - 494).clamp(140, 300);
 
-        let mut x = area.left + 8;
+        let mut x = area.left + 12;
         unsafe {
             MoveWindow(self.find_edit, x, y1, input_w, h, 1);
             x += input_w + 6;
@@ -227,13 +231,39 @@ impl FindBar {
 
             if self.show_replace {
                 let y2 = area.top + 42;
-                let mut rx = area.left + 8;
+                let mut rx = area.left + 12;
                 MoveWindow(self.replace_edit, rx, y2, input_w, h, 1);
                 rx += input_w + 6;
                 MoveWindow(self.btn_replace, rx, y2, 92, h, 1);
                 rx += 96;
                 MoveWindow(self.btn_replace_all, rx, y2, 86, h, 1);
             }
+        }
+    }
+
+    /// Paints the Find & Replace bar surface, Warm Copper-Rust left accent bar, and bottom hairline.
+    pub fn paint_background(&self, hdc: HDC, rect: RECT, palette: &Palette) {
+        unsafe {
+            let bg = CreateSolidBrush(palette.surface_bg);
+            FillRect(hdc, &rect, bg);
+            DeleteObject(bg);
+
+            let accent_strip = RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.left + 3,
+                bottom: rect.bottom - 1,
+            };
+            let ab = CreateSolidBrush(palette.accent_pill_bg);
+            FillRect(hdc, &accent_strip, ab);
+            DeleteObject(ab);
+
+            let pen = CreatePen(PS_SOLID, 1, palette.border);
+            let old_p = SelectObject(hdc, pen);
+            MoveToEx(hdc, rect.left, rect.bottom - 1, std::ptr::null_mut());
+            LineTo(hdc, rect.right, rect.bottom - 1);
+            SelectObject(hdc, old_p);
+            DeleteObject(pen);
         }
     }
 

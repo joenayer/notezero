@@ -1,4 +1,5 @@
-//! Owner-drawn double-buffered tab strip with format badges (`[MD]`/`[JSON]`/`[CSV]`/`[LOG]`),
+//! Owner-drawn double-buffered tab strip with semantic format badge pills
+//! (`MD`/`CSV`/`JSON`/`LOG`/`DIFF`), Warm Copper-Rust active tab indicator,
 //! dirty dot, close button (`×`), new tab (`+`), and responsive `Reader | Split | Source` pill.
 
 use windows_sys::Win32::Foundation::RECT;
@@ -10,7 +11,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 
 use rustypad::core::settings::ReaderMode;
-use crate::win32::theme::Palette;
+use crate::win32::theme::{Palette, resolve_font_face};
 use crate::win32::to_wide;
 
 pub const TAB_BAR_HEIGHT: i32 = 38;
@@ -39,6 +40,7 @@ struct TabLayout {
     tab_rects: Vec<RECT>,
     close_rects: Vec<RECT>,
     add_rect: RECT,
+    pill_container: RECT,
     pill_rects: [(ReaderMode, RECT); 3],
     compact_pill: bool,
 }
@@ -56,6 +58,13 @@ fn compute_layout(rect: RECT, tab_count: usize) -> TabLayout {
     let seg_w = (pill_right - pill_left) / 3;
     let pill_top = rect.top + 6;
     let pill_bottom = rect.bottom - 6;
+
+    let pill_container = RECT {
+        left: pill_left - 2,
+        top: pill_top - 1,
+        right: pill_right + 2,
+        bottom: pill_bottom + 1,
+    };
 
     let pill_rects = [
         (
@@ -91,7 +100,7 @@ fn compute_layout(rect: RECT, tab_count: usize) -> TabLayout {
     let tab_w = if tab_count == 0 {
         160
     } else {
-        (avail_tabs_w / tab_count as i32).clamp(92, 210)
+        (avail_tabs_w / tab_count as i32).clamp(96, 214)
     };
 
     let mut tab_rects = Vec::with_capacity(tab_count);
@@ -118,7 +127,7 @@ fn compute_layout(rect: RECT, tab_count: usize) -> TabLayout {
     let add_rect = RECT {
         left: x + 2,
         top: rect.top + 6,
-        right: (x + 2 + ADD_BTN_WIDTH).min(pill_left - 4),
+        right: (x + 2 + ADD_BTN_WIDTH).min(pill_left - 6),
         bottom: rect.bottom - 6,
     };
 
@@ -126,6 +135,7 @@ fn compute_layout(rect: RECT, tab_count: usize) -> TabLayout {
         tab_rects,
         close_rects,
         add_rect,
+        pill_container,
         pill_rects,
         compact_pill,
     }
@@ -189,9 +199,11 @@ pub fn paint_tab_bar(
         FillRect(mem_dc, &local_rect, bg_brush);
         DeleteObject(bg_brush);
 
-        let font_face = to_wide("Segoe UI");
+        let ui_name = resolve_font_face("Segoe UI Variable Text", "Segoe UI");
+        let font_face = to_wide(ui_name);
         let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
-        let bold_font = CreateFontW(-12, 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
+        let bold_font = CreateFontW(-11, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
+        let pill_bold = CreateFontW(-12, 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 5, 0, font_face.as_ptr());
         let old_font = SelectObject(mem_dc, font);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
@@ -212,15 +224,31 @@ pub fn paint_tab_bar(
             SelectObject(mem_dc, old_b);
             DeleteObject(brush);
 
-            // Format badge pill
-            let badge_w = 34;
+            // Warm Copper-Rust top accent indicator on active tab
+            if tab.active {
+                let accent_bar = RECT {
+                    left: tr.left + 8,
+                    top: tr.top + 1,
+                    right: tr.right - 8,
+                    bottom: tr.top + 3,
+                };
+                let ab = CreateSolidBrush(palette.accent_pill_bg);
+                FillRect(mem_dc, &accent_bar, ab);
+                DeleteObject(ab);
+            }
+
+            // Semantic format badge pill (MD, CSV, JSON, LOG, DIFF, TXT)
+            let badge_w = if tab.badge.len() >= 4 { 38 } else { 32 };
             let mut badge_rect = RECT {
-                left: tr.left + 6,
+                left: tr.left + 7,
                 top: tr.top + 8,
-                right: (tr.left + 6 + badge_w).min(tr.right - 26),
-                bottom: tr.bottom - 8,
+                right: (tr.left + 7 + badge_w).min(tr.right - 26),
+                bottom: tr.bottom - 7,
             };
-            let badge_brush = CreateSolidBrush(palette.code_bg);
+            let (badge_bg, badge_fg) = palette.badge_colors(tab.badge);
+            let badge_pen = CreatePen(PS_SOLID, 1, badge_bg);
+            let badge_brush = CreateSolidBrush(badge_bg);
+            let old_bp = SelectObject(mem_dc, badge_pen);
             let old_bb = SelectObject(mem_dc, badge_brush);
             RoundRect(
                 mem_dc,
@@ -228,14 +256,16 @@ pub fn paint_tab_bar(
                 badge_rect.top,
                 badge_rect.right,
                 badge_rect.bottom,
-                4,
-                4,
+                5,
+                5,
             );
+            SelectObject(mem_dc, old_bp);
             SelectObject(mem_dc, old_bb);
+            DeleteObject(badge_pen);
             DeleteObject(badge_brush);
 
             SelectObject(mem_dc, bold_font);
-            SetTextColor(mem_dc, palette.accent);
+            SetTextColor(mem_dc, badge_fg);
             let badge_wstr = to_wide(tab.badge);
             DrawTextW(
                 mem_dc,
@@ -304,27 +334,43 @@ pub fn paint_tab_bar(
             );
         }
 
+        // Segmented pill outer track
+        let track_brush = CreateSolidBrush(palette.card_bg);
+        let old_tb = SelectObject(mem_dc, track_brush);
+        RoundRect(
+            mem_dc,
+            layout.pill_container.left,
+            layout.pill_container.top,
+            layout.pill_container.right,
+            layout.pill_container.bottom,
+            8,
+            8,
+        );
+        SelectObject(mem_dc, old_tb);
+        DeleteObject(track_brush);
+
         // Responsive segmented pill: Reader | Split | Source
         for (seg_mode, mut r) in layout.pill_rects {
             let selected = seg_mode == mode;
-            let seg_bg = if selected {
-                palette.accent
-            } else {
-                palette.surface_bg
-            };
-            let brush = CreateSolidBrush(seg_bg);
-            let old_b = SelectObject(mem_dc, brush);
-            RoundRect(mem_dc, r.left, r.top, r.right, r.bottom, 6, 6);
-            SelectObject(mem_dc, old_b);
-            DeleteObject(brush);
+            if selected {
+                let seg_pen = CreatePen(PS_SOLID, 1, palette.accent_pill_bg);
+                let brush = CreateSolidBrush(palette.accent_pill_bg);
+                let old_sp = SelectObject(mem_dc, seg_pen);
+                let old_b = SelectObject(mem_dc, brush);
+                RoundRect(mem_dc, r.left, r.top, r.right, r.bottom, 6, 6);
+                SelectObject(mem_dc, old_sp);
+                SelectObject(mem_dc, old_b);
+                DeleteObject(seg_pen);
+                DeleteObject(brush);
+            }
 
-            SelectObject(mem_dc, if selected { bold_font } else { font });
+            SelectObject(mem_dc, if selected { pill_bold } else { font });
             SetTextColor(
                 mem_dc,
                 if selected {
                     palette.accent_fg
                 } else {
-                    palette.text_primary
+                    palette.text_muted
                 },
             );
             let label = match (seg_mode, layout.compact_pill) {
@@ -354,6 +400,7 @@ pub fn paint_tab_bar(
         SelectObject(mem_dc, old_font);
         DeleteObject(font);
         DeleteObject(bold_font);
+        DeleteObject(pill_bold);
 
         BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
         SelectObject(mem_dc, old_bmp);
