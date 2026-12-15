@@ -85,11 +85,22 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
     out_lines.join("\n")
 }
 
+/// Maximum recursion depth for nested LaTeX groups (`^{...}`, `\frac`, `\sqrt`) to prevent
+/// stack overflow on pathological input (especially on Windows' 1 MiB default thread stack).
+const MAX_MATH_DEPTH: usize = 32;
+
 /// Converts a LaTeX math expression into native Unicode typography.
 pub fn render_latex_math(latex: &str) -> String {
+    render_latex_math_inner(latex, 0)
+}
+
+fn render_latex_math_inner(latex: &str, depth: usize) -> String {
     let trimmed = latex.trim();
     if trimmed.is_empty() {
         return String::new();
+    }
+    if depth >= MAX_MATH_DEPTH {
+        return trimmed.to_owned();
     }
 
     let chars: Vec<char> = trimmed.chars().collect();
@@ -110,7 +121,7 @@ pub fn render_latex_math(latex: &str) -> String {
                         i += 1;
                     }
                     let cmd: String = chars[start..i].iter().collect();
-                    handle_latex_command(&cmd, &chars, &mut i, &mut out);
+                    handle_latex_command(&cmd, &chars, &mut i, &mut out, depth);
                 } else {
                     match chars[i] {
                         ',' | ';' | ':' => out.push(' '),
@@ -124,7 +135,7 @@ pub fn render_latex_math(latex: &str) -> String {
             '^' => {
                 i += 1;
                 if let Some(arg) = consume_math_arg(&chars, &mut i) {
-                    let rendered_arg = render_latex_math(&arg);
+                    let rendered_arg = render_latex_math_inner(&arg, depth + 1);
                     if let Some(sup) = to_superscript(&rendered_arg) {
                         out.push_str(&sup);
                     } else {
@@ -142,7 +153,7 @@ pub fn render_latex_math(latex: &str) -> String {
             '_' => {
                 i += 1;
                 if let Some(arg) = consume_math_arg(&chars, &mut i) {
-                    let rendered_arg = render_latex_math(&arg);
+                    let rendered_arg = render_latex_math_inner(&arg, depth + 1);
                     if let Some(sub) = to_subscript(&rendered_arg) {
                         out.push_str(&sub);
                     } else {
@@ -378,13 +389,13 @@ fn is_fence_delimiter(trimmed: &str, ch: char) -> bool {
 
 // --- LaTeX Command & Script Helpers ---
 
-fn handle_latex_command(cmd: &str, chars: &[char], i: &mut usize, out: &mut String) {
+fn handle_latex_command(cmd: &str, chars: &[char], i: &mut usize, out: &mut String, depth: usize) {
     match cmd {
         "frac" | "dfrac" | "tfrac" => {
             let num = consume_math_arg(chars, i).unwrap_or_default();
             let den = consume_math_arg(chars, i).unwrap_or_default();
-            let r_num = render_latex_math(&num);
-            let r_den = render_latex_math(&den);
+            let r_num = render_latex_math_inner(&num, depth + 1);
+            let r_den = render_latex_math_inner(&den, depth + 1);
             format_fraction(&r_num, &r_den, out);
             return;
         }
@@ -407,7 +418,7 @@ fn handle_latex_command(cmd: &str, chars: &[char], i: &mut usize, out: &mut Stri
             }
             out.push('√');
             if let Some(arg) = consume_math_arg(chars, i) {
-                let rendered = render_latex_math(&arg);
+                let rendered = render_latex_math_inner(&arg, depth + 1);
                 if is_simple_token(&rendered) {
                     out.push_str(&rendered);
                 } else {

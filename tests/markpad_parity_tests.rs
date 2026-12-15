@@ -312,3 +312,29 @@ fn settings_ini_roundtrip_auto_save_and_recovery_fields() {
     assert_eq!(clamped.auto_save_delay_ms, 250);
     assert_eq!(clamped.scratchpad_recovery_ms, 30_000);
 }
+
+#[test]
+fn latex_math_deep_nesting_and_multibyte_utf8_never_panic() {
+    // 2,000-level nested superscripts & fractions must terminate safely without stack overflow.
+    let deep_sup = format!("{}x{}", "^{".repeat(2000), "}".repeat(2000));
+    let out_sup = render_latex_math(&deep_sup);
+    assert!(!out_sup.is_empty());
+
+    let deep_frac = format!("{}{}{}", "\\frac{".repeat(500), "x", "}{1}".repeat(500));
+    let out_frac = render_latex_math(&deep_frac);
+    assert!(!out_frac.is_empty());
+
+    // Multi-byte UTF-8 (emoji, CJK, accented) adjacent to math delimiters and escaped backslashes.
+    let md = "日本語 $x \\é + \\alpha$ 🚀 café $y^2$ and $19.99 + $49.99";
+    let processed = preprocess_markdown_math(md);
+    assert!(processed.contains("日本語"));
+    assert!(processed.contains("🚀 café y²"));
+    assert!(processed.contains("$19.99 + $49.99"));
+
+    // Multi-byte UTF-8 diff never panics.
+    let diff = compute_unified_diff("こんにちは 🚀\ncafé\n", "こんにちは ✨\ncafé\n", 2);
+    assert_eq!(diff.removed, 1);
+    assert_eq!(diff.added, 1);
+    assert!(diff.unified_text.contains("-こんにちは 🚀"));
+    assert!(diff.unified_text.contains("+こんにちは ✨"));
+}
