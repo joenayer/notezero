@@ -87,11 +87,18 @@ function Set-RegistryKeyValues {
     )
 
     if ($PSCmdlet.ShouldProcess($Path, "Create or update HKCU registry key")) {
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force | Out-Null
+        $subKeyPath = $Path -replace '^HKCU:\\', ''
+        $regKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKeyPath)
+        if ($null -eq $regKey) {
+            throw "Failed to create or open HKCU registry key: $Path"
         }
-        foreach ($name in $Properties.Keys) {
-            Set-ItemProperty -LiteralPath $Path -Name $name -Value $Properties[$name] -Type String
+        try {
+            foreach ($name in $Properties.Keys) {
+                $valueName = if ($name -eq "(Default)") { "" } else { $name }
+                $regKey.SetValue($valueName, [string]$Properties[$name], [Microsoft.Win32.RegistryValueKind]::String)
+            }
+        } finally {
+            $regKey.Dispose()
         }
     }
 }
