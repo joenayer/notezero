@@ -569,6 +569,71 @@ impl<'a> PaintCtx<'a> {
         y
     }
 
+    fn compute_table_col_widths(
+        &self,
+        headers: &[Vec<DocSpan>],
+        rows: &[Vec<Vec<DocSpan>>],
+        max_w: i32,
+    ) -> Vec<i32> {
+        let cols = headers.len().max(1);
+        let cell_pad = 18;
+        let min_floor = (max_w / cols as i32).clamp(36, 56);
+        let mut desired = vec![min_floor; cols];
+        for (c, cell) in headers.iter().enumerate().take(cols) {
+            let txt = spans_plain_text(cell);
+            let (tw, _) = self.measure(&txt, self.fonts.bold);
+            desired[c] = desired[c].max(tw + cell_pad);
+        }
+        for row in rows.iter().take(64) {
+            for (c, cell) in row.iter().enumerate().take(cols) {
+                let txt = spans_plain_text(cell);
+                let (tw, _) = self.measure(&txt, self.fonts.body);
+                desired[c] = desired[c].max(tw + cell_pad);
+            }
+        }
+        let total: i32 = desired.iter().sum();
+        if total <= max_w {
+            let extra = max_w - total;
+            let mut widths = desired;
+            let mut used = 0i32;
+            for (i, w) in widths.iter_mut().enumerate() {
+                if i + 1 == cols {
+                    *w += extra - used;
+                } else {
+                    let add = ((extra as i64 * *w as i64) / total.max(1) as i64) as i32;
+                    *w += add;
+                    used += add;
+                }
+            }
+            return widths;
+        }
+        // Shrink proportionally from columns above `min_floor` so short columns never truncate.
+        let excess = total - max_w;
+        let shrinkable: i32 = desired.iter().map(|&w| (w - min_floor).max(0)).sum();
+        let mut widths = desired;
+        if shrinkable > 0 {
+            let mut shrunk = 0i32;
+            for w in &mut widths {
+                let room = (*w - min_floor).max(0);
+                if room > 0 {
+                    let cut = (((excess as i64 * room as i64) / shrinkable as i64) as i32).min(room);
+                    *w -= cut;
+                    shrunk += cut;
+                }
+            }
+            let mut rem = excess - shrunk;
+            while rem > 0 {
+                if let Some(widest) = widths.iter_mut().filter(|w| **w > min_floor).max() {
+                    *widest -= 1;
+                    rem -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        widths
+    }
+
     fn render_table(
         &self,
         headers: &[Vec<DocSpan>],
@@ -579,19 +644,26 @@ impl<'a> PaintCtx<'a> {
         max_w: i32,
     ) -> i32 {
         let cols = headers.len().max(1);
-        let col_w = (max_w / cols as i32).max(52);
+        let col_widths = self.compute_table_col_widths(headers, rows, max_w);
+        let mut col_x = Vec::with_capacity(cols);
+        let mut cx = left;
+        for &w in &col_widths {
+            col_x.push(cx);
+            cx += w;
+        }
+        let table_right = cx.max(left + max_w);
         let row_h = self.line_h + 10;
 
         // Header row
-        self.fill_box(left, y, left + max_w, y + row_h, self.palette.surface_bg);
-        for (c, cell) in headers.iter().enumerate() {
+        self.fill_box(left, y, table_right, y + row_h, self.palette.surface_bg);
+        for (c, cell) in headers.iter().enumerate().take(cols) {
             let txt = spans_plain_text(cell);
             let align = alignments.get(c).copied().unwrap_or(Align::Left);
             self.draw_cell(
                 RECT {
-                    left: left + c as i32 * col_w,
+                    left: col_x[c],
                     top: y,
-                    right: left + (c as i32 + 1) * col_w,
+                    right: col_x[c] + col_widths[c],
                     bottom: y + row_h,
                 },
                 &txt,
@@ -599,7 +671,7 @@ impl<'a> PaintCtx<'a> {
                 align,
             );
         }
-        self.fill_box(left, y + row_h - 1, left + max_w, y + row_h, self.palette.border);
+        self.fill_box(left, y + row_h - 1, table_right, y + row_h, self.palette.border);
         y += row_h;
 
         // Body rows (striped)
@@ -607,16 +679,22 @@ impl<'a> PaintCtx<'a> {
             let sy = y - self.scroll_y;
             if sy <= self.view_h && sy + row_h >= 0 {
                 if r_idx % 2 == 1 {
-                    self.fill_box(left, y, left + max_w, y + row_h, self.palette.table_stripe_bg);
+                    self.fill_box(
+                        left,
+                        y,
+                        table_right,
+                        y + row_h,
+                        self.palette.table_stripe_bg,
+                    );
                 }
                 for (c, cell) in row.iter().enumerate().take(cols) {
                     let txt = spans_plain_text(cell);
                     let align = alignments.get(c).copied().unwrap_or(Align::Left);
                     self.draw_cell(
                         RECT {
-                            left: left + c as i32 * col_w,
+                            left: col_x[c],
                             top: y,
-                            right: left + (c as i32 + 1) * col_w,
+                            right: col_x[c] + col_widths[c],
                             bottom: y + row_h,
                         },
                         &txt,
@@ -624,7 +702,7 @@ impl<'a> PaintCtx<'a> {
                         align,
                     );
                 }
-                self.fill_box(left, y + row_h - 1, left + max_w, y + row_h, self.palette.border);
+                self.fill_box(left, y + row_h - 1, table_right, y + row_h, self.palette.border);
             }
             y += row_h;
         }

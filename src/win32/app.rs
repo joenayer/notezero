@@ -10,7 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     HFONT, InvalidateRect, PAINTSTRUCT, SetBkColor, SetTextColor, UpdateWindow,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETLIMITTEXT};
+use windows_sys::Win32::UI::Controls::{EM_GETMODIFY, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -26,14 +26,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateAcceleratorW, TranslateMessage,
     WM_ACTIVATEAPP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY,
     WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SETFONT,
-    WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
-    WS_VSCROLL,
+    WM_SETREDRAW, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 use ferritepad::core::encoding::{
-    Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col,
+    Encoding, LineEnding, TextStats, compute_stats, convert_line_ending, cursor_line_col,
+    to_utf16_crlf_nul,
 };
-use ferritepad::core::reader::{Document, parse_document, toggle_task_line};
+use ferritepad::core::reader::{DocFormat, Document, detect_format, parse_document, toggle_task_line};
 use ferritepad::core::security::is_safe_link;
 use ferritepad::core::settings::{ReaderMode, Settings, ThemeMode};
 use ferritepad::core::undo::UndoStack;
@@ -50,6 +51,10 @@ use crate::win32::tab_bar::{TAB_BAR_HEIGHT, TabHit, TabSummary, hit_test_tab_bar
 use crate::win32::theme::{Palette, apply_dark_titlebar};
 use crate::win32::{IDC_EDITOR, LaunchOptions, from_wide, to_wide};
 
+/// Files larger than 1 MiB auto-disable Win32 `EDIT` word wrap (avoiding $O(N^2)$ layout
+/// freezes) and skip duplicating full-buffer `UndoStack` snapshots.
+pub(crate) const LARGE_FILE_THRESHOLD: usize = 1024 * 1024;
+
 pub(crate) struct TabState {
     pub(crate) path: Option<String>,
     pub(crate) title: String,
@@ -58,7 +63,9 @@ pub(crate) struct TabState {
     pub(crate) line_ending: LineEnding,
     pub(crate) dirty: bool,
     pub(crate) undo: UndoStack,
-    pub(crate) doc: Document,
+    pub(crate) format: DocFormat,
+    pub(crate) doc: Option<Document>,
+    pub(crate) stats: TextStats,
     pub(crate) reader: ReaderViewState,
     pub(crate) last_mtime: Option<SystemTime>,
     pub(crate) cursor_byte: usize,
@@ -66,7 +73,6 @@ pub(crate) struct TabState {
 
 impl TabState {
     pub(crate) fn new_empty(settings: &Settings) -> Self {
-        let doc = parse_document("", None);
         Self {
             path: None,
             title: "Untitled".to_owned(),
@@ -75,15 +81,32 @@ impl TabState {
             line_ending: settings.default_line_ending,
             dirty: false,
             undo: UndoStack::new(String::new()),
-            doc,
+            format: DocFormat::PlainText,
+            doc: None,
+            stats: compute_stats(""),
             reader: ReaderViewState::default(),
             last_mtime: None,
             cursor_byte: 0,
         }
     }
 
-    pub(crate) fn reparse(&mut self) {
-        self.doc = parse_document(&self.text, self.path.as_deref());
+    pub(crate) fn reparse(&mut self, parse_now: bool) {
+        self.format = detect_format(self.path.as_deref(), &self.text);
+        self.stats = compute_stats(&self.text);
+        if parse_now {
+            self.doc = Some(parse_document(&self.text, self.path.as_deref()));
+        } else {
+            self.doc = None;
+        }
+    }
+
+    pub(crate) fn ensure_doc(&mut self) -> &Document {
+        if self.doc.is_none() {
+            let parsed = parse_document(&self.text, self.path.as_deref());
+            self.format = parsed.format;
+            self.doc = Some(parsed);
+        }
+        self.doc.as_ref().expect("doc just populated")
     }
 }
 
@@ -192,15 +215,7 @@ impl AppState {
         if self.editor.is_null() {
             return;
         }
-        let raw = read_edit_text(self.editor);
-        let normalized = convert_line_ending(&raw, LineEnding::Lf);
-        let tab = self.tab_mut();
-        if tab.text != normalized {
-            tab.text = normalized;
-            tab.dirty = true;
-            tab.undo.push(tab.text.clone());
-            tab.reparse();
-        }
+        let modified = unsafe { SendMessageW(self.editor, EM_GETMODIFY, 0, 0) } != 0;
         let mut start_u16: u32 = 0;
         let mut end_u16: u32 = 0;
         unsafe {
@@ -211,15 +226,49 @@ impl AppState {
                 (&mut end_u16 as *mut u32) as LPARAM,
             );
         }
-        self.tab_mut().cursor_byte = utf16_offset_to_utf8_lf(&raw, start_u16 as usize);
+        if !modified {
+            if start_u16 == 0 {
+                self.tab_mut().cursor_byte = 0;
+            }
+            return;
+        }
+        let raw = read_edit_text(self.editor);
+        let normalized = convert_line_ending(&raw, LineEnding::Lf);
+        let parse_now = self.settings.reader_mode != ReaderMode::Source;
+        let tab = self.tab_mut();
+        if tab.text != normalized {
+            tab.text = normalized;
+            tab.dirty = true;
+            if tab.text.len() <= LARGE_FILE_THRESHOLD {
+                tab.undo.push(tab.text.clone());
+            }
+            tab.reparse(parse_now);
+        }
+        tab.cursor_byte = utf16_offset_to_utf8_lf(&raw, start_u16 as usize);
+        unsafe {
+            SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
+        }
     }
 
     pub(crate) fn load_active_tab_into_editor(&mut self) {
-        let crlf = convert_line_ending(&self.tab().text, LineEnding::Crlf);
-        let wide = to_wide(&crlf);
+        if self.tab().text.len() > LARGE_FILE_THRESHOLD && self.settings.word_wrap {
+            self.settings.word_wrap = false;
+            unsafe {
+                if !self.editor.is_null() {
+                    DestroyWindow(self.editor);
+                }
+            }
+            self.create_editor();
+        }
         self.suppress_change = true;
         unsafe {
+            SendMessageW(self.editor, WM_SETREDRAW, 0, 0);
+            let wide = to_utf16_crlf_nul(&self.tab().text);
             SetWindowTextW(self.editor, wide.as_ptr());
+            drop(wide);
+            SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
+            SendMessageW(self.editor, WM_SETREDRAW, 1, 0);
+            InvalidateRect(self.editor, std::ptr::null(), 1);
         }
         self.suppress_change = false;
         self.update_window_title();
@@ -374,7 +423,7 @@ impl AppState {
             .enumerate()
             .map(|(i, t)| TabSummary {
                 title: t.title.clone(),
-                badge: t.doc.format.badge(),
+                badge: t.format.badge(),
                 dirty: t.dirty,
                 active: i == self.active,
             })
@@ -413,7 +462,10 @@ impl AppState {
             let palette = self.palette;
             let zoom = self.settings.zoom_percent;
             let tab = &mut self.tabs[self.active];
-            paint_reader_view(hdc, rr, &tab.doc, &mut tab.reader, &palette, zoom, &query);
+            let _ = tab.ensure_doc();
+            if let Some(ref doc) = tab.doc {
+                paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, zoom, &query);
+            }
         }
 
         if self.settings.status_bar {
@@ -425,15 +477,14 @@ impl AppState {
             };
             let tab = self.tab();
             let (line, col) = cursor_line_col(&tab.text, tab.cursor_byte);
-            let stats = compute_stats(&tab.text);
             let info = StatusInfo {
                 line,
                 col,
-                stats,
+                stats: tab.stats,
                 zoom_percent: self.settings.zoom_percent,
                 eol: tab.line_ending,
                 encoding: tab.encoding,
-                badge: tab.doc.format.badge(),
+                badge: tab.format.badge(),
             };
             paint_status_bar(hdc, sb_r, &self.palette, &info);
         }
@@ -491,11 +542,14 @@ impl AppState {
                 }
                 ReaderHit::TaskCheckbox(line_1based) => {
                     if let Some(updated) = toggle_task_line(&self.tab().text, line_1based) {
+                        let parse_now = self.settings.reader_mode != ReaderMode::Source;
                         let tab = self.tab_mut();
                         tab.text = updated.clone();
                         tab.dirty = true;
-                        tab.undo.push(updated);
-                        tab.reparse();
+                        if tab.text.len() <= LARGE_FILE_THRESHOLD {
+                            tab.undo.push(updated);
+                        }
+                        tab.reparse(parse_now);
                         self.load_active_tab_into_editor();
                         self.invalidate();
                     }

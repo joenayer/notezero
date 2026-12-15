@@ -16,6 +16,16 @@ impl UndoStack {
         Self::with_capacity(initial, MAX_UNDO_LEVELS)
     }
 
+    /// Creates an empty stack with zero retained snapshots (used for large files to avoid
+    /// duplicating multi-megabyte buffers in RAM).
+    pub fn new_empty() -> Self {
+        Self {
+            snapshots: Vec::new(),
+            index: 0,
+            max_levels: MAX_UNDO_LEVELS,
+        }
+    }
+
     /// Creates a new stack with a custom maximum history depth (at least 2).
     pub fn with_capacity(initial: String, max_levels: usize) -> Self {
         Self {

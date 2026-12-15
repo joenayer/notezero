@@ -216,7 +216,11 @@ pub fn decode_bytes(bytes: &[u8]) -> DecodeResult {
     };
 
     let line_ending = detect_line_ending(&raw_text);
-    let normalized = convert_line_ending(&raw_text, LineEnding::Lf);
+    let normalized = if raw_text.as_bytes().contains(&b'\r') {
+        convert_line_ending(&raw_text, LineEnding::Lf)
+    } else {
+        raw_text
+    };
     DecodeResult {
         text: normalized,
         encoding,
@@ -244,7 +248,11 @@ pub fn decode_bytes_with(bytes: &[u8], encoding: Encoding) -> DecodeResult {
         Encoding::Ansi => decode_cp1252(bytes),
     };
     let line_ending = detect_line_ending(&raw_text);
-    let normalized = convert_line_ending(&raw_text, LineEnding::Lf);
+    let normalized = if raw_text.as_bytes().contains(&b'\r') {
+        convert_line_ending(&raw_text, LineEnding::Lf)
+    } else {
+        raw_text
+    };
     DecodeResult {
         text: normalized,
         encoding,
@@ -322,27 +330,82 @@ pub fn detect_line_ending(text: &str) -> LineEnding {
     }
 }
 
-/// Converts all line endings in `text` to `target`.
+/// Converts all line endings in `text` to `target` using linear byte-slice copying.
 pub fn convert_line_ending(text: &str, target: LineEnding) -> String {
+    let bytes = text.as_bytes();
+    if target == LineEnding::Lf && !bytes.contains(&b'\r') {
+        return text.to_owned();
+    }
     let sep = match target {
         LineEnding::Crlf => "\r\n",
         LineEnding::Lf => "\n",
         LineEnding::Cr => "\r",
     };
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
+    let extra = if target == LineEnding::Crlf {
+        bytes.iter().filter(|&&b| b == b'\n').count()
+    } else {
+        0
+    };
+    let mut out = String::with_capacity(text.len() + extra);
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\r' || b == b'\n' {
+            if i > start {
+                out.push_str(&text[start..i]);
             }
             out.push_str(sep);
-        } else if ch == '\n' {
-            out.push_str(sep);
+            if b == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            start = i;
         } else {
-            out.push(ch);
+            i += 1;
         }
     }
+    if start < bytes.len() {
+        out.push_str(&text[start..]);
+    }
+    out
+}
+
+/// Converts LF-normalized UTF-8 text directly into a NUL-terminated UTF-16 CRLF buffer
+/// for Win32 `SetWindowTextW`, avoiding an intermediate CRLF `String` allocation.
+pub fn to_utf16_crlf_nul(text: &str) -> Vec<u16> {
+    let bytes = text.as_bytes();
+    let nl_count = bytes.iter().filter(|&&b| b == b'\n').count();
+    let mut out = Vec::with_capacity(bytes.len() + nl_count + 1);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b == b'\r' {
+                out.push(b'\r' as u16);
+                out.push(b'\n' as u16);
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if b == b'\n' {
+                out.push(b'\r' as u16);
+                out.push(b'\n' as u16);
+                i += 1;
+            } else {
+                out.push(b as u16);
+                i += 1;
+            }
+        } else {
+            let ch = text[i..].chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
+            let mut buf = [0u16; 2];
+            out.extend_from_slice(ch.encode_utf16(&mut buf));
+            i += ch.len_utf8();
+        }
+    }
+    out.push(0);
     out
 }
 
@@ -352,15 +415,34 @@ pub fn is_dot_log(text: &str) -> bool {
     first_line.trim_end_matches('\r') == ".LOG"
 }
 
-/// Computes character, word, line, byte counts, and estimated reading time in minutes.
+/// Computes character, word, line, byte counts, and estimated reading time in a single pass.
 pub fn compute_stats(text: &str) -> TextStats {
-    let chars = text.chars().count();
-    let words = text.split_whitespace().count();
-    let lines = if text.is_empty() {
-        1
-    } else {
-        text.bytes().filter(|&b| b == b'\n').count() + 1
-    };
+    if text.is_empty() {
+        return TextStats {
+            chars: 0,
+            words: 0,
+            lines: 1,
+            bytes: 0,
+            reading_minutes: 0,
+        };
+    }
+    let mut chars = 0usize;
+    let mut words = 0usize;
+    let mut newlines = 0usize;
+    let mut in_word = false;
+    for ch in text.chars() {
+        chars += 1;
+        if ch == '\n' {
+            newlines += 1;
+        }
+        if ch.is_whitespace() {
+            in_word = false;
+        } else if !in_word {
+            in_word = true;
+            words += 1;
+        }
+    }
+    let lines = newlines + 1;
     let bytes = text.len();
     let reading_minutes = if words == 0 { 0 } else { words.div_ceil(200) };
     TextStats {

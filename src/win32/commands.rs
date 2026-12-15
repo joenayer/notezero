@@ -9,7 +9,7 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::{
-    EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL,
+    EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -22,13 +22,13 @@ use ferritepad::core::encoding::{
     decode_bytes_with, encode_bytes, is_dot_log,
 };
 use ferritepad::core::reader::{
-    clean_llm_paste, export_html, extract_outline, parse_document,
+    clean_llm_paste, detect_format, export_html, extract_outline, parse_document,
 };
 use ferritepad::core::search::{find_next, find_prev, match_summary, replace_all};
 use ferritepad::core::settings::{ReaderMode, ThemeMode};
 use ferritepad::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, TabState};
+use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD, TabState};
 use crate::win32::dialogs::{
     SaveChoice, atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
     prompt_save_changes, save_file_dialog, show_info,
@@ -108,12 +108,15 @@ impl AppState {
             updated.push_str(&rep);
             updated.push_str(&text[m.end..]);
             let next_pos = m.start + rep.len();
+            let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
             tab.text = updated.clone();
             tab.dirty = true;
-            tab.undo.push(updated);
+            if tab.text.len() <= LARGE_FILE_THRESHOLD {
+                tab.undo.push(updated);
+            }
             tab.cursor_byte = next_pos;
-            tab.reparse();
+            tab.reparse(parse_now);
             self.load_active_tab_into_editor();
             self.set_editor_selection(next_pos, next_pos);
             let (cur, total) = match_summary(&self.tab().text, &query, next_pos, opts);
@@ -132,11 +135,14 @@ impl AppState {
         }
         let (updated, count) = replace_all(&self.tab().text, &query, &rep, opts);
         if count > 0 {
+            let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
             tab.text = updated.clone();
             tab.dirty = true;
-            tab.undo.push(updated);
-            tab.reparse();
+            if tab.text.len() <= LARGE_FILE_THRESHOLD {
+                tab.undo.push(updated);
+            }
+            tab.reparse(parse_now);
             self.load_active_tab_into_editor();
         }
         self.find_bar.set_match_count(0, 0, true);
@@ -188,7 +194,10 @@ impl AppState {
                 self.sync_from_editor();
                 let default_name = format!("{}.html", self.tab().title);
                 if let Some(out_path) = save_file_dialog(self.hwnd, &default_name, true) {
-                    let html = export_html(&self.tab().doc, &self.tab().title, self.palette.dark);
+                    let dark = self.palette.dark;
+                    let title = self.tab().title.clone();
+                    let doc = self.tab_mut().ensure_doc();
+                    let html = export_html(doc, &title, dark);
                     if let Err(err) = atomic_write_file(&out_path, html.as_bytes()) {
                         show_info(self.hwnd, "Export Failed", &err);
                     }
@@ -202,20 +211,26 @@ impl AppState {
             },
             IDM_EDIT_UNDO => {
                 if let Some(prev) = self.tab_mut().undo.undo().map(str::to_owned) {
+                    let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
                     tab.text = prev;
                     tab.dirty = true;
-                    tab.reparse();
+                    tab.reparse(parse_now);
                     self.load_active_tab_into_editor();
                     self.invalidate();
+                } else if self.tab().text.len() > LARGE_FILE_THRESHOLD {
+                    unsafe {
+                        SendMessageW(self.editor, EM_UNDO, 0, 0);
+                    }
                 }
             }
             IDM_EDIT_REDO => {
                 if let Some(next) = self.tab_mut().undo.redo().map(str::to_owned) {
+                    let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
                     tab.text = next;
                     tab.dirty = true;
-                    tab.reparse();
+                    tab.reparse(parse_now);
                     self.load_active_tab_into_editor();
                     self.invalidate();
                 }
@@ -272,7 +287,7 @@ impl AppState {
             }
             IDM_EDIT_GOTO => {
                 let (cur_ln, _) = cursor_line_col(&self.tab().text, self.tab().cursor_byte);
-                let total_ln = compute_stats(&self.tab().text).lines;
+                let total_ln = self.tab().stats.lines;
                 let next_ln = if cur_ln >= total_ln { 1 } else { cur_ln + 1 };
                 let idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, next_ln - 1, 0) };
                 if idx >= 0 {
@@ -358,7 +373,7 @@ impl AppState {
             IDM_VIEW_THEME_LIGHT => self.apply_theme(ThemeMode::Light),
             IDM_VIEW_THEME_DARK => self.apply_theme(ThemeMode::Dark),
             IDM_VIEW_OUTLINE => {
-                let outline = extract_outline(&self.tab().doc);
+                let outline = extract_outline(self.tab_mut().ensure_doc());
                 let summary = if outline.is_empty() {
                     "No headings found in this document.".to_owned()
                 } else {
@@ -434,6 +449,7 @@ impl AppState {
             Some(enc) => decode_bytes_with(&bytes, enc),
             None => decode_bytes(&bytes),
         };
+        drop(bytes);
         let mut text = decoded.text;
         let mut dirty = false;
         if is_dot_log(&text) {
@@ -449,17 +465,35 @@ impl AppState {
             .and_then(|n| n.to_str())
             .unwrap_or(path)
             .to_owned();
-        let doc = parse_document(&text, Some(path));
+        let format = detect_format(Some(path), &text);
+        let stats = compute_stats(&text);
+        let target_mode = if format.supports_reader_default() {
+            ReaderMode::Reader
+        } else {
+            ReaderMode::Source
+        };
+        let doc = if target_mode != ReaderMode::Source {
+            Some(parse_document(&text, Some(path)))
+        } else {
+            None
+        };
+        let undo = if text.len() > LARGE_FILE_THRESHOLD {
+            UndoStack::new_empty()
+        } else {
+            UndoStack::new(text.clone())
+        };
         let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
         let new_tab = TabState {
             path: Some(path.to_owned()),
             title,
-            text: text.clone(),
+            text,
             encoding: decoded.encoding,
             line_ending: decoded.line_ending,
             dirty,
-            undo: UndoStack::new(text),
+            undo,
+            format,
             doc,
+            stats,
             reader: ReaderViewState::default(),
             last_mtime: mtime,
             cursor_byte: 0,
@@ -478,11 +512,7 @@ impl AppState {
             self.active = self.tabs.len() - 1;
         }
 
-        self.settings.reader_mode = if self.tab().doc.format.supports_reader_default() {
-            ReaderMode::Reader
-        } else {
-            ReaderMode::Source
-        };
+        self.settings.reader_mode = target_mode;
         self.settings.add_recent(path);
         self.load_active_tab_into_editor();
         self.layout_children();
@@ -517,12 +547,13 @@ impl AppState {
             .and_then(|n| n.to_str())
             .unwrap_or(&path)
             .to_owned();
+        let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = &mut self.tabs[idx];
         tab.path = Some(path.clone());
         tab.title = title;
         tab.dirty = false;
         tab.last_mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
-        tab.reparse();
+        tab.reparse(parse_now);
         self.settings.add_recent(&path);
         if idx == self.active {
             self.update_window_title();
@@ -579,13 +610,20 @@ impl AppState {
         }
         if let Ok(bytes) = std::fs::read(&path) {
             let decoded = decode_bytes(&bytes);
+            drop(bytes);
+            let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
-            tab.text = decoded.text.clone();
+            if decoded.text.len() > LARGE_FILE_THRESHOLD {
+                tab.text = decoded.text;
+                tab.undo = UndoStack::new_empty();
+            } else {
+                tab.text = decoded.text.clone();
+                tab.undo.reset(decoded.text);
+            }
             tab.encoding = decoded.encoding;
             tab.line_ending = decoded.line_ending;
-            tab.undo.reset(decoded.text);
             tab.last_mtime = Some(mtime);
-            tab.reparse();
+            tab.reparse(parse_now);
             self.load_active_tab_into_editor();
             self.invalidate();
         }

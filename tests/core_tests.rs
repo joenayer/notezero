@@ -571,3 +571,48 @@ fn reader_html_export_respects_light_and_dark_themes() {
     assert!(light.contains("#ffffff"));
     assert!(dark.contains("<h1>Hello</h1>"));
 }
+
+#[test]
+fn large_text_encoding_stats_and_utf16_crlf_are_fast_and_exact() {
+    use ferritepad::core::encoding::{
+        LineEnding, compute_stats, convert_line_ending, decode_bytes, to_utf16_crlf_nul,
+    };
+    use ferritepad::core::undo::UndoStack;
+    use std::time::Instant;
+
+    let line = "2026-12-14 INFO ferritepad benchmark payload line with words 1234567890\r\n";
+    let line_count = 40_000usize;
+    let mut raw = Vec::with_capacity(line.len() * line_count);
+    for _ in 0..line_count {
+        raw.extend_from_slice(line.as_bytes());
+    }
+
+    let t0 = Instant::now();
+    let decoded = decode_bytes(&raw);
+    let stats = compute_stats(&decoded.text);
+    let wide = to_utf16_crlf_nul(&decoded.text);
+    let elapsed = t0.elapsed();
+
+    assert_eq!(decoded.line_ending, LineEnding::Crlf);
+    assert_eq!(stats.lines, line_count + 1);
+    assert_eq!(stats.words, line_count * 9);
+    assert_eq!(*wide.last().expect("nul terminated"), 0);
+    assert_eq!(wide.len(), raw.len() + 1);
+    assert!(
+        elapsed.as_secs_f64() < 3.0,
+        "large-text pipeline took {:?}, expected linear <3s even in debug",
+        elapsed
+    );
+
+    // Verify Unicode + mixed EOL handling in to_utf16_crlf_nul & convert_line_ending
+    let mixed = "héllo 🚀\nworld\r\nend";
+    let w = to_utf16_crlf_nul(mixed);
+    let back = String::from_utf16(&w[..w.len() - 1]).expect("valid utf16");
+    assert_eq!(back, "héllo 🚀\r\nworld\r\nend");
+    assert_eq!(convert_line_ending(&back, LineEnding::Lf), "héllo 🚀\nworld\nend");
+
+    // Empty UndoStack for large-file mode retains zero snapshots
+    let empty_undo = UndoStack::new_empty();
+    assert!(empty_undo.is_empty());
+    assert!(!empty_undo.can_undo());
+}
