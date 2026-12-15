@@ -13,7 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 use crate::win32::to_wide;
-use notezero::core::design_tokens::{scale_dp, Rgb, SemanticPalette, TypeScale};
+use notezero::core::design_tokens::{contrast_ratio, scale_dp, Rgb, SemanticPalette, TypeScale};
 use notezero::core::reader::DocSpan;
 use notezero::core::settings::{AccentMode, ThemeMode};
 
@@ -25,6 +25,7 @@ pub struct Palette {
     pub window_bg: u32,
     pub surface_bg: u32,
     pub surface_subtle: u32,
+    pub pane_bg: u32,
     pub tab_strip_bg: u32,
     pub tab_active_bg: u32,
     pub outline_bg: u32,
@@ -67,6 +68,7 @@ impl Palette {
             window_bg: s.canvas_bg.to_colorref(),
             surface_bg: s.mica_base.to_colorref(),
             surface_subtle: s.code_bg.to_colorref(),
+            pane_bg: s.pane_bg.to_colorref(),
             tab_strip_bg: s.mica_base.to_colorref(),
             tab_active_bg: if s.dark {
                 s.code_bg.to_colorref()
@@ -114,6 +116,21 @@ impl Palette {
             }
         }
         Self::from_semantic(sem)
+    }
+
+    /// Returns a luminance-safe foreground color for text on `self.accent` (>= 4.5:1 contrast).
+    pub fn primary_button_fg(&self) -> u32 {
+        let accent = self.semantic.accent;
+        if contrast_ratio(self.semantic.accent_fg, accent) >= 4.5 {
+            return self.accent_fg;
+        }
+        let white = Rgb::new(255, 255, 255);
+        let dark_ink = Rgb::new(18, 18, 18);
+        if contrast_ratio(white, accent) >= contrast_ratio(dark_ink, accent) {
+            white.to_colorref()
+        } else {
+            dark_ink.to_colorref()
+        }
     }
 
     /// Returns `(bg, fg)` Fluent status pill colors when a table cell matches a status label.

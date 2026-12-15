@@ -3,8 +3,8 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, HFONT,
+    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HFONT,
 };
 
 use crate::win32::fluent_draw::fill_round_rect;
@@ -233,7 +233,7 @@ impl<'a> PaintCtx<'a> {
                     wtxt.as_ptr(),
                     -1,
                     &mut pr,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
                 SelectObject(self.dc, old_f);
             }
@@ -245,7 +245,8 @@ impl<'a> PaintCtx<'a> {
             Align::Left => DT_LEFT,
         } | DT_VCENTER
             | DT_SINGLELINE
-            | DT_END_ELLIPSIS;
+            | DT_END_ELLIPSIS
+            | DT_NOPREFIX;
         let tw = to_wide(text);
         unsafe {
             let old = SelectObject(self.dc, font);

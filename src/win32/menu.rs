@@ -5,8 +5,8 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
-    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC,
-    PS_SOLID, SRCCOPY, TRANSPARENT,
+    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_F3, VK_F5, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
@@ -472,7 +472,7 @@ pub fn paint_status_bar(
             lw.as_ptr(),
             -1,
             &mut left_r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
         SetTextColor(mem_dc, palette.text_muted);
         DrawTextW(
@@ -480,7 +480,7 @@ pub fn paint_status_bar(
             rw.as_ptr(),
             -1,
             &mut right_r,
-            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
 
         SelectObject(mem_dc, old_f);

@@ -6,7 +6,8 @@ use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
 };
 
 use crate::win32::fluent_draw::fill_round_rect;
@@ -159,7 +160,7 @@ pub fn paint_outline_bar(
                 empty_w.as_ptr(),
                 -1,
                 &mut empty_r,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
         } else {
             let active_idx = entries
@@ -245,7 +246,7 @@ pub fn paint_outline_bar(
                         tw.as_ptr(),
                         -1,
                         &mut text_r,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
                 }
 
@@ -294,7 +295,7 @@ pub fn paint_outline_bar(
             hw.as_ptr(),
             -1,
             &mut hdr_text_r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
 
         let border_pen = CreatePen(PS_SOLID, 1, palette.border);

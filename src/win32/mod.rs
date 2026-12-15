@@ -8,6 +8,7 @@ pub mod commands;
 pub mod dialogs;
 pub mod file_watch;
 pub mod find_bar;
+pub mod fluent_controls;
 pub mod fluent_draw;
 pub mod menu;
 pub mod outline_bar;

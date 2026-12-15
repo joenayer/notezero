@@ -153,6 +153,19 @@ pub fn command_bar_tooltip(hit: CommandBarHit) -> Option<&'static str> {
     }
 }
 
+/// Maps a `WM_SYSKEYDOWN` virtual-key code or `SC_KEYMENU` ASCII key (`Alt+F/E/V/N/H`)
+/// to the corresponding Fluent 2 Command Bar menu.
+pub fn menu_for_mnemonic_vk(vk: u16) -> Option<CommandMenu> {
+    match (vk as u8).to_ascii_uppercase() {
+        b'F' => Some(CommandMenu::File),
+        b'E' => Some(CommandMenu::Edit),
+        b'V' => Some(CommandMenu::View),
+        b'N' => Some(CommandMenu::Encoding),
+        b'H' => Some(CommandMenu::Help),
+        _ => None,
+    }
+}
+
 /// Double-buffered ClearType GDI paint of the Fluent 2 Command Bar.
 pub fn paint_command_bar(
     hdc: HDC,

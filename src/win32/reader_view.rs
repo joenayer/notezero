@@ -7,8 +7,8 @@ use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx,
-    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
-    PS_SOLID, SRCCOPY, TRANSPARENT,
+    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
+    HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::fluent_draw::{
@@ -36,6 +36,7 @@ pub(crate) struct PaintCtx<'a> {
     pub(crate) origin_x: i32,
     pub(crate) origin_y: i32,
     pub(crate) scroll_y: i32,
+    pub(crate) view_w: i32,
     pub(crate) view_h: i32,
     pub(crate) hits: &'a mut Vec<HitRegion>,
     pub(crate) anchors: &'a mut Vec<(usize, i32)>,
@@ -542,7 +543,16 @@ impl<'a> PaintCtx<'a> {
                     rows,
                     ..
                 } => {
-                    y = self.render_table(headers, alignments, rows, left, y, max_w);
+                    let (tbl_left, tbl_max_w) = if headers.len() >= 5 {
+                        let side_pad = self.metrics.reader_side_pad;
+                        let wide_w = (self.view_w - side_pad * 2).max(max_w);
+                        let wide_left =
+                            ((self.view_w - wide_w) / 2).max(scale_dp(8, dpi)).min(left);
+                        (wide_left, wide_w)
+                    } else {
+                        (left, max_w)
+                    };
+                    y = self.render_table(headers, alignments, rows, tbl_left, y, tbl_max_w);
                     y += scale_dp(12, dpi);
                 }
                 DocBlock::ThematicBreak => {
@@ -599,9 +609,8 @@ impl<'a> PaintCtx<'a> {
                         "DEBUG" => self.palette.text_muted,
                         _ => self.palette.text_primary,
                     };
-                    let clipped = self.clip_with_ellipsis(text, self.fonts.code, max_w);
-                    self.draw_text_at(left, y, &clipped, self.fonts.code, fg);
-                    y += self.line_h;
+                    let spans = [DocSpan::plain(text)];
+                    y = self.render_spans(&spans, left, y, max_w, Some(self.fonts.code), fg);
                 }
                 DocBlock::DiffLine {
                     kind,
@@ -709,7 +718,7 @@ pub fn paint_reader_view(
                 msg.as_ptr(),
                 -1,
                 &mut empty_r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
             SelectObject(mem_dc, old_f);
             state.content_height = h;
@@ -724,6 +733,7 @@ pub fn paint_reader_view(
                 origin_x: rect.left,
                 origin_y: rect.top,
                 scroll_y: state.scroll_y,
+                view_w: w,
                 view_h: h,
                 hits: &mut state.hits,
                 anchors: &mut state.anchors,
