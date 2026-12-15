@@ -363,9 +363,20 @@ fn reader_log_diff_yaml_toml() {
         Some("app.log"),
     );
     assert_eq!(log.format, DocFormat::Log);
-    assert!(matches!(&log.blocks[0], DocBlock::LogLine { level, .. } if level == "INFO"));
-    assert!(matches!(&log.blocks[1], DocBlock::LogLine { level, .. } if level == "WARN"));
-    assert!(matches!(&log.blocks[2], DocBlock::LogLine { level, .. } if level == "ERROR"));
+    assert!(matches!(
+        &log.blocks[0],
+        DocBlock::Badge {
+            label,
+            ok: false,
+            detail
+        } if label == "LOG"
+            && detail.contains("1 ERROR")
+            && detail.contains("1 WARN")
+            && detail.contains("1 INFO")
+    ));
+    assert!(matches!(&log.blocks[1], DocBlock::LogLine { level, .. } if level == "INFO"));
+    assert!(matches!(&log.blocks[2], DocBlock::LogLine { level, .. } if level == "WARN"));
+    assert!(matches!(&log.blocks[3], DocBlock::LogLine { level, .. } if level == "ERROR"));
 
     let diff = parse_document(
         "diff --git a/x b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n",
