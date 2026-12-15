@@ -6,21 +6,22 @@ use std::sync::Once;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode,
-    SetTextColor, UpdateWindow, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    DeleteObject, EndPaint, FillRect, InvalidateRect, SelectObject, SetBkMode, UpdateWindow,
+    DT_CENTER, DT_LEFT, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    EnableWindow, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, LoadCursorW, RegisterClassExW,
-    SetCursor, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, HTCLIENT, IDC_ARROW, IDC_HAND, MSG, SW_SHOW, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-    WNDCLASSEXW, WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    GetWindowLongPtrW, GetWindowRect, LoadCursorW, PostQuitMessage, RegisterClassExW, SetCursor,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, HTCLIENT, IDC_ARROW, IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_SHOW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_CAPTION, WS_OVERLAPPED,
+    WS_SYSMENU, WS_VISIBLE,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -28,10 +29,9 @@ use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::app::AppState;
 use crate::win32::dialogs::{choose_font_dialog, save_settings};
-use crate::win32::fluent_draw::{
-    fill_and_stroke_round_rect, fill_circle, fill_round_rect, stroke_round_rect,
-};
-use crate::win32::theme::apply_dark_titlebar;
+use crate::win32::fluent_controls::{draw_label, rc, DrawCtx, HitItem, SettingsHit};
+use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::theme::{apply_dark_titlebar, UiFonts};
 use crate::win32::to_wide;
 
 const MIN_FONT_PT: i32 = 9;
@@ -39,30 +39,11 @@ const MAX_FONT_PT: i32 = 24;
 
 static REGISTER_CLASS: Once = Once::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum SettingsHit {
-    #[default]
-    None,
-    Theme(ThemeMode),
-    Accent(AccentMode),
-    ViewMode(ReaderMode),
-    WordWrap,
-    Outline,
-    FontDec,
-    FontInc,
-    ChooseFont,
-    Close,
-}
-
-struct HitItem {
-    rect: RECT,
-    hit: SettingsHit,
-}
-
 struct SettingsDlgState<'a> {
     app: &'a mut AppState,
     hwnd: HWND,
     dpi: u32,
+    fonts: UiFonts,
     hover: SettingsHit,
     pressed: SettingsHit,
     hover_tracking: bool,
@@ -191,7 +172,7 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
         bottom: client_h,
     };
     unsafe {
-        AdjustWindowRectEx(&mut adj, style, 0, 0);
+        AdjustWindowRectExForDpi(&mut adj, style, 0, 0, dpi);
     }
     let win_w = adj.right - adj.left;
     let win_h = adj.bottom - adj.top;
@@ -235,6 +216,7 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
         app,
         hwnd,
         dpi,
+        fonts: UiFonts::create(dpi),
         hover: SettingsHit::None,
         pressed: SettingsHit::None,
         hover_tracking: false,
@@ -250,7 +232,18 @@ pub(crate) fn show_settings_dialog(app: &mut AppState) {
         UpdateWindow(hwnd);
 
         let mut msg: MSG = std::mem::zeroed();
-        while !dlg_state.closed && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+        loop {
+            if dlg_state.closed {
+                break;
+            }
+            let ret = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+            if ret == 0 {
+                PostQuitMessage(msg.wParam as i32);
+                break;
+            }
+            if ret < 0 {
+                break;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -274,6 +267,31 @@ unsafe extern "system" fn settings_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_DPICHANGED => {
+            let new_dpi = (wparam & 0xFFFF) as u32;
+            if new_dpi >= 72 && new_dpi != st.dpi {
+                st.dpi = new_dpi;
+                st.fonts = UiFonts::create(new_dpi);
+            }
+            if lparam != 0 {
+                let r = unsafe { *(lparam as *const RECT) };
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        r.left,
+                        r.top,
+                        (r.right - r.left).max(1),
+                        (r.bottom - r.top).max(1),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            unsafe {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
         WM_PAINT => {
             paint_settings_dialog(st);
             0
@@ -350,7 +368,8 @@ unsafe extern "system" fn settings_wnd_proc(
             0
         }
         WM_KEYDOWN => {
-            if wparam as u16 == VK_ESCAPE {
+            let vk = wparam as u16;
+            if vk == VK_ESCAPE || vk == VK_RETURN {
                 unsafe {
                     DestroyWindow(hwnd);
                 }
@@ -391,7 +410,7 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
     let h = (cr.bottom - cr.top).max(1);
     let dpi = st.dpi;
     let p = st.app.palette;
-    let f = &st.app.ui_fonts;
+    let f = &st.fonts;
     let settings = &st.app.settings;
 
     st.hits.clear();
@@ -435,10 +454,10 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
         );
         y += scale_dp(24, dpi);
 
-        // Card 1: Theme & Accent
+        // Card 1: Theme & Accent (neutral elevated pane_bg + subtle divider border)
         let card1_h = card_pad * 2 + row_h * 2 + scale_dp(10, dpi);
         let card1 = rc(pad, y, pad + inner_w, y + card1_h);
-        fill_and_stroke_round_rect(mem_dc, card1, p.callout_bg, p.border, card_rad);
+        fill_and_stroke_round_rect(mem_dc, card1, p.pane_bg, p.border, card_rad);
 
         let r1_top = y + card_pad;
         draw_label(
@@ -512,7 +531,7 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
         // Card 2: Default View Mode, Word Wrap, Document Outline
         let card2_h = card_pad * 2 + row_h * 3 + scale_dp(16, dpi);
         let card2 = rc(pad, y, pad + inner_w, y + card2_h);
-        fill_and_stroke_round_rect(mem_dc, card2, p.callout_bg, p.border, card_rad);
+        fill_and_stroke_round_rect(mem_dc, card2, p.pane_bg, p.border, card_rad);
 
         let r3_top = y + card_pad;
         draw_label(
@@ -582,7 +601,7 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
         // Card 3: Editor Font Size & Choose Font
         let card3_h = card_pad * 2 + row_h + scale_dp(18, dpi);
         let card3 = rc(pad, y, pad + inner_w, y + card3_h);
-        fill_and_stroke_round_rect(mem_dc, card3, p.callout_bg, p.border, card_rad);
+        fill_and_stroke_round_rect(mem_dc, card3, p.pane_bg, p.border, card_rad);
 
         let r6_top = y + card_pad;
         draw_label(
@@ -671,216 +690,5 @@ fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
     }
     unsafe {
         EndPaint(st.hwnd, &ps);
-    }
-}
-
-struct DrawCtx<'a> {
-    hdc: HDC,
-    palette: &'a crate::win32::theme::Palette,
-    fonts: &'a crate::win32::theme::UiFonts,
-    hover: SettingsHit,
-    pressed: SettingsHit,
-    dpi: u32,
-    hits: &'a mut Vec<HitItem>,
-}
-
-impl DrawCtx<'_> {
-    fn segmented(&mut self, track: RECT, options: &[(&str, SettingsHit)], selected: SettingsHit) {
-        let p = self.palette;
-        let rad = scale_dp(5, self.dpi);
-        fill_and_stroke_round_rect(self.hdc, track, p.surface_subtle, p.border, rad);
-
-        let count = options.len().max(1) as i32;
-        let total_w = (track.right - track.left).max(1);
-        let seg_w = total_w / count;
-        let inset = scale_dp(2, self.dpi).max(1);
-        let thumb_rad = scale_dp(4, self.dpi);
-
-        for (idx, &(label, hit)) in options.iter().enumerate() {
-            let left = track.left + (idx as i32) * seg_w;
-            let right = if idx + 1 == options.len() {
-                track.right
-            } else {
-                left + seg_w
-            };
-            let cell = RECT {
-                left,
-                top: track.top,
-                right,
-                bottom: track.bottom,
-            };
-            self.hits.push(HitItem { rect: cell, hit });
-
-            let thumb = RECT {
-                left: left + inset,
-                top: track.top + inset,
-                right: right - inset,
-                bottom: track.bottom - inset,
-            };
-            let is_sel = hit == selected;
-            if is_sel {
-                fill_and_stroke_round_rect(
-                    self.hdc,
-                    thumb,
-                    p.tab_active_bg,
-                    p.control_stroke,
-                    thumb_rad,
-                );
-            } else if self.pressed == hit {
-                fill_round_rect(self.hdc, thumb, p.pressed_bg, thumb_rad);
-            } else if self.hover == hit {
-                fill_round_rect(self.hdc, thumb, p.hover_bg, thumb_rad);
-            }
-            let font = if is_sel {
-                self.fonts.small_semibold
-            } else {
-                self.fonts.small
-            };
-            let fg = if is_sel {
-                p.accent
-            } else if self.hover == hit {
-                p.text_primary
-            } else {
-                p.text_muted
-            };
-            draw_label(self.hdc, thumb, label, font, fg, DT_CENTER);
-        }
-    }
-
-    fn toggle_row(&mut self, row: RECT, label: &str, state_txt: &str, on: bool, hit: SettingsHit) {
-        let p = self.palette;
-        let switch_w = scale_dp(40, self.dpi);
-        let switch_h = scale_dp(20, self.dpi);
-        let switch_top = row.top + ((row.bottom - row.top) - switch_h) / 2;
-        let switch_r = RECT {
-            left: row.right - switch_w,
-            top: switch_top,
-            right: row.right,
-            bottom: switch_top + switch_h,
-        };
-        let hit_r = RECT {
-            left: row.right - switch_w - scale_dp(48, self.dpi),
-            top: row.top,
-            right: row.right,
-            bottom: row.bottom,
-        };
-        self.hits.push(HitItem { rect: hit_r, hit });
-
-        draw_label(
-            self.hdc,
-            RECT {
-                left: row.left,
-                top: row.top,
-                right: hit_r.left - scale_dp(8, self.dpi),
-                bottom: row.bottom,
-            },
-            label,
-            self.fonts.ui_semibold,
-            p.text_primary,
-            DT_LEFT,
-        );
-        draw_label(
-            self.hdc,
-            RECT {
-                left: hit_r.left,
-                top: row.top,
-                right: switch_r.left - scale_dp(8, self.dpi),
-                bottom: row.bottom,
-            },
-            state_txt,
-            self.fonts.small,
-            if on { p.accent } else { p.text_muted },
-            DT_RIGHT,
-        );
-
-        let pill_rad = (switch_h / 2).max(4);
-        if on {
-            fill_round_rect(self.hdc, switch_r, p.accent, pill_rad);
-        } else {
-            let bg = if self.pressed == hit {
-                p.pressed_bg
-            } else if self.hover == hit {
-                p.hover_bg
-            } else {
-                p.surface_subtle
-            };
-            fill_round_rect(self.hdc, switch_r, bg, pill_rad);
-            stroke_round_rect(self.hdc, switch_r, p.control_stroke, pill_rad, 1.0);
-        }
-
-        let thumb_d = scale_dp(12, self.dpi).max(8);
-        let pad = (switch_h - thumb_d) / 2;
-        let cx = if on {
-            switch_r.right - pad - thumb_d / 2
-        } else {
-            switch_r.left + pad + thumb_d / 2
-        };
-        let cy = (switch_r.top + switch_r.bottom) / 2;
-        let thumb_color = if on { p.accent_fg } else { p.text_muted };
-        fill_circle(self.hdc, cx, cy, thumb_d, thumb_color);
-    }
-
-    fn button(&mut self, r: RECT, label: &str, primary: bool, hit: SettingsHit, radius: i32) {
-        let p = self.palette;
-        self.hits.push(HitItem { rect: r, hit });
-        if primary {
-            fill_round_rect(self.hdc, r, p.accent, radius);
-            draw_label(
-                self.hdc,
-                r,
-                label,
-                self.fonts.ui_semibold,
-                p.accent_fg,
-                DT_CENTER,
-            );
-        } else {
-            let bg = if self.pressed == hit {
-                p.pressed_bg
-            } else if self.hover == hit {
-                p.hover_bg
-            } else {
-                p.tab_active_bg
-            };
-            fill_and_stroke_round_rect(self.hdc, r, bg, p.control_stroke, radius);
-            draw_label(
-                self.hdc,
-                r,
-                label,
-                self.fonts.small,
-                p.text_primary,
-                DT_CENTER,
-            );
-        }
-    }
-}
-
-const fn rc(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-    RECT {
-        left,
-        top,
-        right,
-        bottom,
-    }
-}
-
-fn draw_label(
-    hdc: HDC,
-    mut r: RECT,
-    text: &str,
-    font: windows_sys::Win32::Graphics::Gdi::HFONT,
-    color: u32,
-    align: u32,
-) {
-    let w = to_wide(text);
-    unsafe {
-        SelectObject(hdc, font);
-        SetTextColor(hdc, color);
-        DrawTextW(
-            hdc,
-            w.as_ptr(),
-            -1,
-            &mut r,
-            align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
     }
 }

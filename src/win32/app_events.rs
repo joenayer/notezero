@@ -10,19 +10,21 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, KillTimer, PostQuitMessage,
-    SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE,
-    WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
-    WM_THEMECHANGED, WM_TIMER,
+    SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO, SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
 };
 
 use notezero::core::design_tokens::scale_dp;
 
 use crate::win32::app::{AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_SESSION_FLUSH};
+use crate::win32::command_bar::menu_for_mnemonic_vk;
 use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
 use crate::win32::file_watch::check_active_tab_external_change;
 use crate::win32::session_io::save_session_journal;
+use crate::win32::tab_bar::visible_tab_slots;
 
 pub(crate) unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
@@ -143,6 +145,25 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_SYSKEYDOWN => {
+            let alt_down = (lparam & (1 << 29)) != 0;
+            if alt_down {
+                if let Some(menu) = menu_for_mnemonic_vk(wparam as u16) {
+                    state.open_command_menu(menu);
+                    return 0;
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_SYSCOMMAND => {
+            if (wparam & 0xFFF0) == SC_KEYMENU as usize && lparam != 0 {
+                if let Some(menu) = menu_for_mnemonic_vk(lparam as u16) {
+                    state.open_command_menu(menu);
+                    return 0;
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_CTLCOLOREDIT => {
             let hdc = wparam as HDC;
             unsafe {
@@ -233,10 +254,14 @@ fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: 
     }
     let tr = state.tab_bar_rect();
     if pt.x >= tr.left && pt.x < tr.right && pt.y >= tr.top && pt.y < tr.bottom {
-        let dir = if delta > 0 { -1 } else { 1 };
         let count = state.tabs.len();
-        state.tab_bar.scroll_by(dir, count);
-        state.invalidate();
+        let slots = visible_tab_slots(tr, count, &state.metrics);
+        if count > slots {
+            let dir = if delta > 0 { -1 } else { 1 };
+            if state.tab_bar.scroll_by(dir, slots, count) {
+                state.invalidate();
+            }
+        }
         return;
     }
     if let Some(or) = state.outline_rect() {

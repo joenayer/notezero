@@ -6,8 +6,8 @@ use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID,
+    SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::fluent_draw::{fill_and_stroke_round_rect, fill_circle, fill_round_rect};
@@ -53,14 +53,13 @@ pub struct TabBarState {
 }
 
 impl TabBarState {
-    pub fn scroll_by(&mut self, delta: isize, tab_count: usize) {
-        if tab_count == 0 {
-            self.scroll_offset = 0;
-            return;
-        }
-        let max_off = tab_count.saturating_sub(1);
+    pub fn scroll_by(&mut self, delta: isize, visible_slots: usize, tab_count: usize) -> bool {
+        let slots = visible_slots.max(1);
+        let max_off = tab_count.saturating_sub(slots);
         let next = (self.scroll_offset as isize + delta).clamp(0, max_off as isize) as usize;
+        let changed = next != self.scroll_offset;
         self.scroll_offset = next;
+        changed
     }
 
     pub fn ensure_visible(&mut self, active: usize, visible_slots: usize, tab_count: usize) {
@@ -630,7 +629,7 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                         bw.as_ptr(),
                         -1,
                         &mut badge_r,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                     title_left = badge_r.right + scale_dp(6, dpi);
                 }
@@ -670,7 +669,7 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                     tw.as_ptr(),
                     -1,
                     &mut title_r,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
             }
 

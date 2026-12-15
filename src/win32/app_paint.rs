@@ -24,7 +24,7 @@ use notezero::core::settings::ReaderMode;
 use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD};
 use crate::win32::command_bar::{
     command_bar_tooltip, hit_test_command_bar, menu_anchor_screen_point, paint_command_bar,
-    CommandBarHit,
+    CommandBarHit, CommandMenu,
 };
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
@@ -32,7 +32,8 @@ use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
 use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::{paint_reader_view, ReaderHit, ReaderPaintOpts};
 use crate::win32::tab_bar::{
-    hit_test_tab_bar, paint_tab_bar, tab_bar_tooltip, TabBarPaintCtx, TabHit, TabSummary,
+    hit_test_tab_bar, paint_tab_bar, tab_bar_tooltip, visible_tab_slots, TabBarPaintCtx, TabHit,
+    TabSummary,
 };
 use crate::win32::{to_wide, IDM_EDIT_SETTINGS};
 
@@ -381,6 +382,18 @@ impl AppState {
         }
     }
 
+    pub(crate) fn open_command_menu(&mut self, which: CommandMenu) {
+        let cmd_r = self.command_bar_rect();
+        self.command_bar.pressed = CommandBarHit::Menu(which);
+        self.invalidate();
+        self.refresh_menus();
+        let anchor = menu_anchor_screen_point(self.hwnd, cmd_r, &self.metrics, which);
+        let hmenu = self.popup_menus.for_command_menu(which);
+        show_popup_menu(self.hwnd, hmenu, anchor);
+        self.command_bar.pressed = CommandBarHit::None;
+        self.invalidate();
+    }
+
     pub(crate) fn handle_mouse_down(&mut self, x: i32, y: i32) {
         self.status_notice = None;
         if self.hit_split_divider(x, y) {
@@ -471,15 +484,10 @@ impl AppState {
         let cmd_r = self.command_bar_rect();
         let cmd_hit = hit_test_command_bar(cmd_r, &self.metrics, x, y);
         if cmd_hit != CommandBarHit::None {
-            self.command_bar.pressed = cmd_hit;
-            self.invalidate();
-            // Open native popup menu immediately on press for snappy Fluent feel
             if let CommandBarHit::Menu(which) = cmd_hit {
-                self.refresh_menus();
-                let anchor = menu_anchor_screen_point(self.hwnd, cmd_r, &self.metrics, which);
-                let hmenu = self.popup_menus.for_command_menu(which);
-                show_popup_menu(self.hwnd, hmenu, anchor);
-                self.command_bar.pressed = CommandBarHit::None;
+                self.open_command_menu(which);
+            } else {
+                self.command_bar.pressed = cmd_hit;
                 self.invalidate();
             }
             return;
@@ -565,11 +573,13 @@ impl AppState {
                     TabHit::CopyRichText => self.copy_rich_text(),
                     TabHit::ScrollLeft => {
                         let count = self.tabs.len();
-                        self.tab_bar.scroll_by(-1, count);
+                        let slots = visible_tab_slots(tab_r, count, &self.metrics);
+                        self.tab_bar.scroll_by(-1, slots, count);
                     }
                     TabHit::ScrollRight => {
                         let count = self.tabs.len();
-                        self.tab_bar.scroll_by(1, count);
+                        let slots = visible_tab_slots(tab_r, count, &self.metrics);
+                        self.tab_bar.scroll_by(1, slots, count);
                     }
                     TabHit::SelectTab(i) => self.select_tab(i),
                     TabHit::CloseTab(i) => {

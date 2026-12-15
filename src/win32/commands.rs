@@ -426,7 +426,15 @@ impl AppState {
                 show_info(
                     self.hwnd,
                     "About NoteZero",
-                    "NoteZero 0.1.0\nThe 690 KB Windows 11 Notepad for the agentic era —\nzero bloat, zero Electron, zero telemetry, zero unsafe.\n\nFluent Light Mica UI, Collapsible Document Outline,\n1-Click Copy Rich Text (CF_HTML), Multi-Format Reader View,\nand CVE-2026-20841 Link Guard.",
+                    concat!(
+                        "NoteZero ",
+                        env!("CARGO_PKG_VERSION"),
+                        "\nThe sub-1 MB native Rust + Win32 Windows 11 Notepad for the agentic era —\n",
+                        "zero bloat, zero Electron, zero telemetry, zero unsafe.\n\n",
+                        "Fluent 2 Mica UI, Collapsible Document Outline,\n",
+                        "1-Click Copy Rich Text (CF_HTML), Multi-Format Reader View,\n",
+                        "and CVE-2026-20841 Link Guard."
+                    ),
                 );
             }
             _ => {}
