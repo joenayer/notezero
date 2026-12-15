@@ -15,6 +15,11 @@ Enforces:
    calls in `src/win32/*.rs` outside `src/win32/theme.rs`.
 9. Zero raw unscaled chrome pixel constants (`TAB_BAR_HEIGHT`, `OUTLINE_WIDTH`,
    `STATUS_BAR_HEIGHT`, `ROW_HEIGHT`, `FIND_BAR_HEIGHT_`) defined in `src/win32/*.rs`.
+10. Version sync: `Cargo.toml` `[package].version` (`X.Y.Z`) matches `assets/notezero.rc`
+    `FILEVERSION X,Y,Z,0`, `PRODUCTVERSION X,Y,Z,0`, `"FileVersion"`, and `"ProductVersion"`.
+11. PowerShell wildcard registry safety: `New-Item`, `Set-ItemProperty`, `Remove-Item`,
+    `Test-Path`, or `Get-Item` in `scripts/*.ps1` targeting any registry path containing `*`
+    must pass `-LiteralPath`.
 """
 
 from __future__ import annotations
@@ -29,6 +34,21 @@ MAX_LINES = 900
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
+PACKAGE_VERSION_RE = re.compile(r'^\s*version\s*=\s*"(\d+)\.(\d+)\.(\d+)"\s*$')
+PS_REG_CMDLET_RE = re.compile(
+    r"\b(?:New-Item|Set-ItemProperty|Remove-Item|Test-Path|Get-Item)\b",
+    re.IGNORECASE,
+)
+PS_LITERAL_PATH_RE = re.compile(r"(?:^|\s)-LiteralPath\b", re.IGNORECASE)
+PS_INLINE_WILDCARD_REG_RE = re.compile(
+    r"(?:HK(?:CU|LM|CR|U|CC):|Registry::)[^\"'`\r\n]*\*",
+    re.IGNORECASE,
+)
+PS_VAR_ASSIGN_RE = re.compile(r"^\s*(\$[A-Za-z_]\w*)\s*=")
+PS_FOREACH_RE = re.compile(
+    r"\bforeach\s*\(\s*(\$[A-Za-z_]\w*)\s+in\s+(\$[A-Za-z_]\w*)\s*\)",
+    re.IGNORECASE,
+)
 CSS_HEX_COLOR_RE = re.compile(r"(?<![&\w])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")
 WIN32_RAW_COLOR_RE = re.compile(r"\brgb\s*\(|\bCOLORREF\b|0x00[0-9a-fA-F]{6}\b")
 WIN32_RAW_FONT_RE = re.compile(r'"Segoe UI"|"Consolas"|"Cascadia[^"]*"|\bCreateFontW\s*\(')
@@ -213,6 +233,122 @@ def check_win32_fonts_and_dpi(errors: list[str]) -> None:
                 )
 
 
+def check_version_sync(errors: list[str]) -> None:
+    """Rule 10: Assert Cargo.toml [package].version matches assets/notezero.rc VERSIONINFO."""
+    cargo_toml = ROOT / "Cargo.toml"
+    rc_file = ROOT / "assets" / "notezero.rc"
+    if not cargo_toml.is_file() or not rc_file.is_file():
+        errors.append("Rule 10: Cargo.toml or assets/notezero.rc missing")
+        return
+
+    in_package = False
+    version_parts: tuple[str, str, str] | None = None
+    for line in cargo_toml.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_package = stripped == "[package]"
+            continue
+        if in_package:
+            m = PACKAGE_VERSION_RE.match(line)
+            if m:
+                version_parts = (m.group(1), m.group(2), m.group(3))
+                break
+
+    if version_parts is None:
+        errors.append("Rule 10: could not parse [package].version (X.Y.Z) in Cargo.toml")
+        return
+
+    major, minor, patch = version_parts
+    ver_dot = f"{major}.{minor}.{patch}"
+    ver_comma = f"{major},{minor},{patch},0"
+    rc_text = rc_file.read_text(encoding="utf-8")
+
+    expected_exact = (
+        f"FILEVERSION {ver_comma}",
+        f"PRODUCTVERSION {ver_comma}",
+        f'"FileVersion", "{ver_dot}.0\\0"',
+    )
+    for token in expected_exact:
+        if token not in rc_text:
+            errors.append(
+                f"assets/notezero.rc: missing {token!r} matching Cargo.toml version {ver_dot} (Rule 10)"
+            )
+
+    prod_ver_ok = (
+        f'"ProductVersion", "{ver_dot}.0\\0"' in rc_text
+        or f'"ProductVersion", "{ver_dot}\\0"' in rc_text
+    )
+    if not prod_ver_ok:
+        errors.append(
+            f'assets/notezero.rc: missing "ProductVersion", "{ver_dot}.0\\0" '
+            f'(or "{ver_dot}\\0") matching Cargo.toml version {ver_dot} (Rule 10)'
+        )
+
+
+def check_powershell_wildcard_registry_safety(errors: list[str]) -> None:
+    """Rule 11: Reject PS registry cmdlets targeting wildcard (*) registry paths without -LiteralPath."""
+    scripts_dir = ROOT / "scripts"
+    if not scripts_dir.is_dir():
+        return
+
+    for path in sorted(scripts_dir.glob("*.ps1")):
+        rel = path.relative_to(ROOT).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        in_block_comment = False
+        wildcard_vars: set[str] = set()
+        pending_array_var: str | None = None
+
+        for idx, raw_line in enumerate(lines, start=1):
+            stripped = raw_line.strip()
+            if in_block_comment:
+                if "#>" in stripped:
+                    in_block_comment = False
+                continue
+            if stripped.startswith("<#"):
+                if "#>" not in stripped[2:]:
+                    in_block_comment = True
+                continue
+            if stripped.startswith("#"):
+                continue
+
+            # Track variables holding wildcard registry paths (including multi-line @(...) arrays).
+            if pending_array_var is not None:
+                if PS_INLINE_WILDCARD_REG_RE.search(raw_line) or any(
+                    v in raw_line for v in wildcard_vars
+                ):
+                    wildcard_vars.add(pending_array_var)
+                if ")" in raw_line:
+                    pending_array_var = None
+
+            m_assign = PS_VAR_ASSIGN_RE.match(raw_line)
+            if m_assign:
+                var_name = m_assign.group(1)
+                rhs = raw_line[m_assign.end() :]
+                if PS_INLINE_WILDCARD_REG_RE.search(rhs) or any(
+                    re.search(rf"{re.escape(v)}\b", rhs) for v in wildcard_vars
+                ):
+                    wildcard_vars.add(var_name)
+                elif "@(" in rhs and ")" not in rhs:
+                    pending_array_var = var_name
+
+            m_foreach = PS_FOREACH_RE.search(raw_line)
+            if m_foreach:
+                loop_var, iter_var = m_foreach.group(1), m_foreach.group(2)
+                if iter_var in wildcard_vars:
+                    wildcard_vars.add(loop_var)
+
+            if not PS_REG_CMDLET_RE.search(raw_line):
+                continue
+
+            targets_wildcard_reg = bool(PS_INLINE_WILDCARD_REG_RE.search(raw_line)) or any(
+                re.search(rf"{re.escape(v)}\b", raw_line) for v in wildcard_vars
+            )
+            if targets_wildcard_reg and not PS_LITERAL_PATH_RE.search(raw_line):
+                errors.append(
+                    f"{rel}:{idx}: PowerShell registry cmdlet targets wildcard (*) registry path without -LiteralPath (Rule 11)"
+                )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -266,6 +402,8 @@ def main() -> int:
     check_cve_link_guard_tests(test_files, errors)
     check_design_token_purity(errors)
     check_win32_fonts_and_dpi(errors)
+    check_version_sync(errors)
+    check_powershell_wildcard_registry_safety(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -278,7 +416,8 @@ def main() -> int:
         f"GUARDRAILS PASS: {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
-        f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants)."
+        f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
+        f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified)."
     )
     return 0
 

@@ -4,9 +4,11 @@
 //! - Upgraded `.csv` / `.tsv` summary badge & large-file section outline
 //! - Upgraded `.log` live severity counts badge & capped error outline jump points
 
+use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::reader::{
-    detect_format, export_html, extract_outline, format_cf_html, parse_document, spans_plain_text,
-    DocBlock, DocFormat,
+    detect_format, document_plain_text, export_html, export_html_with_palette, extract_outline,
+    format_cf_html, format_cf_html_with_palette, parse_document, spans_plain_text, DocBlock,
+    DocFormat,
 };
 use notezero::core::reader_formats::{is_secret_key, mask_secret_value};
 
@@ -344,6 +346,15 @@ fn csv_and_tsv_emit_summary_badge_and_large_csv_outline_sections() {
         section_titles,
         vec!["Rows 1–40", "Rows 41–80", "Rows 81–95"]
     );
+    assert_eq!(outline[0].source_line, 1);
+    assert_eq!(outline[1].source_line, 42);
+    assert_eq!(outline[2].source_line, 82);
+
+    // Small CSV/TSV emits a single Columns (N) entry at line 1 so initial highlight is item 0.
+    let small_outline = extract_outline(&tsv);
+    assert_eq!(small_outline.len(), 1);
+    assert_eq!(small_outline[0].title, "Columns (2)");
+    assert_eq!(small_outline[0].source_line, 1);
 
     let table_count = doc
         .blocks
@@ -397,4 +408,158 @@ fn log_reader_emits_severity_counts_badge_and_capped_error_outline() {
             if label == "LOG" && detail == "0 ERROR · 1 WARN · 1 INFO"
     ));
     assert!(extract_outline(&ok_log).is_empty());
+}
+
+#[test]
+fn env_exports_and_plain_text_never_leak_raw_secrets() {
+    let raw_stripe = "sk_live_51N9xYzAbCdEfGhIjKlMnOpQrStUvWxYz9988";
+    let raw_db = "postgres://admin:super_secret_pw@db.internal:5432/prod";
+    let raw_aws = "AKIAIOSFODNN7EXAMPLE";
+    let raw_short = "tok123";
+
+    let env_text = format!(
+        "APP_ENV=production\n\
+         STRIPE_SECRET_KEY={raw_stripe}\n\
+         DATABASE_URL={raw_db}\n\
+         AWS_ACCESS_KEY_ID={raw_aws}\n\
+         API_KEY={raw_short}\n"
+    );
+    let doc = parse_document(&env_text, Some(".env.production"));
+    let palette = SemanticPalette::light_mica();
+
+    let html = export_html_with_palette(&doc, ".env.production", &palette);
+    let cf_html = format_cf_html_with_palette(&doc, &palette);
+    let plain = document_plain_text(&doc);
+
+    for (surface, output) in [
+        ("export_html_with_palette", &html),
+        ("format_cf_html_with_palette", &cf_html),
+        ("document_plain_text", &plain),
+    ] {
+        assert!(
+            output.contains("••••••••9988"),
+            "{surface} missing masked stripe secret"
+        );
+        assert!(
+            output.contains("••••••••prod"),
+            "{surface} missing masked db url"
+        );
+        assert!(
+            output.contains("••••••••MPLE"),
+            "{surface} missing masked aws key"
+        );
+        assert!(
+            output.contains("••••••••"),
+            "{surface} missing masked short secret"
+        );
+        assert!(
+            output.contains("production"),
+            "{surface} missing benign value"
+        );
+
+        for secret in [
+            raw_stripe,
+            raw_db,
+            raw_aws,
+            raw_short,
+            "super_secret_pw",
+            "sk_live_",
+        ] {
+            assert!(
+                !output.contains(secret),
+                "{surface} leaked raw secret substring {secret:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cf_html_preserves_badge_log_diff_inline_code_and_nested_ordered_lists() {
+    let palette = SemanticPalette::light_mica();
+    let ok_bg = palette.pill_ok_bg.to_css_hex();
+    let ok_fg = palette.pill_ok_fg.to_css_hex();
+    let err_bg = palette.pill_err_bg.to_css_hex();
+    let err_fg = palette.pill_err_fg.to_css_hex();
+    let caution = palette.alert_caution.to_css_hex();
+    let warning = palette.alert_warning.to_css_hex();
+    let accent = palette.accent.to_css_hex();
+    let muted = palette.text_secondary.to_css_hex();
+    let diff_add = palette.diff_add_bg.to_css_hex();
+    let diff_del = palette.diff_del_bg.to_css_hex();
+    let code_bg = palette.code_bg.to_css_hex();
+
+    // 1. Badge ok=true vs ok=false + LogLine severity colors
+    let log_err_doc = parse_document(
+        "2026-12-15 13:01:02 ERROR Boom\n\
+         2026-12-15 13:01:03 WARN Slow query\n\
+         2026-12-15 13:01:04 INFO Ready\n\
+         2026-12-15 13:01:05 DEBUG Trace\n",
+        Some("app.log"),
+    );
+    let log_cf = format_cf_html_with_palette(&log_err_doc, &palette);
+    assert!(log_cf.contains(&format!("background:{err_bg};color:{err_fg};")));
+    assert!(log_cf.contains(&format!("color:{caution};")));
+    assert!(log_cf.contains(&format!("color:{warning};")));
+    assert!(log_cf.contains(&format!("color:{accent};")));
+    assert!(log_cf.contains(&format!("color:{muted};")));
+
+    let json_ok_doc = parse_document("{\"ok\": true}", Some("ok.json"));
+    let json_cf = format_cf_html_with_palette(&json_ok_doc, &palette);
+    assert!(json_cf.contains(&format!("background:{ok_bg};color:{ok_fg};")));
+
+    // 2. DiffLine add/del backgrounds & colors
+    let diff_doc = parse_document(
+        "diff --git a/a.rs b/a.rs\n@@ -1,2 +1,2 @@\n-old_line()\n+new_line()\n context\n",
+        Some("patch.diff"),
+    );
+    let diff_cf = format_cf_html_with_palette(&diff_doc, &palette);
+    assert!(diff_cf.contains(&format!("background:{diff_add};color:{ok_fg};")));
+    assert!(diff_cf.contains(&format!("background:{diff_del};color:{err_fg};")));
+
+    // 3. Inline <code> pill + nested & ordered lists
+    let md = "Use `cargo test` now.\n\n1. First step\n   - Nested bullet\n2. Second step\n";
+    let md_doc = parse_document(md, Some("guide.md"));
+    let md_cf = format_cf_html_with_palette(&md_doc, &palette);
+    assert!(md_cf.contains(&format!("background:{code_bg};")));
+    assert!(md_cf.contains("<code style=\"font-family:'Cascadia Mono',Consolas,monospace;"));
+    assert!(md_cf.contains("1. First step"));
+    assert!(md_cf.contains("margin-left:20px;"));
+    assert!(md_cf.contains("2. Second step"));
+}
+
+#[test]
+fn log_outline_strips_iso_timestamps_and_shows_error_message() {
+    let log_text = "\
+2026-12-15 13:01:00 INFO Booting service
+2026-12-15 13:01:01 WARN Retrying pool
+2026-12-15T13:01:02.456Z FATAL Database cluster unreachable
+2026-12-15 13:01:03.120 ERROR Failed to connect to redis://cache:6379
+[2026-12-15T13:01:04+00:00] [ERROR] Timeout waiting for upstream
+";
+    let doc = parse_document(log_text, Some("service.log"));
+    let outline = extract_outline(&doc);
+
+    assert_eq!(outline.len(), 3);
+    assert_eq!(outline[0].level, 1);
+    assert_eq!(outline[0].source_line, 3);
+    assert_eq!(outline[0].title, "L3 [FATAL] Database cluster unreachable");
+
+    assert_eq!(outline[1].level, 2);
+    assert_eq!(outline[1].source_line, 4);
+    assert_eq!(
+        outline[1].title,
+        "L4 [ERROR] Failed to connect to redis://cache:6379"
+    );
+
+    assert_eq!(outline[2].level, 2);
+    assert_eq!(outline[2].source_line, 5);
+    assert_eq!(outline[2].title, "L5 [ERROR] Timeout waiting for upstream");
+
+    for entry in &outline {
+        assert!(
+            !entry.title.contains("2026-12-15"),
+            "timestamp should be stripped from outline entry: {}",
+            entry.title
+        );
+    }
 }

@@ -2,7 +2,9 @@
 //! All color values come exclusively from `crate::core::design_tokens::SemanticPalette`.
 
 use crate::core::design_tokens::SemanticPalette;
-use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document};
+use crate::core::reader::{
+    spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document,
+};
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
 
 /// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
@@ -131,6 +133,103 @@ pub fn format_cf_html_with_palette(doc: &Document, palette: &SemanticPalette) ->
     out
 }
 
+/// Renders a clean, mask-safe plain-text representation directly from the parsed
+/// `Document` AST (preserving `.env` `••••••••` secret masking so `Copy Rich Text`
+/// never leaks raw secrets into `CF_UNICODETEXT`).
+pub fn document_plain_text(doc: &Document) -> String {
+    let mut out = String::with_capacity(1024);
+    render_plain_blocks(&doc.blocks, &mut out);
+    out.trim_end().to_owned()
+}
+
+fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
+    for block in blocks {
+        match block {
+            DocBlock::Heading { spans, .. } | DocBlock::Paragraph { spans, .. } => {
+                out.push_str(&spans_plain_text(spans));
+                out.push_str("\n\n");
+            }
+            DocBlock::CodeBlock { code, .. } => {
+                out.push_str(code.trim_end_matches('\n'));
+                out.push_str("\n\n");
+            }
+            DocBlock::BlockQuote { blocks: inner, .. } => {
+                let mut nested = String::new();
+                render_plain_blocks(inner, &mut nested);
+                for line in nested.trim_end().lines() {
+                    out.push_str("> ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            DocBlock::Alert {
+                kind,
+                blocks: inner,
+                ..
+            } => {
+                out.push_str(&format!("[{}]\n", kind.label()));
+                let mut nested = String::new();
+                render_plain_blocks(inner, &mut nested);
+                out.push_str(nested.trim_end());
+                out.push_str("\n\n");
+            }
+            DocBlock::List { items } => {
+                for item in items {
+                    for _ in 0..item.depth {
+                        out.push_str("  ");
+                    }
+                    if let Some(checked) = item.task {
+                        out.push_str(if checked { "[x] " } else { "[ ] " });
+                    } else if item.ordered {
+                        out.push_str(&format!("{}. ", item.index));
+                    } else {
+                        out.push_str("- ");
+                    }
+                    out.push_str(&spans_plain_text(&item.spans));
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            DocBlock::Table { headers, rows, .. } => {
+                if !headers.is_empty() {
+                    let hdr: Vec<String> = headers.iter().map(|c| spans_plain_text(c)).collect();
+                    out.push_str(&hdr.join("\t"));
+                    out.push('\n');
+                }
+                for row in rows {
+                    let cols: Vec<String> = row.iter().map(|c| spans_plain_text(c)).collect();
+                    out.push_str(&cols.join("\t"));
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            DocBlock::ThematicBreak => {
+                out.push_str("---\n\n");
+            }
+            DocBlock::Frontmatter { entries } => {
+                for (k, v) in entries {
+                    out.push_str(k);
+                    out.push_str(": ");
+                    out.push_str(v);
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            DocBlock::Badge { label, detail, .. } => {
+                out.push_str(label);
+                out.push_str(": ");
+                out.push_str(detail);
+                out.push_str("\n\n");
+            }
+            DocBlock::LogLine { text, .. } | DocBlock::DiffLine { text, .. } => {
+                out.push_str(text);
+                out.push('\n');
+            }
+        }
+    }
+}
+
 fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
     match kind {
         AlertKind::Note => palette.alert_note.to_css_hex(),
@@ -138,6 +237,16 @@ fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
         AlertKind::Important => palette.alert_important.to_css_hex(),
         AlertKind::Warning => palette.alert_warning.to_css_hex(),
         AlertKind::Caution => palette.alert_caution.to_css_hex(),
+    }
+}
+
+fn log_level_color_hex(palette: &SemanticPalette, level: &str) -> String {
+    match level {
+        "FATAL" | "ERROR" => palette.alert_caution.to_css_hex(),
+        "WARN" => palette.alert_warning.to_css_hex(),
+        "INFO" => palette.accent.to_css_hex(),
+        "DEBUG" => palette.text_secondary.to_css_hex(),
+        _ => palette.text_primary.to_css_hex(),
     }
 }
 
@@ -162,12 +271,12 @@ fn render_rich_blocks(
                 out.push_str(&format!(
                     "<h{lvl} style=\"margin:16px 0 8px;line-height:1.3;{border_css}\">"
                 ));
-                render_spans(spans, out);
+                render_rich_spans(spans, out, code_bg, border);
                 out.push_str(&format!("</h{lvl}>"));
             }
             DocBlock::Paragraph { spans, .. } => {
                 out.push_str("<p style=\"margin:0 0 10px;\">");
-                render_spans(spans, out);
+                render_rich_spans(spans, out, code_bg, border);
                 out.push_str("</p>");
             }
             DocBlock::CodeBlock { code, .. } => {
@@ -199,11 +308,22 @@ fn render_rich_blocks(
             DocBlock::List { items } => {
                 out.push_str("<ul style=\"margin:8px 0;padding-left:22px;\">");
                 for item in items {
-                    out.push_str("<li>");
+                    let indent = usize::from(item.depth) * 20;
+                    if item.task.is_some() || item.ordered {
+                        out.push_str(&format!(
+                            "<li style=\"margin-left:{indent}px;list-style-type:none;\">"
+                        ));
+                    } else if indent > 0 {
+                        out.push_str(&format!("<li style=\"margin-left:{indent}px;\">"));
+                    } else {
+                        out.push_str("<li>");
+                    }
                     if let Some(checked) = item.task {
                         out.push_str(if checked { "&#9745; " } else { "&#9744; " });
+                    } else if item.ordered {
+                        out.push_str(&format!("{}. ", item.index));
                     }
-                    render_spans(&item.spans, out);
+                    render_rich_spans(&item.spans, out, code_bg, border);
                     out.push_str("</li>");
                 }
                 out.push_str("</ul>");
@@ -222,7 +342,7 @@ fn render_rich_blocks(
                     out.push_str(&format!(
                         "<th style=\"border:1px solid {border};background:{card};padding:6px 10px;text-align:{align};font-weight:600;\">"
                     ));
-                    render_spans(cell, out);
+                    render_rich_spans(cell, out, code_bg, border);
                     out.push_str("</th>");
                 }
                 out.push_str("</tr></thead><tbody>");
@@ -233,7 +353,7 @@ fn render_rich_blocks(
                         out.push_str(&format!(
                             "<td style=\"border:1px solid {border};padding:6px 10px;text-align:{align};\">"
                         ));
-                        render_spans(cell, out);
+                        render_rich_spans(cell, out, code_bg, border);
                         out.push_str("</td>");
                     }
                     out.push_str("</tr>");
@@ -258,16 +378,56 @@ fn render_rich_blocks(
                 }
                 out.push_str("</tbody></table>");
             }
-            DocBlock::Badge { label, detail, .. } => {
+            DocBlock::Badge { label, ok, detail } => {
+                let (pill_bg, pill_fg) = if *ok {
+                    (
+                        palette.pill_ok_bg.to_css_hex(),
+                        palette.pill_ok_fg.to_css_hex(),
+                    )
+                } else {
+                    (
+                        palette.pill_err_bg.to_css_hex(),
+                        palette.pill_err_fg.to_css_hex(),
+                    )
+                };
                 out.push_str(&format!(
-                    "<p style=\"margin:6px 0;font-weight:600;\">{}: {}</p>",
+                    "<div style=\"display:inline-block;margin:6px 0 12px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;background:{pill_bg};color:{pill_fg};border:1px solid {border};\">{}: {}</div>",
                     escape_html(label),
                     escape_html(detail)
                 ));
             }
-            DocBlock::LogLine { text, .. } | DocBlock::DiffLine { text, .. } => {
+            DocBlock::LogLine { level, text, .. } => {
+                let color = log_level_color_hex(palette, level);
                 out.push_str(&format!(
-                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;\">{}</div>",
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;color:{color};\">{}</div>",
+                    escape_html(text)
+                ));
+            }
+            DocBlock::DiffLine { kind, text, .. } => {
+                let extra = match kind {
+                    DiffLineKind::Added => format!(
+                        "background:{};color:{};",
+                        palette.diff_add_bg.to_css_hex(),
+                        palette.pill_ok_fg.to_css_hex()
+                    ),
+                    DiffLineKind::Removed => format!(
+                        "background:{};color:{};",
+                        palette.diff_del_bg.to_css_hex(),
+                        palette.pill_err_fg.to_css_hex()
+                    ),
+                    DiffLineKind::Hunk => {
+                        format!("color:{};font-weight:600;", palette.accent.to_css_hex())
+                    }
+                    DiffLineKind::Header => format!(
+                        "color:{};font-weight:600;",
+                        palette.text_secondary.to_css_hex()
+                    ),
+                    DiffLineKind::Context => {
+                        format!("color:{};", palette.text_primary.to_css_hex())
+                    }
+                };
+                out.push_str(&format!(
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;{extra}\">{}</div>",
                     escape_html(text)
                 ));
             }
@@ -417,6 +577,38 @@ fn align_css(a: Align) -> &'static str {
         Align::Left => "left",
         Align::Center => "center",
         Align::Right => "right",
+    }
+}
+
+fn render_rich_spans(spans: &[DocSpan], out: &mut String, code_bg: &str, border: &str) {
+    for span in spans {
+        let mut content = if span.style.code {
+            format!(
+                "<code style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;background:{code_bg};border:1px solid {border};border-radius:4px;padding:1px 5px;\">{}</code>",
+                escape_html(&span.text)
+            )
+        } else {
+            escape_html(&span.text).replace('\n', "<br>")
+        };
+        if span.style.strike {
+            content = format!("<del>{content}</del>");
+        }
+        if span.style.italic {
+            content = format!("<em>{content}</em>");
+        }
+        if span.style.bold {
+            content = format!("<strong>{content}</strong>");
+        }
+        if let Some(ref href) = span.style.link {
+            if span.style.link_safe && is_safe_link(href) {
+                content = format!(
+                    "<a href=\"{}\" rel=\"noopener noreferrer\">{}</a>",
+                    escape_html_attr(href),
+                    content
+                );
+            }
+        }
+        out.push_str(&content);
     }
 }
 

@@ -43,6 +43,10 @@ using System.Runtime.InteropServices;
 public static class NoteZeroVisualProbe
 {
     public const uint PW_RENDERFULLCONTENT = 0x00000002;
+    public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -151,6 +155,9 @@ public static class NoteZeroVisualProbe
 if (-not ("NoteZeroVisualProbe" -as [type])) {
     Add-Type -TypeDefinition $win32Source -ReferencedAssemblies System.Drawing
 }
+
+# Opt into Per-Monitor V2 DPI awareness before GetWindowRect/PrintWindow so captures at 150%+ DPI never crop.
+[void][NoteZeroVisualProbe]::SetProcessDpiAwarenessContext([NoteZeroVisualProbe]::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 
 if (-not (Test-Path -LiteralPath $ExePath)) {
     throw "NoteZero executable not found at: $ExePath"

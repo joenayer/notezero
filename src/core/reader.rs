@@ -12,7 +12,8 @@ use crate::core::security::is_safe_link;
 
 pub use crate::core::checkbox::toggle_task_line;
 pub use crate::core::reader_html::{
-    export_html, export_html_with_palette, format_cf_html, format_cf_html_with_palette,
+    document_plain_text, export_html, export_html_with_palette, format_cf_html,
+    format_cf_html_with_palette,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

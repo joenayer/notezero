@@ -58,6 +58,8 @@ $supportedTypes = @(
     ".yml",
     ".toml",
     ".xml",
+    ".html",
+    ".htm",
     ".env",
     ".ini",
     ".conf",

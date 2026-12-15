@@ -162,7 +162,7 @@ pub fn parse_csv_doc(text: &str, delimiter: char) -> Document {
         for (chunk_idx, chunk) in rows.chunks(CSV_SECTION_SIZE).enumerate() {
             let start_row = chunk_idx * CSV_SECTION_SIZE + 1;
             let end_row = start_row + chunk.len() - 1;
-            let source_line = start_row + 1; // +1 accounts for header line
+            let source_line = if chunk_idx == 0 { 1 } else { start_row + 1 };
             blocks.push(DocBlock::Heading {
                 level: 2,
                 source_line,
@@ -729,16 +729,12 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                     ..
                 } = block
                 {
-                    for cell in headers.iter().take(MAX_STRUCTURED_OUTLINE) {
-                        let col = spans_plain_text(cell);
-                        let trimmed = col.trim();
-                        if !trimmed.is_empty() {
-                            out.push(OutlineEntry {
-                                level: 1,
-                                title: trimmed.to_owned(),
-                                source_line: *source_line,
-                            });
-                        }
+                    if !headers.is_empty() {
+                        out.push(OutlineEntry {
+                            level: 1,
+                            title: format!("Columns ({})", headers.len()),
+                            source_line: *source_line,
+                        });
                     }
                 }
             }
@@ -756,12 +752,12 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                 } = block
                 {
                     if level == "ERROR" || level == "FATAL" {
-                        let trimmed = text.trim();
-                        let snippet: String = if trimmed.chars().count() > 72 {
-                            let head: String = trimmed.chars().take(72).collect();
+                        let cleaned = strip_log_outline_prefix(text);
+                        let snippet: String = if cleaned.chars().count() > 72 {
+                            let head: String = cleaned.chars().take(72).collect();
                             format!("{head}…")
                         } else {
-                            trimmed.to_owned()
+                            cleaned.to_owned()
                         };
                         out.push(OutlineEntry {
                             level: if level == "FATAL" { 1 } else { 2 },
@@ -798,5 +794,84 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
             }
         }
         _ => {}
+    }
+}
+
+/// Strips a leading ISO timestamp (`YYYY-MM-DD HH:MM:SS(.mmm)?` or ISO-8601 `T...Z`/`±HH:MM`)
+/// and redundant leading severity token so the Document Outline shows the actual error message.
+fn strip_log_outline_prefix(line: &str) -> &str {
+    let trimmed = line.trim();
+    let mut s = trimmed;
+    let bracketed = s.starts_with('[');
+    let candidate = if bracketed { &s[1..] } else { s };
+    let b = candidate.as_bytes();
+    if b.len() >= 10
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[7] == b'-'
+        && b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        let mut idx = 10;
+        if b.len() >= 19
+            && matches!(b[10], b' ' | b'T' | b't')
+            && b[11..13].iter().all(u8::is_ascii_digit)
+            && b[13] == b':'
+            && b[14..16].iter().all(u8::is_ascii_digit)
+            && b[16] == b':'
+            && b[17..19].iter().all(u8::is_ascii_digit)
+        {
+            idx = 19;
+            if idx < b.len() && matches!(b[idx], b'.' | b',') {
+                idx += 1;
+                while idx < b.len() && b[idx].is_ascii_digit() {
+                    idx += 1;
+                }
+            }
+            if idx < b.len() && matches!(b[idx], b'Z' | b'z') {
+                idx += 1;
+            } else if idx + 5 <= b.len() && matches!(b[idx], b'+' | b'-') {
+                let tz_end = if idx + 6 <= b.len() && b[idx + 3] == b':' {
+                    idx + 6
+                } else {
+                    idx + 5
+                };
+                if b[idx + 1..tz_end]
+                    .iter()
+                    .all(|&c| c.is_ascii_digit() || c == b':')
+                {
+                    idx = tz_end;
+                }
+            }
+        }
+        if bracketed && idx < b.len() && b[idx] == b']' {
+            idx += 1;
+        }
+        s = candidate[idx..].trim_start_matches([' ', '\t', '-', ':', '|']);
+    }
+
+    let upper = s.to_ascii_uppercase();
+    for tok in [
+        "[FATAL]",
+        "[CRITICAL]",
+        "[ERROR]",
+        "[ERR]",
+        "FATAL",
+        "CRITICAL",
+        "ERROR",
+    ] {
+        if upper.starts_with(tok) {
+            let after = &s[tok.len()..];
+            if after.is_empty() || after.starts_with([' ', '\t', ':', '-', '|']) {
+                s = after.trim_start_matches([' ', '\t', ':', '-', '|']);
+                break;
+            }
+        }
+    }
+
+    if s.is_empty() {
+        trimmed
+    } else {
+        s
     }
 }

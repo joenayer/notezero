@@ -786,13 +786,9 @@ fn outline_extracts_markdown_h1_to_h4_and_structured_formats() {
 
     let csv_doc = parse_document("Owner,Status,Budget\nJoel,DONE,1200\n", Some("q1.csv"));
     let csv_outline = extract_outline(&csv_doc);
-    assert_eq!(
-        csv_outline
-            .iter()
-            .map(|e| e.title.as_str())
-            .collect::<Vec<_>>(),
-        vec!["Owner", "Status", "Budget"]
-    );
+    assert_eq!(csv_outline.len(), 1);
+    assert_eq!(csv_outline[0].title, "Columns (3)");
+    assert_eq!(csv_outline[0].source_line, 1);
 }
 
 #[test]

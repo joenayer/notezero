@@ -6,9 +6,10 @@ Keep every change minimal, deterministic, and verified before committing.
 ## Commands
 
 ```bash
-# Format, lint, unit/integration tests, and SDLC guardrails
+# Format, lint (host + Windows x64), unit/integration tests, and SDLC guardrails
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
+cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
 cargo test --all-targets
 python3 scripts/verify_guardrails.py
 
@@ -25,7 +26,7 @@ make verify
   - `design_tokens.rs` — Pure-Rust single source of truth for `Rgb`, WCAG 2.1 `contrast_ratio`/`ensure_contrast`, 3 curated `SemanticPalette` presets (`light_mica`, `dark_mica`, `warm_paper`) + dynamic DWM accent clamping, `scale_dp`/`LayoutMetrics`, and optical-size `TypeScale`.
   - `encoding.rs` — UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI decoding & encoding, CRLF/LF/CR conversion, `.LOG` detection, line/word/reading-time stats.
   - `security.rs` — CVE-2026-20841 link sanitizer (`is_safe_link`) and HTML entity escaper (`escape_html`).
-  - `reader.rs`, `reader_formats.rs`, `reader_html.rs` — `pulldown-cmark` CommonMark + GFM parser, GFM Callout Alerts, YAML frontmatter, JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff/Patch, YAML/TOML, Document Outline extraction, LLM paste cleaner, XSS-safe standalone HTML5 export, and `CF_HTML` rich-text formatter.
+  - `reader.rs`, `reader_formats.rs`, `reader_html.rs` — `pulldown-cmark` CommonMark + GFM parser, GFM Callout Alerts, YAML frontmatter, JSON/JSONL, RFC-4180 CSV/TSV, Log, Diff/Patch, YAML/TOML, Document Outline extraction, LLM paste cleaner, XSS-safe standalone HTML5 export, `CF_HTML` rich-text formatter, and mask-safe `document_plain_text` export.
   - `search.rs`, `undo.rs`, `settings.rs` — Unicode find/replace, 128-level undo/redo stack, `%APPDATA%\NoteZero\notezero.ini` persistence.
 - **`src/win32/` (`#[cfg(windows)]` thin Win32/GDI/DWM FFI boundary)**:
   - Native Windows 11 Fluent Light/Dark Mica UI, owner-drawn double-buffered tab bar, collapsible Document Outline sidebar, inline Find & Replace bar, ClearType GDI Reader View, status bar, clipboard (`CF_HTML` + `CF_UNICODETEXT`), and crash-safe atomic save (`MoveFileExW`).
@@ -44,7 +45,9 @@ make verify
 7. **Design-token color purity**: zero hardcoded CSS hex colors in `src/core/reader_html.rs` (all colors must come from `src/core/design_tokens.rs`) AND zero hardcoded `COLORREF`/`rgb(...)` in `src/win32/*.rs` outside `src/win32/theme.rs`.
 8. **Centralized Win32 font creation**: zero hardcoded font families (`"Segoe UI"`, `"Consolas"`, `"Cascadia"`) or `CreateFontW(` calls in `src/win32/*.rs` outside `src/win32/theme.rs` (all chrome and reader fonts must be cached per-DPI in `UiFonts` / `ReaderFonts`).
 9. **DPI-scaled chrome layout**: zero raw unscaled chrome pixel constants (`TAB_BAR_HEIGHT`, `OUTLINE_WIDTH`, `STATUS_BAR_HEIGHT`, `ROW_HEIGHT`, `FIND_BAR_HEIGHT_`) defined in `src/win32/*.rs` (all chrome dimensions must come from `LayoutMetrics::for_dpi(dpi)` and `scale_dp`).
-10. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+10. **Version sync**: `Cargo.toml` `[package].version` (`X.Y.Z`) must match `assets/notezero.rc` `FILEVERSION X,Y,Z,0`, `PRODUCTVERSION X,Y,Z,0`, `"FileVersion"`, and `"ProductVersion"`.
+11. **PowerShell wildcard registry safety**: `New-Item`, `Set-ItemProperty`, `Remove-Item`, `Test-Path`, or `Get-Item` in `scripts/*.ps1` targeting any registry path containing `*` must pass `-LiteralPath`.
+12. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
 
 ## Workflow Hygiene
 
