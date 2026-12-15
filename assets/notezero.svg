@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="NoteZero App Icon">
+  <defs>
+    <linearGradient id="nz-sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCFDFF"/>
+      <stop offset="100%" stop-color="#ECF2F9"/>
+    </linearGradient>
+    <linearGradient id="nz-fold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2B88D8"/>
+      <stop offset="55%" stop-color="#0067C0"/>
+      <stop offset="100%" stop-color="#005FB8"/>
+    </linearGradient>
+    <filter id="nz-shadow" x="-10%" y="-8%" width="120%" height="122%">
+      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <!-- Document sheet with top-right folded corner -->
+  <path
+    d="M56 16 H161.28 L224 78.72 V216 A24 24 0 0 1 200 240 H56 A24 24 0 0 1 32 216 V40 A24 24 0 0 1 56 16 Z"
+    fill="url(#nz-sheet)"
+    stroke="#B6C6D9"
+    stroke-width="5.5"
+    filter="url(#nz-shadow)"
+  />
+
+  <!-- Soft fold cast shadow -->
+  <path d="M161.28 78.72 H224 V90 H168 Z" fill="#004A94" fill-opacity="0.16"/>
+
+  <!-- Fluent Blue dog-ear fold -->
+  <path
+    d="M161.28 16 L224 78.72 H173.28 A12 12 0 0 1 161.28 66.72 Z"
+    fill="url(#nz-fold)"
+  />
+
+  <!-- Markdown heading accent bar -->
+  <rect x="61.5" y="72.3" width="85.8" height="17.4" rx="8.7" fill="#0067C0"/>
+
+  <!-- Document outline lines -->
+  <rect x="61.5" y="119.7" width="131.8" height="13.3" rx="6.65" fill="#475569"/>
+  <rect x="61.5" y="158.1" width="90.9" height="13.3" rx="6.65" fill="#7C8EA6"/>
+  <rect x="61.5" y="196.5" width="70.4" height="13.3" rx="6.65" fill="#7C8EA6"/>
+
+  <!-- Geometric Zero mark -->
+  <ellipse
+    cx="176.6"
+    cy="190.1"
+    rx="23.5"
+    ry="28.7"
+    fill="none"
+    stroke="#005FB8"
+    stroke-width="9.2"
+  />
+</svg>
