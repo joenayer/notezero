@@ -3,6 +3,12 @@ name = "notezero"
 version = "0.1.0"
 edition = "2021"
 description = "NoteZero — The 690 KB Windows 11 Notepad for the agentic era: zero bloat, zero Electron, zero telemetry, zero unsafe"
+license = "MIT"
+repository = "https://github.com/joenayer/notezero"
+homepage = "https://github.com/joenayer/notezero"
+readme = "README.md"
+keywords = ["windows", "notepad", "win32", "markdown", "fluent"]
+categories = ["text-editors", "gui"]
 
 [dependencies]
 pulldown-cmark = { version = "0.12", default-features = false, features = ["simd"] }

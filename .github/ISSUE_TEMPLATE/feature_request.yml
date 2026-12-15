@@ -1,0 +1,29 @@
+name: Feature Request
+description: Propose a focused improvement that fits NoteZero's lightweight, zero-bloat philosophy.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        NoteZero aims to stay a sub-1 MB native Win32 replacement for Windows 11 Notepad with zero telemetry and 100% safe Rust core logic.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: What workflow is missing or slowed down today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the UX, keyboard shortcut, or CLI flag you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Footprint & security considerations
+      description: Optional notes on binary size, RAM impact, or dependency impact.
+    validations:
+      required: false
