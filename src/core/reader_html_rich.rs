@@ -1,0 +1,244 @@
+//! Inline-styled rich HTML renderer for Windows `CF_HTML` clipboard payloads.
+//! All color values come exclusively from `crate::core::design_tokens::SemanticPalette`.
+
+use crate::core::design_tokens::SemanticPalette;
+use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
+use crate::core::reader_html::align_css;
+use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
+
+fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
+    match kind {
+        AlertKind::Note => palette.alert_note.to_css_hex(),
+        AlertKind::Tip => palette.alert_tip.to_css_hex(),
+        AlertKind::Important => palette.alert_important.to_css_hex(),
+        AlertKind::Warning => palette.alert_warning.to_css_hex(),
+        AlertKind::Caution => palette.alert_caution.to_css_hex(),
+    }
+}
+
+fn log_level_color_hex(palette: &SemanticPalette, level: &str) -> String {
+    match level {
+        "FATAL" | "ERROR" => palette.alert_caution.to_css_hex(),
+        "WARN" => palette.alert_warning.to_css_hex(),
+        "INFO" => palette.accent.to_css_hex(),
+        "DEBUG" => palette.text_secondary.to_css_hex(),
+        _ => palette.text_primary.to_css_hex(),
+    }
+}
+
+pub(crate) fn render_rich_blocks(
+    blocks: &[DocBlock],
+    out: &mut String,
+    palette: &SemanticPalette,
+    card: &str,
+    callout_bg: &str,
+    border: &str,
+    code_bg: &str,
+) {
+    for block in blocks {
+        match block {
+            DocBlock::Heading { level, spans, .. } => {
+                let lvl = (*level).clamp(1, 6);
+                let border_css = if lvl <= 2 {
+                    format!("border-bottom:1px solid {border};padding-bottom:4px;")
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!(
+                    "<h{lvl} style=\"margin:16px 0 8px;line-height:1.3;{border_css}\">"
+                ));
+                render_rich_spans(spans, out, code_bg, border);
+                out.push_str(&format!("</h{lvl}>"));
+            }
+            DocBlock::Paragraph { spans, .. } => {
+                out.push_str("<p style=\"margin:0 0 10px;\">");
+                render_rich_spans(spans, out, code_bg, border);
+                out.push_str("</p>");
+            }
+            DocBlock::CodeBlock { code, .. } => {
+                out.push_str(&format!(
+                    "<pre style=\"background:{code_bg};border:1px solid {border};border-radius:6px;padding:12px;font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;\"><code>{}</code></pre>",
+                    escape_html(code)
+                ));
+            }
+            DocBlock::BlockQuote { blocks: inner, .. } => {
+                out.push_str(&format!(
+                    "<blockquote style=\"margin:10px 0;padding:4px 14px;border-left:4px solid {border};\">"
+                ));
+                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
+                out.push_str("</blockquote>");
+            }
+            DocBlock::Alert {
+                kind,
+                blocks: inner,
+                ..
+            } => {
+                let alert_hex = alert_color_hex(palette, *kind);
+                out.push_str(&format!(
+                    "<div style=\"margin:12px 0;padding:10px 14px;border-left:4px solid {alert_hex};background:{callout_bg};border-radius:6px;\"><div style=\"font-weight:700;color:{alert_hex};margin-bottom:4px;\">{}</div>",
+                    kind.label()
+                ));
+                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
+                out.push_str("</div>");
+            }
+            DocBlock::List { items } => {
+                out.push_str("<ul style=\"margin:8px 0;padding-left:22px;\">");
+                for item in items {
+                    let indent = usize::from(item.depth) * 20;
+                    if item.task.is_some() || item.ordered {
+                        out.push_str(&format!(
+                            "<li style=\"margin-left:{indent}px;list-style-type:none;\">"
+                        ));
+                    } else if indent > 0 {
+                        out.push_str(&format!("<li style=\"margin-left:{indent}px;\">"));
+                    } else {
+                        out.push_str("<li>");
+                    }
+                    if let Some(checked) = item.task {
+                        out.push_str(if checked { "&#9745; " } else { "&#9744; " });
+                    } else if item.ordered {
+                        out.push_str(&format!("{}. ", item.index));
+                    }
+                    render_rich_spans(&item.spans, out, code_bg, border);
+                    out.push_str("</li>");
+                }
+                out.push_str("</ul>");
+            }
+            DocBlock::Table {
+                headers,
+                alignments,
+                rows,
+                ..
+            } => {
+                out.push_str(
+                    "<table style=\"border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;\"><thead><tr>",
+                );
+                for (i, cell) in headers.iter().enumerate() {
+                    let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
+                    out.push_str(&format!(
+                        "<th style=\"border:1px solid {border};background:{card};padding:6px 10px;text-align:{align};font-weight:600;\">"
+                    ));
+                    render_rich_spans(cell, out, code_bg, border);
+                    out.push_str("</th>");
+                }
+                out.push_str("</tr></thead><tbody>");
+                for row in rows {
+                    out.push_str("<tr>");
+                    for (i, cell) in row.iter().enumerate() {
+                        let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
+                        out.push_str(&format!(
+                            "<td style=\"border:1px solid {border};padding:6px 10px;text-align:{align};\">"
+                        ));
+                        render_rich_spans(cell, out, code_bg, border);
+                        out.push_str("</td>");
+                    }
+                    out.push_str("</tr>");
+                }
+                out.push_str("</tbody></table>");
+            }
+            DocBlock::ThematicBreak => {
+                out.push_str(&format!(
+                    "<hr style=\"border:none;border-top:1px solid {border};margin:18px 0;\">"
+                ));
+            }
+            DocBlock::Frontmatter { entries } => {
+                out.push_str(
+                    "<table style=\"border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;\"><tbody>",
+                );
+                for (k, v) in entries {
+                    out.push_str(&format!(
+                        "<tr><td style=\"border:1px solid {border};background:{card};padding:5px 10px;font-weight:600;\">{}</td><td style=\"border:1px solid {border};padding:5px 10px;\">{}</td></tr>",
+                        escape_html(k),
+                        escape_html(v)
+                    ));
+                }
+                out.push_str("</tbody></table>");
+            }
+            DocBlock::Badge { label, ok, detail } => {
+                let (pill_bg, pill_fg) = if *ok {
+                    (
+                        palette.pill_ok_bg.to_css_hex(),
+                        palette.pill_ok_fg.to_css_hex(),
+                    )
+                } else {
+                    (
+                        palette.pill_err_bg.to_css_hex(),
+                        palette.pill_err_fg.to_css_hex(),
+                    )
+                };
+                out.push_str(&format!(
+                    "<div style=\"display:inline-block;margin:6px 0 12px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;background:{pill_bg};color:{pill_fg};border:1px solid {border};\">{}: {}</div>",
+                    escape_html(label),
+                    escape_html(detail)
+                ));
+            }
+            DocBlock::LogLine { level, text, .. } => {
+                let color = log_level_color_hex(palette, level);
+                out.push_str(&format!(
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;color:{color};\">{}</div>",
+                    escape_html(text)
+                ));
+            }
+            DocBlock::DiffLine { kind, text, .. } => {
+                let extra = match kind {
+                    DiffLineKind::Added => format!(
+                        "background:{};color:{};",
+                        palette.diff_add_bg.to_css_hex(),
+                        palette.pill_ok_fg.to_css_hex()
+                    ),
+                    DiffLineKind::Removed => format!(
+                        "background:{};color:{};",
+                        palette.diff_del_bg.to_css_hex(),
+                        palette.pill_err_fg.to_css_hex()
+                    ),
+                    DiffLineKind::Hunk => {
+                        format!("color:{};font-weight:600;", palette.accent.to_css_hex())
+                    }
+                    DiffLineKind::Header => format!(
+                        "color:{};font-weight:600;",
+                        palette.text_secondary.to_css_hex()
+                    ),
+                    DiffLineKind::Context => {
+                        format!("color:{};", palette.text_primary.to_css_hex())
+                    }
+                };
+                out.push_str(&format!(
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;{extra}\">{}</div>",
+                    escape_html(text)
+                ));
+            }
+        }
+    }
+}
+
+fn render_rich_spans(spans: &[DocSpan], out: &mut String, code_bg: &str, border: &str) {
+    for span in spans {
+        let mut content = if span.style.code {
+            format!(
+                "<code style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;background:{code_bg};border:1px solid {border};border-radius:4px;padding:1px 5px;\">{}</code>",
+                escape_html(&span.text)
+            )
+        } else {
+            escape_html(&span.text).replace('\n', "<br>")
+        };
+        if span.style.strike {
+            content = format!("<del>{content}</del>");
+        }
+        if span.style.italic {
+            content = format!("<em>{content}</em>");
+        }
+        if span.style.bold {
+            content = format!("<strong>{content}</strong>");
+        }
+        if let Some(ref href) = span.style.link {
+            if span.style.link_safe && is_safe_link(href) {
+                content = format!(
+                    "<a href=\"{}\" rel=\"noopener noreferrer\">{}</a>",
+                    escape_html_attr(href),
+                    content
+                );
+            }
+        }
+        out.push_str(&content);
+    }
+}
