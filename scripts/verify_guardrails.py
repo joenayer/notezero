@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FerritePad SDLC guardrails verifier.
+"""RustyPad SDLC guardrails verifier.
 
 Enforces:
 1. Zero `#[allow(...)]` suppressions in any `.rs` file under `src/` or `tests/`.

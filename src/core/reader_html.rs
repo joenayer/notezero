@@ -1,4 +1,4 @@
-//! XSS-safe standalone HTML5 exporter for FerritePad `Document` AST.
+//! XSS-safe standalone HTML5 exporter for RustyPad `Document` AST.
 
 use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document};
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};

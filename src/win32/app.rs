@@ -1,4 +1,4 @@
-//! Multi-tab main window for FerritePad: Win32 EDIT (`EM_SETLIMITTEXT(0)`), Word Wrap toggle,
+//! Multi-tab main window for RustyPad: Win32 EDIT (`EM_SETLIMITTEXT(0)`), Word Wrap toggle,
 //! dark-mode owner-drawn status bar, drag-and-drop, crash-safe atomic save, external file
 //! auto-reload on `WM_ACTIVATEAPP`, `.LOG` auto-timestamp, and Reader/Split/Source modes.
 
@@ -30,14 +30,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE, WS_VSCROLL,
 };
 
-use ferritepad::core::encoding::{
+use rustypad::core::encoding::{
     Encoding, LineEnding, TextStats, compute_stats, convert_line_ending, cursor_line_col,
     to_utf16_crlf_nul,
 };
-use ferritepad::core::reader::{DocFormat, Document, detect_format, parse_document, toggle_task_line};
-use ferritepad::core::security::is_safe_link;
-use ferritepad::core::settings::{ReaderMode, Settings, ThemeMode};
-use ferritepad::core::undo::UndoStack;
+use rustypad::core::reader::{DocFormat, Document, detect_format, parse_document, toggle_task_line};
+use rustypad::core::security::is_safe_link;
+use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
+use rustypad::core::undo::UndoStack;
 
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
 use crate::win32::dialogs::{SaveChoice, load_settings, prompt_save_changes, save_settings};
@@ -278,7 +278,7 @@ impl AppState {
     pub(crate) fn update_window_title(&self) {
         let t = self.tab();
         let prefix = if t.dirty { "*" } else { "" };
-        let title = to_wide(&format!("{prefix}{} - FerritePad", t.title));
+        let title = to_wide(&format!("{prefix}{} - RustyPad", t.title));
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
         }
@@ -582,7 +582,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
-    let class_name = to_wide("FerritePadMainWindow");
+    let class_name = to_wide("RustyPadMainWindow");
     let wc = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wnd_proc),
@@ -602,7 +602,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     let settings = load_settings();
     let palette = Palette::for_mode(settings.theme);
     let hmenu = build_menu_bar();
-    let title = to_wide("Untitled - FerritePad");
+    let title = to_wide("Untitled - RustyPad");
 
     let hwnd = unsafe {
         CreateWindowExW(

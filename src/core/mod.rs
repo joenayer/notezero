@@ -1,4 +1,4 @@
-//! 100% safe Rust core for FerritePad (zero `unsafe` code).
+//! 100% safe Rust core for RustyPad (zero `unsafe` code).
 
 pub mod encoding;
 pub mod reader;

@@ -1,4 +1,4 @@
-# FerritePad
+# RustyPad
 
 Ultra-lightweight, memory-safe **Rust + native Win32** recreation of Windows 11 Notepad with 100% parity and a standardized multi-format **Reader View**.
 
@@ -16,13 +16,13 @@ Ultra-lightweight, memory-safe **Rust + native Win32** recreation of Windows 11 
 ## CLI Usage
 ```bash
 # Export any supported document to XSS-safe standalone HTML5 (Linux or Windows)
-ferritepad --export-html fixtures/demo.md demo.html --dark
+rustypad --export-html fixtures/demo.md demo.html --dark
 
 # Windows GUI launch flags
-ferritepad.exe file1.md file2.json
-ferritepad.exe /A legacy_ansi.txt
-ferritepad.exe /W unicode_utf16.txt
-ferritepad.exe --benchmark-exit
+rustypad.exe file1.md file2.json
+rustypad.exe /A legacy_ansi.txt
+rustypad.exe /W unicode_utf16.txt
+rustypad.exe --benchmark-exit
 ```
 
 ## Build & Verify

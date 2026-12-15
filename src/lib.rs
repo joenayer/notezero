@@ -1,3 +1,3 @@
-//! FerritePad library root exposing the 100% safe Rust core.
+//! RustyPad library root exposing the 100% safe Rust core.
 
 pub mod core;

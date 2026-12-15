@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
 };
 
-use ferritepad::core::encoding::{Encoding, LineEnding, TextStats};
-use ferritepad::core::settings::{ReaderMode, Settings, ThemeMode};
+use rustypad::core::encoding::{Encoding, LineEnding, TextStats};
+use rustypad::core::settings::{ReaderMode, Settings, ThemeMode};
 use crate::win32::theme::Palette;
 use crate::win32::{
     IDM_EDIT_COPY, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT,
@@ -121,7 +121,7 @@ pub fn build_menu_bar() -> HMENU {
         add_item(enc_menu, IDM_EOL_CR, "Macintosh (CR)");
 
         let help_menu = CreatePopupMenu();
-        add_item(help_menu, IDM_HELP_ABOUT, "&About FerritePad");
+        add_item(help_menu, IDM_HELP_ABOUT, "&About RustyPad");
 
         let f_w = to_wide("&File");
         let e_w = to_wide("&Edit");

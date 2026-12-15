@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
-use ferritepad::core::search::SearchOptions;
+use rustypad::core::search::SearchOptions;
 use crate::win32::{
     IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
     IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, from_wide, to_wide,

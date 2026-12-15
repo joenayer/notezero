@@ -9,7 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     SetBkMode, SetTextColor, TRANSPARENT,
 };
 
-use ferritepad::core::settings::ReaderMode;
+use rustypad::core::settings::ReaderMode;
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
 

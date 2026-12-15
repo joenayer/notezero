@@ -1,6 +1,6 @@
 //! Native Win32 dialogs (Open/Save, Font, Save Changes, About, Outline), crash-safe
 //! atomic file save (`CreateFileW` + `FlushFileBuffers` + `MoveFileExW`), `.LOG` timestamp,
-//! and `%APPDATA%\FerritePad\settings.ini` persistence.
+//! and `%APPDATA%\RustyPad\settings.ini` persistence.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL, MessageBoxW,
 };
 
-use ferritepad::core::settings::Settings;
+use rustypad::core::settings::Settings;
 use crate::win32::{from_wide, to_wide};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub enum SaveChoice {
 
 /// Shows the Windows 11 Notepad "Do you want to save changes?" prompt.
 pub fn prompt_save_changes(hwnd: HWND, doc_title: &str) -> SaveChoice {
-    let title = to_wide("FerritePad");
+    let title = to_wide("RustyPad");
     let msg = to_wide(&format!("Do you want to save changes to {doc_title}?"));
     let res = unsafe {
         MessageBoxW(
@@ -139,10 +139,10 @@ pub fn choose_font_dialog(hwnd: HWND, current_name: &str, current_pt: i32) -> Op
     }
 }
 
-/// Crash-safe atomic file write: writes to a sibling `.ferritepad.tmp` file,
+/// Crash-safe atomic file write: writes to a sibling `.rustypad.tmp` file,
 /// flushes buffers with `sync_all()`, and atomically replaces the target with `MoveFileExW`.
 pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
-    let tmp_path = format!("{path}.ferritepad.tmp");
+    let tmp_path = format!("{path}.rustypad.tmp");
     {
         let mut file = std::fs::File::create(&tmp_path)
             .map_err(|e| format!("Failed to create temporary file {tmp_path}: {e}"))?;
@@ -182,7 +182,7 @@ pub fn format_local_timestamp() -> String {
 fn settings_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     let mut p = PathBuf::from(appdata);
-    p.push("FerritePad");
+    p.push("RustyPad");
     let _ = std::fs::create_dir_all(&p);
     p.push("settings.ini");
     Some(p)

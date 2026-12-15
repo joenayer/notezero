@@ -8,7 +8,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
 };
 
-use ferritepad::core::settings::ThemeMode;
+use rustypad::core::settings::ThemeMode;
 use crate::win32::to_wide;
 
 /// Helper to construct a Win32 `COLORREF` (`0x00BBGGRR`).

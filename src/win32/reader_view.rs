@@ -1,4 +1,4 @@
-//! Double-buffered ClearType GDI native reader for FerritePad's `Document` AST.
+//! Double-buffered ClearType GDI native reader for RustyPad's `Document` AST.
 //! Features responsive centered column (320px–780px), char-boundary wrapping, H1–H6,
 //! inline styles, code pills, fenced code cards, callout alerts, nested blockquotes,
 //! clickable task checkboxes, aligned striped tables, CVE-2026-20841-guarded clickable
@@ -12,10 +12,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     MoveToEx, PS_SOLID, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
-use ferritepad::core::reader::{
+use rustypad::core::reader::{
     AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document, spans_plain_text,
 };
-use ferritepad::core::security::is_safe_link;
+use rustypad::core::security::is_safe_link;
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
 

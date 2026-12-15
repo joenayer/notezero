@@ -17,16 +17,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_CUT, WM_PASTE,
 };
 
-use ferritepad::core::encoding::{
+use rustypad::core::encoding::{
     Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
     decode_bytes_with, encode_bytes, is_dot_log,
 };
-use ferritepad::core::reader::{
+use rustypad::core::reader::{
     clean_llm_paste, detect_format, export_html, extract_outline, parse_document,
 };
-use ferritepad::core::search::{find_next, find_prev, match_summary, replace_all};
-use ferritepad::core::settings::{ReaderMode, ThemeMode};
-use ferritepad::core::undo::UndoStack;
+use rustypad::core::search::{find_next, find_prev, match_summary, replace_all};
+use rustypad::core::settings::{ReaderMode, ThemeMode};
+use rustypad::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD, TabState};
 use crate::win32::dialogs::{
@@ -335,7 +335,7 @@ impl AppState {
                     self.settings.default_encoding.display_name(),
                     self.settings.default_line_ending.display_name(),
                 );
-                show_info(self.hwnd, "FerritePad Settings", &msg);
+                show_info(self.hwnd, "RustyPad Settings", &msg);
             }
             IDM_VIEW_ZOOM_IN => {
                 self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(500);
@@ -416,8 +416,8 @@ impl AppState {
             IDM_HELP_ABOUT => {
                 show_info(
                     self.hwnd,
-                    "About FerritePad",
-                    "FerritePad 0.1.0\nUltra-lightweight Rust + Native Win32 Windows 11 Notepad\nwith CommonMark/GFM, JSON, CSV, Log & Diff Reader View\nand CVE-2026-20841 Link Guard.",
+                    "About RustyPad",
+                    "RustyPad 0.1.0\nUltra-lightweight Rust + Native Win32 Windows 11 Notepad\nwith CommonMark/GFM, JSON, CSV, Log & Diff Reader View\nand CVE-2026-20841 Link Guard.",
                 );
             }
             _ => {}
@@ -442,7 +442,7 @@ impl AppState {
 
     pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
         let Ok(bytes) = std::fs::read(path) else {
-            show_info(self.hwnd, "FerritePad", &format!("Could not open file:\n{path}"));
+            show_info(self.hwnd, "RustyPad", &format!("Could not open file:\n{path}"));
             return;
         };
         let decoded = match force_enc {

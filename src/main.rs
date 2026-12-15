@@ -1,4 +1,4 @@
-//! FerritePad entry point: native Win32 GUI on Windows + cross-platform CLI `--export-html`.
+//! RustyPad entry point: native Win32 GUI on Windows + cross-platform CLI `--export-html`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
@@ -7,8 +7,8 @@ mod win32;
 use std::path::Path;
 use std::process::ExitCode;
 
-use ferritepad::core::encoding::{Encoding, decode_bytes};
-use ferritepad::core::reader::{export_html, parse_document};
+use rustypad::core::encoding::{Encoding, decode_bytes};
+use rustypad::core::reader::{export_html, parse_document};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,8 +30,8 @@ fn main() -> ExitCode {
     #[cfg(not(windows))]
     {
         eprintln!(
-            "FerritePad GUI runs natively on Windows.\n\
-             CLI usage (Linux/Windows):\n  ferritepad --export-html <input> <output> [--dark]"
+            "RustyPad GUI runs natively on Windows.\n\
+             CLI usage (Linux/Windows):\n  rustypad --export-html <input> <output> [--dark]"
         );
         ExitCode::SUCCESS
     }
@@ -62,7 +62,7 @@ fn try_run_cli(args: &[String]) -> Option<ExitCode> {
             let title = Path::new(in_path)
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("FerritePad Document");
+                .unwrap_or("RustyPad Document");
             let html = export_html(&doc, title, dark);
             if let Err(err) = std::fs::write(out_path, html) {
                 eprintln!("Failed to write {out_path}: {err}");

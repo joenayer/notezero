@@ -1,5 +1,5 @@
 [package]
-name = "ferritepad"
+name = "rustypad"
 version = "0.1.0"
 edition = "2021"
 description = "Ultra-lightweight Rust + native Win32 recreation of Windows 11 Notepad with spec-complete Markdown/JSON/CSV/Log/Diff Reader View"

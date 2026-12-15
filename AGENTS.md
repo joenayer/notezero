@@ -1,4 +1,4 @@
-# AGENTS.md — FerritePad Engineering Contract
+# AGENTS.md — RustyPad Engineering Contract
 
 ## Architecture
 - **`src/core/` (100% Safe Rust, ZERO `unsafe`)**: Encoding, CVE-2026-20841 link security, Unicode search/replace, 128-level undo/redo, INI settings, and the standardized `pulldown-cmark` + multi-format (JSON/CSV/TSV/Log/Diff/YAML/TOML) Reader View + XSS-safe HTML5 exporter.
