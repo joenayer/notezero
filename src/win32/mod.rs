@@ -8,12 +8,14 @@ pub mod commands;
 pub mod dialogs;
 pub mod file_watch;
 pub mod find_bar;
+pub mod fluent_draw;
 pub mod menu;
 pub mod outline_bar;
 pub mod reader_state;
 pub mod reader_tables;
 pub mod reader_view;
 pub mod session_io;
+pub mod settings_dialog;
 pub mod tab_bar;
 pub mod theme;
 

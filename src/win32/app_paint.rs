@@ -4,16 +4,18 @@
 
 use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, FillRect, ScreenToClient, PAINTSTRUCT,
+    BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, LineTo, MoveToEx,
+    ScreenToClient, SelectObject, PAINTSTRUCT, PS_SOLID,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, SW_SHOW,
+    GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, IDC_SIZEWE, SW_SHOW,
 };
 
+use notezero::core::design_tokens::scale_dp;
 use notezero::core::encoding::cursor_line_col;
 use notezero::core::reader::{extract_outline, toggle_task_line};
 use notezero::core::security::is_safe_link;
@@ -24,8 +26,10 @@ use crate::win32::command_bar::{
     command_bar_tooltip, hit_test_command_bar, menu_anchor_screen_point, paint_command_bar,
     CommandBarHit,
 };
+use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
 use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
+use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::{paint_reader_view, ReaderHit, ReaderPaintOpts};
 use crate::win32::tab_bar::{
     hit_test_tab_bar, paint_tab_bar, tab_bar_tooltip, TabBarPaintCtx, TabHit, TabSummary,
@@ -108,6 +112,44 @@ impl AppState {
             }
         }
 
+        if let Some(div_r) = self.split_divider_rect() {
+            let bg_color = if self.split_dragging || self.split_hover {
+                self.palette.hover_bg
+            } else {
+                self.palette.surface_bg
+            };
+            unsafe {
+                let brush = CreateSolidBrush(bg_color);
+                FillRect(hdc, &div_r, brush);
+                DeleteObject(brush);
+                let cx = (div_r.left + div_r.right) / 2;
+                let pen = CreatePen(PS_SOLID, 1, self.palette.border);
+                let old_p = SelectObject(hdc, pen);
+                MoveToEx(hdc, cx, div_r.top, std::ptr::null_mut());
+                LineTo(hdc, cx, div_r.bottom);
+                SelectObject(hdc, old_p);
+                DeleteObject(pen);
+            }
+            if self.split_dragging || self.split_hover {
+                let grip_w = scale_dp(2, self.dpi).max(2);
+                let grip_h = scale_dp(36, self.dpi).min((div_r.bottom - div_r.top) / 2);
+                let cx = (div_r.left + div_r.right) / 2;
+                let cy = (div_r.top + div_r.bottom) / 2;
+                let grip_r = RECT {
+                    left: cx - grip_w / 2,
+                    top: cy - grip_h / 2,
+                    right: cx - grip_w / 2 + grip_w,
+                    bottom: cy - grip_h / 2 + grip_h,
+                };
+                let grip_color = if self.split_dragging {
+                    self.palette.accent
+                } else {
+                    self.palette.text_muted
+                };
+                fill_round_rect(hdc, grip_r, grip_color, (grip_w / 2).max(1));
+            }
+        }
+
         if let Some(or) = self.outline_rect() {
             let palette = self.palette;
             let mode = self.settings.reader_mode;
@@ -155,7 +197,50 @@ impl AppState {
         }
     }
 
+    fn hit_split_divider(&self, x: i32, y: i32) -> bool {
+        let Some(div_r) = self.split_divider_rect() else {
+            return false;
+        };
+        let slop = scale_dp(2, self.dpi);
+        x >= div_r.left - slop && x < div_r.right + slop && y >= div_r.top && y < div_r.bottom
+    }
+
     pub(crate) fn handle_mouse_move(&mut self, x: i32, y: i32) {
+        if self.split_dragging {
+            let area = self.main_pane_rect();
+            let w = (area.right - area.left).max(1);
+            let next = ((x - area.left) as f32 / w as f32).clamp(0.25, 0.75);
+            if (next - self.split_ratio).abs() > 0.001 {
+                self.split_ratio = next;
+                self.layout_children();
+                self.invalidate();
+            }
+            return;
+        }
+        if self.outline_bar.scrollbar_dragging {
+            if let Some(or) = self.outline_rect() {
+                let desired_top = y - self.outline_bar.scrollbar_drag_offset;
+                let metrics = self.metrics;
+                self.outline_bar.scroll_to_thumb_top(
+                    desired_top,
+                    (or.bottom - or.top).max(1),
+                    &metrics,
+                );
+                self.invalidate();
+            }
+            return;
+        }
+        if self.tab().reader.scrollbar_dragging {
+            if let Some(rr) = self.reader_rect() {
+                let desired_top = y - self.tab().reader.scrollbar_drag_offset;
+                self.tab_mut()
+                    .reader
+                    .scroll_to_thumb_top(desired_top, (rr.bottom - rr.top).max(1));
+                self.invalidate();
+            }
+            return;
+        }
+
         if !self.hover_tracking {
             let mut tme = TRACKMOUSEEVENT {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -180,15 +265,28 @@ impl AppState {
             y,
         );
         let next_cmd_hover = hit_test_command_bar(cmd_r, &self.metrics, x, y);
-        let next_outline_hover = self.outline_bar.hit_test(x, y);
+        let next_outline_sb = self.outline_bar.hit_test_scrollbar(x, y) != ScrollbarHit::None;
+        let next_outline_hover = if next_outline_sb {
+            None
+        } else {
+            self.outline_bar.hit_test(x, y)
+        };
+        let next_reader_sb = self.tab().reader.hit_test_scrollbar(x, y) != ScrollbarHit::None;
+        let next_split_hover = self.hit_split_divider(x, y);
 
         let changed = next_tab_hover != self.tab_bar.hover
             || next_cmd_hover != self.command_bar.hover
-            || next_outline_hover != self.outline_bar.hovered_line;
+            || next_outline_hover != self.outline_bar.hovered_line
+            || next_outline_sb != self.outline_bar.scrollbar_hovered
+            || next_reader_sb != self.tab().reader.scrollbar_hovered
+            || next_split_hover != self.split_hover;
 
         self.tab_bar.hover = next_tab_hover;
         self.command_bar.hover = next_cmd_hover;
         self.outline_bar.hovered_line = next_outline_hover;
+        self.outline_bar.scrollbar_hovered = next_outline_sb;
+        self.tab_mut().reader.scrollbar_hovered = next_reader_sb;
+        self.split_hover = next_split_hover;
 
         if next_tab_hover != TabHit::None {
             let summaries = self.tab_summaries();
@@ -210,12 +308,18 @@ impl AppState {
             || self.tab_bar.pressed != TabHit::None
             || self.command_bar.hover != CommandBarHit::None
             || self.command_bar.pressed != CommandBarHit::None
-            || self.outline_bar.hovered_line.is_some();
+            || self.outline_bar.hovered_line.is_some()
+            || self.outline_bar.scrollbar_hovered
+            || self.tab().reader.scrollbar_hovered
+            || self.split_hover;
         self.tab_bar.hover = TabHit::None;
         self.tab_bar.pressed = TabHit::None;
         self.command_bar.hover = CommandBarHit::None;
         self.command_bar.pressed = CommandBarHit::None;
         self.outline_bar.hovered_line = None;
+        self.outline_bar.scrollbar_hovered = false;
+        self.tab_mut().reader.scrollbar_hovered = false;
+        self.split_hover = false;
         self.update_tooltip(None);
         if changed {
             self.invalidate();
@@ -227,6 +331,13 @@ impl AppState {
         if hit_test != HTCLIENT {
             return false;
         }
+        if self.split_dragging || self.split_hover {
+            unsafe {
+                let resize = LoadCursorW(std::ptr::null_mut(), IDC_SIZEWE);
+                SetCursor(resize);
+            }
+            return true;
+        }
         let mut pt = POINT { x: 0, y: 0 };
         unsafe {
             if GetCursorPos(&mut pt) == 0 {
@@ -237,6 +348,8 @@ impl AppState {
         let over_chrome = self.tab_bar.hover != TabHit::None
             || self.command_bar.hover != CommandBarHit::None
             || self.outline_bar.hovered_line.is_some()
+            || self.outline_bar.scrollbar_hovered
+            || self.tab().reader.scrollbar_hovered
             || self.tab().reader.hit_test(pt.x, pt.y).is_some();
         if over_chrome {
             unsafe {
@@ -248,8 +361,99 @@ impl AppState {
         false
     }
 
+    pub(crate) fn handle_mouse_double_click(&mut self, x: i32, y: i32) {
+        if self.hit_split_divider(x, y) {
+            self.split_ratio = 0.5;
+            self.layout_children();
+            self.invalidate();
+        }
+    }
+
+    pub(crate) fn handle_capture_changed(&mut self) {
+        let was_dragging = self.split_dragging
+            || self.outline_bar.scrollbar_dragging
+            || self.tab().reader.scrollbar_dragging;
+        self.split_dragging = false;
+        self.outline_bar.scrollbar_dragging = false;
+        self.tab_mut().reader.scrollbar_dragging = false;
+        if was_dragging {
+            self.invalidate();
+        }
+    }
+
     pub(crate) fn handle_mouse_down(&mut self, x: i32, y: i32) {
         self.status_notice = None;
+        if self.hit_split_divider(x, y) {
+            self.split_dragging = true;
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.invalidate();
+            return;
+        }
+
+        match self.outline_bar.hit_test_scrollbar(x, y) {
+            ScrollbarHit::Thumb => {
+                if let Some(top) = self.outline_bar.thumb_top() {
+                    self.outline_bar.scrollbar_dragging = true;
+                    self.outline_bar.scrollbar_drag_offset = y - top;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.invalidate();
+                    return;
+                }
+            }
+            ScrollbarHit::Track => {
+                if let Some(or) = self.outline_rect() {
+                    let half = self.outline_bar.thumb_height() / 2;
+                    let metrics = self.metrics;
+                    self.outline_bar.scroll_to_thumb_top(
+                        y - half,
+                        (or.bottom - or.top).max(1),
+                        &metrics,
+                    );
+                    self.outline_bar.scrollbar_dragging = true;
+                    self.outline_bar.scrollbar_drag_offset = half;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.invalidate();
+                    return;
+                }
+            }
+            ScrollbarHit::None => {}
+        }
+
+        match self.tab().reader.hit_test_scrollbar(x, y) {
+            ScrollbarHit::Thumb => {
+                if let Some(top) = self.tab().reader.thumb_top() {
+                    let r = &mut self.tab_mut().reader;
+                    r.scrollbar_dragging = true;
+                    r.scrollbar_drag_offset = y - top;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.invalidate();
+                    return;
+                }
+            }
+            ScrollbarHit::Track => {
+                if let Some(rr) = self.reader_rect() {
+                    let half = self.tab().reader.thumb_height() / 2;
+                    let r = &mut self.tab_mut().reader;
+                    r.scroll_to_thumb_top(y - half, (rr.bottom - rr.top).max(1));
+                    r.scrollbar_dragging = true;
+                    r.scrollbar_drag_offset = half;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.invalidate();
+                    return;
+                }
+            }
+            ScrollbarHit::None => {}
+        }
         let tab_r = self.tab_bar_rect();
         let tab_hit = hit_test_tab_bar(
             tab_r,
@@ -326,6 +530,20 @@ impl AppState {
     }
 
     pub(crate) fn handle_mouse_up(&mut self, x: i32, y: i32) {
+        if self.split_dragging
+            || self.outline_bar.scrollbar_dragging
+            || self.tab().reader.scrollbar_dragging
+        {
+            self.split_dragging = false;
+            self.outline_bar.scrollbar_dragging = false;
+            self.tab_mut().reader.scrollbar_dragging = false;
+            unsafe {
+                ReleaseCapture();
+            }
+            self.invalidate();
+            return;
+        }
+
         let prev_tab = self.tab_bar.pressed;
         let prev_cmd = self.command_bar.pressed;
         self.tab_bar.pressed = TabHit::None;

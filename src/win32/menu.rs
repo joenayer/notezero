@@ -9,7 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_F3, VK_F5, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
+    VK_F3, VK_F5, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
@@ -100,12 +100,12 @@ impl PopupMenus {
             add_item(edit, IDM_EDIT_TIME_DATE, "Time/&Date\tF5");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
-            add_item(edit, IDM_EDIT_SETTINGS, "Setti&ngs...");
+            add_item(edit, IDM_EDIT_SETTINGS, "Setti&ngs...\tCtrl+,");
 
             let view = CreatePopupMenu();
-            add_item(view, IDM_VIEW_MODE_READER, "&Reader View\tCtrl+Shift+M");
-            add_item(view, IDM_VIEW_MODE_SPLIT, "S&plit View");
-            add_item(view, IDM_VIEW_MODE_SOURCE, "&Source View");
+            add_item(view, IDM_VIEW_MODE_READER, "&Reader View\tCtrl+1");
+            add_item(view, IDM_VIEW_MODE_SPLIT, "S&plit View\tCtrl+2");
+            add_item(view, IDM_VIEW_MODE_SOURCE, "&Source View\tCtrl+3");
             add_item(view, IDM_VIEW_OUTLINE, "Document &Outline\tCtrl+Shift+O");
             add_item(view, IDM_EDIT_COPY_RICH, "Copy &Rich Text\tCtrl+Shift+C");
             add_sep(view);
@@ -288,6 +288,10 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL, VK_OEM_PLUS, IDM_VIEW_ZOOM_IN),
         mk(FCONTROL, VK_OEM_MINUS, IDM_VIEW_ZOOM_OUT),
         mk(FCONTROL, b'0' as u16, IDM_VIEW_ZOOM_RESET),
+        mk(FCONTROL, VK_OEM_COMMA, IDM_EDIT_SETTINGS),
+        mk(FCONTROL, b'1' as u16, IDM_VIEW_MODE_READER),
+        mk(FCONTROL, b'2' as u16, IDM_VIEW_MODE_SPLIT),
+        mk(FCONTROL, b'3' as u16, IDM_VIEW_MODE_SOURCE),
         mk(FCONTROL | FSHIFT, b'M' as u16, IDM_VIEW_MODE_READER),
         mk(FCONTROL | FSHIFT, b'O' as u16, IDM_VIEW_OUTLINE),
         mk(FCONTROL, VK_TAB, IDM_VIEW_NEXT_TAB),

@@ -5,11 +5,12 @@
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode,
-    SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
+    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
+use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
@@ -20,6 +21,11 @@ pub struct OutlineBarState {
     pub scroll_y: i32,
     pub content_height: i32,
     pub hovered_line: Option<usize>,
+    pub scrollbar_hovered: bool,
+    pub scrollbar_dragging: bool,
+    pub scrollbar_drag_offset: i32,
+    scrollbar_track: Option<RECT>,
+    scrollbar_thumb: Option<RECT>,
     hits: Vec<(RECT, usize)>,
 }
 
@@ -44,6 +50,48 @@ impl OutlineBarState {
             }
         }
         None
+    }
+
+    pub fn hit_test_scrollbar(&self, x: i32, y: i32) -> ScrollbarHit {
+        if let Some(t) = self.scrollbar_thumb {
+            if x >= t.left && x < t.right && y >= t.top && y < t.bottom {
+                return ScrollbarHit::Thumb;
+            }
+        }
+        if let Some(tr) = self.scrollbar_track {
+            if x >= tr.left && x < tr.right && y >= tr.top && y < tr.bottom {
+                return ScrollbarHit::Track;
+            }
+        }
+        ScrollbarHit::None
+    }
+
+    pub fn thumb_top(&self) -> Option<i32> {
+        self.scrollbar_thumb.map(|r| r.top)
+    }
+
+    pub fn thumb_height(&self) -> i32 {
+        self.scrollbar_thumb
+            .map_or(24, |r| (r.bottom - r.top).max(1))
+    }
+
+    pub fn scroll_to_thumb_top(
+        &mut self,
+        desired_thumb_top: i32,
+        viewport_h: i32,
+        metrics: &LayoutMetrics,
+    ) {
+        let (Some(track), Some(thumb)) = (self.scrollbar_track, self.scrollbar_thumb) else {
+            return;
+        };
+        let track_h = (track.bottom - track.top).max(1);
+        let thumb_h = (thumb.bottom - thumb.top).clamp(1, track_h);
+        let travel = (track_h - thumb_h).max(1);
+        let rel = (desired_thumb_top - track.top).clamp(0, travel);
+        let body_h = (viewport_h - metrics.outline_header_h).max(1);
+        let max_scroll = (self.content_height - body_h).max(0);
+        self.scroll_y = ((rel as f32 / travel as f32) * max_scroll as f32).round() as i32;
+        self.clamp_scroll(viewport_h, metrics);
     }
 }
 
@@ -94,7 +142,7 @@ pub fn paint_outline_bar(
 
         let old_font = SelectObject(mem_dc, fonts.small_semibold);
         let pad_x = scale_dp(8, dpi);
-        let radius = scale_dp(6, dpi);
+        let radius = scale_dp(4, dpi);
 
         if entries.is_empty() {
             SelectObject(mem_dc, fonts.small);
@@ -140,23 +188,7 @@ pub fn paint_outline_bar(
                     } else {
                         palette.hover_bg
                     };
-                    let act_brush = CreateSolidBrush(fill);
-                    let act_pen = CreatePen(PS_SOLID, 1, fill);
-                    let ob = SelectObject(mem_dc, act_brush);
-                    let op = SelectObject(mem_dc, act_pen);
-                    RoundRect(
-                        mem_dc,
-                        row_r.left,
-                        row_r.top,
-                        row_r.right,
-                        row_r.bottom,
-                        radius,
-                        radius,
-                    );
-                    SelectObject(mem_dc, ob);
-                    SelectObject(mem_dc, op);
-                    DeleteObject(act_brush);
-                    DeleteObject(act_pen);
+                    fill_round_rect(mem_dc, row_r, fill, radius);
 
                     if is_active {
                         let bar_w = scale_dp(3, dpi).max(2);
@@ -167,9 +199,7 @@ pub fn paint_outline_bar(
                             right: row_r.left + scale_dp(2, dpi) + bar_w,
                             bottom: row_r.bottom - bar_pad,
                         };
-                        let accent_b = CreateSolidBrush(palette.accent);
-                        FillRect(mem_dc, &bar_r, accent_b);
-                        DeleteObject(accent_b);
+                        fill_round_rect(mem_dc, bar_r, palette.accent, bar_w / 2);
                     }
                 }
 
@@ -276,7 +306,7 @@ pub fn paint_outline_bar(
         SelectObject(mem_dc, old_p);
         DeleteObject(border_pen);
 
-        // Crisp `control_stroke` scrollbar thumb if overflowing (Break-UI #11)
+        // Interactive Windows 11 Fluent 2 overlay scrollbar (3dp idle -> 6dp hovered/dragged)
         let body_h = (h - hdr_h).max(1);
         if state.content_height > body_h {
             let track_pad = scale_dp(4, dpi);
@@ -289,16 +319,44 @@ pub fn paint_outline_bar(
             let thumb_y = hdr_h
                 + track_pad
                 + ((state.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
-            let sb_w = scale_dp(4, dpi).max(3);
-            let sb_b = CreateSolidBrush(palette.control_stroke);
+            let expanded = state.scrollbar_hovered || state.scrollbar_dragging;
+            let sb_w = if expanded {
+                scale_dp(6, dpi).max(5)
+            } else {
+                scale_dp(3, dpi).max(2)
+            };
+            let right_inset = scale_dp(2, dpi);
             let sb_r = RECT {
-                left: w - scale_dp(2, dpi) - sb_w,
+                left: w - right_inset - sb_w,
                 top: thumb_y,
-                right: w - scale_dp(2, dpi),
+                right: w - right_inset,
                 bottom: thumb_y + thumb_h,
             };
-            FillRect(mem_dc, &sb_r, sb_b);
-            DeleteObject(sb_b);
+            let sb_color = if state.scrollbar_dragging {
+                palette.accent
+            } else if state.scrollbar_hovered {
+                palette.text_muted
+            } else {
+                palette.control_stroke
+            };
+            fill_round_rect(mem_dc, sb_r, sb_color, (sb_w / 2).max(1));
+
+            let hit_w = scale_dp(12, dpi).max(10);
+            state.scrollbar_track = Some(RECT {
+                left: rect.right - hit_w,
+                top: rect.top + hdr_h + track_pad,
+                right: rect.right,
+                bottom: rect.bottom - track_pad,
+            });
+            state.scrollbar_thumb = Some(RECT {
+                left: rect.right - hit_w,
+                top: rect.top + thumb_y,
+                right: rect.right,
+                bottom: rect.top + thumb_y + thumb_h,
+            });
+        } else {
+            state.scrollbar_track = None;
+            state.scrollbar_thumb = None;
         }
 
         SelectObject(mem_dc, old_font);

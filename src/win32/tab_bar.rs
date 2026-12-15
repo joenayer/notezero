@@ -5,11 +5,12 @@
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode,
-    SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID,
-    SRCCOPY, TRANSPARENT,
+    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
 };
 
+use crate::win32::fluent_draw::{fill_and_stroke_round_rect, fill_circle, fill_round_rect};
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
@@ -362,9 +363,9 @@ pub fn tab_bar_tooltip(hit: TabHit, tabs: &[TabSummary]) -> Option<String> {
         TabHit::ScrollRight => Some("Scroll tabs right".to_owned()),
         TabHit::CloseTab(i) => tabs.get(i).map(|t| format!("Close {}", t.title)),
         TabHit::SelectTab(i) => tabs.get(i).map(|t| t.title.clone()),
-        TabHit::SetMode(ReaderMode::Reader) => Some("Reader View (Ctrl+Shift+M)".to_owned()),
-        TabHit::SetMode(ReaderMode::Split) => Some("Split View".to_owned()),
-        TabHit::SetMode(ReaderMode::Source) => Some("Source View".to_owned()),
+        TabHit::SetMode(ReaderMode::Reader) => Some("Reader View (Ctrl+1)".to_owned()),
+        TabHit::SetMode(ReaderMode::Split) => Some("Split View (Ctrl+2)".to_owned()),
+        TabHit::SetMode(ReaderMode::Source) => Some("Source View (Ctrl+3)".to_owned()),
         TabHit::None => None,
     }
 }
@@ -386,16 +387,10 @@ fn middle_truncate_filename(name: &str, max_chars: usize) -> String {
 }
 
 fn fill_pill(hdc: HDC, r: RECT, fill: u32, stroke: u32, radius: i32) {
-    unsafe {
-        let pen = CreatePen(PS_SOLID, 1, stroke);
-        let brush = CreateSolidBrush(fill);
-        let op = SelectObject(hdc, pen);
-        let ob = SelectObject(hdc, brush);
-        RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
-        SelectObject(hdc, op);
-        SelectObject(hdc, ob);
-        DeleteObject(pen);
-        DeleteObject(brush);
+    if fill == stroke {
+        fill_round_rect(hdc, r, fill, radius);
+    } else {
+        fill_and_stroke_round_rect(hdc, r, fill, stroke, radius);
     }
 }
 
@@ -414,8 +409,8 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
     let dpi = ctx.metrics.dpi;
-    let radius = scale_dp(6, dpi);
-    let tab_radius = scale_dp(8, dpi);
+    let radius = scale_dp(4, dpi);
+    let tab_radius = scale_dp(6, dpi);
     let badge_min_tab_w = scale_dp(120, dpi);
     let local_rect = RECT {
         left: 0,
@@ -641,7 +636,21 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 }
             }
 
-            // Tab title (middle-truncated) + dirty dot
+            // Tab title (middle-truncated) + anti-aliased 6dp dirty indicator dot
+            let mut title_r = RECT {
+                left: title_left,
+                top: tr.top + scale_dp(2, dpi),
+                right: vt.close_rect.left - scale_dp(2, dpi),
+                bottom: tr.bottom - scale_dp(2, dpi),
+            };
+            if tab.dirty && title_r.right > title_r.left + scale_dp(12, dpi) {
+                let dot_d = scale_dp(6, dpi).max(5);
+                let dot_cx = title_r.left + dot_d / 2 + scale_dp(1, dpi);
+                let dot_cy = (title_r.top + title_r.bottom) / 2;
+                let dot_color = if tab.active { p.accent } else { p.text_muted };
+                fill_circle(mem_dc, dot_cx, dot_cy, dot_d, dot_color);
+                title_r.left += dot_d + scale_dp(6, dpi);
+            }
             SelectObject(mem_dc, if tab.active { f.ui_semibold } else { f.ui });
             SetTextColor(
                 mem_dc,
@@ -651,22 +660,11 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                     p.text_muted
                 },
             );
-            let mut title_r = RECT {
-                left: title_left,
-                top: tr.top + scale_dp(2, dpi),
-                right: vt.close_rect.left - scale_dp(2, dpi),
-                bottom: tr.bottom - scale_dp(2, dpi),
-            };
             if title_r.right > title_r.left + scale_dp(8, dpi) {
                 let approx_chars = ((title_r.right - title_r.left) / scale_dp(7, dpi).max(1))
                     .clamp(6, 48) as usize;
                 let truncated = middle_truncate_filename(&tab.title, approx_chars);
-                let label = if tab.dirty {
-                    format!("● {truncated}")
-                } else {
-                    truncated
-                };
-                let tw = to_wide(&label);
+                let tw = to_wide(&truncated);
                 DrawTextW(
                     mem_dc,
                     tw.as_ptr(),
