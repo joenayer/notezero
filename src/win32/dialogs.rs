@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::{HWND, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::LOGFONTW;
 use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -15,8 +15,12 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     ChooseFontW, GetOpenFileNameW, GetSaveFileNameW, CF_INITTOLOGFONTSTRUCT, CF_SCREENFONTS,
     CHOOSEFONTW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
+use windows_sys::Win32::UI::Controls::{
+    TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL,
+    CreateWindowExW, MessageBoxW, SendMessageW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
+    MB_OK, MB_YESNOCANCEL, WS_POPUP,
 };
 
 use crate::win32::{from_wide, to_wide};
@@ -207,5 +211,56 @@ pub fn load_settings() -> Settings {
 pub fn save_settings(settings: &Settings) {
     if let Some(path) = settings_path() {
         let _ = std::fs::write(path, settings.to_ini());
+    }
+}
+
+pub(crate) fn create_tooltip_window(hwnd: HWND, hinst: HINSTANCE) -> HWND {
+    let cls = to_wide("tooltips_class32");
+    let tt = unsafe {
+        CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        )
+    };
+    if !tt.is_null() {
+        let mut empty = to_wide("");
+        let mut ti: TTTOOLINFOW = unsafe { std::mem::zeroed() };
+        ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = hwnd;
+        ti.uId = hwnd as usize;
+        ti.lpszText = empty.as_mut_ptr();
+        unsafe {
+            SendMessageW(tt, TTM_ADDTOOLW, 0, (&mut ti as *mut TTTOOLINFOW) as LPARAM);
+        }
+    }
+    tt
+}
+
+pub(crate) fn update_tooltip_text(hwnd: HWND, tooltip_hwnd: HWND, text: &str) {
+    let mut wide = to_wide(text);
+    let mut ti: TTTOOLINFOW = unsafe { std::mem::zeroed() };
+    ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
+    ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd = hwnd;
+    ti.uId = hwnd as usize;
+    ti.lpszText = wide.as_mut_ptr();
+    unsafe {
+        SendMessageW(
+            tooltip_hwnd,
+            TTM_UPDATETIPTEXTW,
+            0,
+            (&mut ti as *mut TTTOOLINFOW) as LPARAM,
+        );
     }
 }

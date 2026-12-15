@@ -1,0 +1,297 @@
+//! Zero-copy fast-path helpers for instant large-file opening, capped Reader View preview,
+//! and O(log N) viewport culling. Pure safe Rust with zero Win32 FFI dependencies so it can
+//! be unit-tested on both Linux and Windows.
+
+use std::ops::Range;
+
+use notezero::core::encoding::{
+    compute_stats, decode_bytes, decode_bytes_with, to_utf16_crlf_nul, Encoding, LineEnding,
+    TextStats,
+};
+use notezero::core::reader::{parse_document, DocBlock, DocFormat, Document};
+use notezero::core::settings::ReaderMode;
+
+/// Files larger than 256 KiB auto-disable Win32 `EDIT` word wrap, open directly in Source
+/// mode, skip full-buffer `UndoStack` snapshots, and debounce `EN_CHANGE` syncs.
+pub(crate) const LARGE_FILE_THRESHOLD: usize = 256 * 1024;
+
+/// Maximum byte prefix parsed synchronously when a user switches a large file to Reader/Split.
+pub(crate) const READER_PREVIEW_MAX_BYTES: usize = 256 * 1024;
+
+/// Vertical overscan margin (in 96-DPI logical pixels) kept around the visible Reader viewport.
+pub(crate) const VIEWPORT_CULL_MARGIN_DP: i32 = 200;
+
+/// Initial UTF-8 byte prefix loaded synchronously into Win32 `EDIT` for instant first paint.
+pub(crate) const INITIAL_EDIT_CHUNK_BYTES: usize = 128 * 1024;
+
+/// Incremental UTF-8 byte chunk appended per timer tick while hydrating a large file.
+pub(crate) const HYDRATE_CHUNK_BYTES: usize = 512 * 1024;
+
+/// Returns `true` when `byte_len` exceeds the large-file fast-path threshold (256 KiB).
+pub(crate) fn is_large_file(byte_len: usize) -> bool {
+    byte_len > LARGE_FILE_THRESHOLD
+}
+
+/// Chooses the initial `ReaderMode` when opening a file: plain text or any file larger than
+/// `LARGE_FILE_THRESHOLD` opens directly in `ReaderMode::Source` to avoid synchronous AST parsing.
+pub(crate) fn initial_view_mode(format: DocFormat, byte_len: usize) -> ReaderMode {
+    if is_large_file(byte_len) || !format.supports_reader_default() {
+        ReaderMode::Source
+    } else {
+        ReaderMode::Reader
+    }
+}
+
+/// Decodes raw file bytes into LF-normalized text, detected `Encoding`, `LineEnding`, and
+/// `TextStats`. Uses a single-pass in-place compaction fast path for ASCII UTF-8/UTF-8-BOM
+/// files (zero redundant multi-MB allocations).
+pub(crate) fn fast_decode_owned(
+    mut bytes: Vec<u8>,
+    force_enc: Option<Encoding>,
+) -> (String, Encoding, LineEnding, TextStats) {
+    let can_ascii_fast = match force_enc {
+        None => !bytes.starts_with(&[0xFF, 0xFE]) && !bytes.starts_with(&[0xFE, 0xFF]),
+        Some(Encoding::Utf8 | Encoding::Utf8Bom) => true,
+        Some(_) => false,
+    };
+
+    if can_ascii_fast {
+        let (has_bom, start) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            (true, 3usize)
+        } else {
+            (false, 0usize)
+        };
+        if bytes[start..].is_ascii() {
+            let encoding = match force_enc {
+                Some(enc) => enc,
+                None if has_bom => Encoding::Utf8Bom,
+                None => Encoding::Utf8,
+            };
+            let (line_ending, stats) = compact_ascii_to_lf_and_stats(&mut bytes, start);
+            let text = String::from_utf8(bytes)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            return (text, encoding, line_ending, stats);
+        }
+    }
+
+    let decoded = match force_enc {
+        Some(enc) => decode_bytes_with(&bytes, enc),
+        None => decode_bytes(&bytes),
+    };
+    drop(bytes);
+    let stats = compute_stats(&decoded.text);
+    (decoded.text, decoded.encoding, decoded.line_ending, stats)
+}
+
+/// In-place single-pass ASCII CRLF/CR -> LF compaction combined with line-ending detection and
+/// exact `TextStats` computation.
+fn compact_ascii_to_lf_and_stats(bytes: &mut Vec<u8>, start: usize) -> (LineEnding, TextStats) {
+    let len = bytes.len();
+    if start >= len {
+        bytes.clear();
+        return (
+            LineEnding::Crlf,
+            TextStats {
+                chars: 0,
+                words: 0,
+                lines: 1,
+                bytes: 0,
+                reading_minutes: 0,
+            },
+        );
+    }
+
+    let mut read = start;
+    let mut write = 0usize;
+    let mut crlf = 0usize;
+    let mut lf = 0usize;
+    let mut cr = 0usize;
+    let mut words = 0usize;
+    let mut newlines = 0usize;
+    let mut in_word = false;
+
+    while read < len {
+        let b = bytes[read];
+        let out_b = if b == b'\r' {
+            if read + 1 < len && bytes[read + 1] == b'\n' {
+                crlf += 1;
+                read += 2;
+            } else {
+                cr += 1;
+                read += 1;
+            }
+            newlines += 1;
+            in_word = false;
+            b'\n'
+        } else if b == b'\n' {
+            lf += 1;
+            read += 1;
+            newlines += 1;
+            in_word = false;
+            b'\n'
+        } else {
+            read += 1;
+            if b.is_ascii_whitespace() {
+                in_word = false;
+            } else if !in_word {
+                in_word = true;
+                words += 1;
+            }
+            b
+        };
+        bytes[write] = out_b;
+        write += 1;
+    }
+    bytes.truncate(write);
+
+    let line_ending = if crlf >= lf && crlf >= cr {
+        LineEnding::Crlf
+    } else if lf >= cr {
+        LineEnding::Lf
+    } else {
+        LineEnding::Cr
+    };
+    let reading_minutes = if words == 0 { 0 } else { words.div_ceil(200) };
+    let stats = TextStats {
+        chars: write,
+        words,
+        lines: newlines + 1,
+        bytes: write,
+        reading_minutes,
+    };
+    (line_ending, stats)
+}
+
+/// Converts LF-normalized UTF-8 text into a NUL-terminated UTF-16 CRLF buffer for Win32
+/// `SetWindowTextW`, using a tight branch-minimal ASCII fast path when possible.
+pub(crate) fn fast_utf16_crlf_nul(text: &str) -> Vec<u16> {
+    if !text.is_ascii() {
+        return to_utf16_crlf_nul(text);
+    }
+    let bytes = text.as_bytes();
+    let nl_count = bytes.iter().filter(|&&b| b == b'\n').count();
+    let mut out = Vec::with_capacity(bytes.len() + nl_count + 1);
+    for &b in bytes {
+        if b == b'\n' {
+            out.push(b'\r' as u16);
+            out.push(b'\n' as u16);
+        } else {
+            out.push(b as u16);
+        }
+    }
+    out.push(0);
+    out
+}
+
+/// Slices a UTF-8 char-boundary-safe prefix up to `max_bytes`, preferring the last newline
+/// boundary in the second half of the window so Reader View doesn't split a line mid-token.
+pub(crate) fn slice_reader_prefix(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &text[..end];
+    if let Some(nl) = slice.rfind('\n') {
+        if nl >= max_bytes / 2 {
+            return &slice[..=nl];
+        }
+    }
+    slice
+}
+
+/// Formats a byte count cleanly for the large-file Reader preview banner (e.g., `"5.2 MB"`).
+pub(crate) fn format_file_size(bytes: usize) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+/// Parses a `Document` for Reader View, capping multi-MB files to `READER_PREVIEW_MAX_BYTES`
+/// and prepending a subtle notice banner directing the user to Source view for the full file.
+pub(crate) fn parse_reader_document(text: &str, path: Option<&str>) -> Document {
+    if text.len() <= READER_PREVIEW_MAX_BYTES {
+        return parse_document(text, path);
+    }
+    let prefix = slice_reader_prefix(text, READER_PREVIEW_MAX_BYTES);
+    let mut doc = parse_document(prefix, path);
+    let size_label = format_file_size(text.len());
+    doc.blocks.insert(
+        0,
+        DocBlock::Badge {
+            label: format!("Large file ({size_label})"),
+            ok: false,
+            detail: "showing first 256 KB in Reader View; switch to Source for full file"
+                .to_owned(),
+        },
+    );
+    doc
+}
+
+/// Returns the half-open index range of top-level blocks overlapping
+/// `[scroll_y - margin, scroll_y + view_h + margin]` in $O(\log B)$ time.
+pub(crate) fn visible_block_range(
+    block_tops: &[i32],
+    block_bottoms: &[i32],
+    scroll_y: i32,
+    view_h: i32,
+    margin: i32,
+) -> Range<usize> {
+    let n = block_tops.len().min(block_bottoms.len());
+    if n == 0 {
+        return 0..0;
+    }
+    let min_y = scroll_y.saturating_sub(margin);
+    let max_y = scroll_y.saturating_add(view_h).saturating_add(margin);
+    let start = block_bottoms[..n].partition_point(|&b| b < min_y);
+    let end = block_tops[..n].partition_point(|&t| t <= max_y);
+    start..end.max(start).min(n)
+}
+
+/// Returns a UTF-8 char-boundary-safe end offset for the next chunk starting at `start`
+/// (up to `max_bytes`), preferring a newline boundary so lines are never split mid-token.
+pub(crate) fn next_chunk_end(text: &str, start: usize, max_bytes: usize) -> usize {
+    if start >= text.len() {
+        return text.len();
+    }
+    let target = start.saturating_add(max_bytes).min(text.len());
+    if target >= text.len() {
+        return text.len();
+    }
+    let mut end = target;
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == start {
+        end = target;
+        while end < text.len() && !text.is_char_boundary(end) {
+            end += 1;
+        }
+        return end;
+    }
+    let window = &text[start..end];
+    if let Some(nl) = window.rfind('\n') {
+        if nl >= max_bytes / 2 {
+            return start + nl + 1;
+        }
+    }
+    end
+}
+
+/// Maps a Win32 `EDIT` UTF-16 CRLF character offset back to a UTF-8 byte offset in LF text.
+pub(crate) fn utf16_crlf_offset_in_lf(lf_text: &str, u16_pos: usize) -> usize {
+    let mut u16_seen = 0usize;
+    let mut lf_bytes = 0usize;
+    for ch in lf_text.chars() {
+        if u16_seen >= u16_pos {
+            break;
+        }
+        u16_seen += if ch == '\n' { 2 } else { ch.len_utf16() };
+        lf_bytes += ch.len_utf8();
+    }
+    lf_bytes
+}
