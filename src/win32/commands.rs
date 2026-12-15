@@ -5,28 +5,30 @@ use std::path::Path;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::{
     EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EN_CHANGE, GetWindowTextLengthW, GetWindowTextW, SendMessageW, WM_CLEAR, WM_CLOSE, WM_COPY,
     WM_CUT, WM_PASTE,
 };
 
-use rustypad::core::encoding::{
+use notezero::core::encoding::{
     Encoding, LineEnding, compute_stats, convert_line_ending, cursor_line_col, decode_bytes,
     decode_bytes_with, encode_bytes, is_dot_log,
 };
-use rustypad::core::reader::{
-    clean_llm_paste, detect_format, export_html, extract_outline, parse_document,
+use notezero::core::reader::{
+    Document, clean_llm_paste, detect_format, export_html, format_cf_html, parse_document,
 };
-use rustypad::core::search::{find_next, find_prev, match_summary, replace_all};
-use rustypad::core::settings::{ReaderMode, ThemeMode};
-use rustypad::core::undo::UndoStack;
+use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
+use notezero::core::settings::{ReaderMode, ThemeMode};
+use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD, TabState};
 use crate::win32::dialogs::{
@@ -36,22 +38,61 @@ use crate::win32::dialogs::{
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::{
     IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV, IDC_MATCH_CASE,
-    IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY, IDM_EDIT_CUT,
-    IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT,
-    IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE,
-    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI,
-    IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_EOL_CR, IDM_EOL_CRLF,
-    IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
-    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS,
-    IDM_HELP_ABOUT, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
-    IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
-    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
-    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET, from_wide, to_wide,
+    IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH,
+    IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV,
+    IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO,
+    IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO,
+    IDM_ENC_ANSI, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_EOL_CR,
+    IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML,
+    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
+    IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
+    IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
+    IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET, from_wide,
+    to_wide,
 };
 
 const CF_UNICODETEXT: u32 = 13;
 
+impl TabState {
+    pub(crate) fn reparse(&mut self, parse_now: bool) {
+        self.format = detect_format(self.path.as_deref(), &self.text);
+        self.stats = compute_stats(&self.text);
+        if parse_now {
+            self.doc = Some(parse_document(&self.text, self.path.as_deref()));
+        } else {
+            self.doc = None;
+        }
+    }
+
+    pub(crate) fn ensure_doc(&mut self) -> &Document {
+        if self.doc.is_none() {
+            let parsed = parse_document(&self.text, self.path.as_deref());
+            self.format = parsed.format;
+            self.doc = Some(parsed);
+        }
+        self.doc.as_ref().expect("doc just populated")
+    }
+}
+
 impl AppState {
+    pub(crate) fn handle_drop_files(&mut self, hdrop: HDROP) {
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0) };
+        for i in 0..count {
+            let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) };
+            if len > 0 {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                unsafe {
+                    DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
+                }
+                let path = from_wide(&buf);
+                self.open_file(&path, None);
+            }
+        }
+        unsafe {
+            DragFinish(hdrop);
+        }
+    }
     pub(crate) fn set_editor_selection(&self, start_lf: usize, end_lf: usize) {
         let text = &self.tab().text;
         let s = utf8_lf_to_utf16_crlf(text, start_lf);
@@ -247,6 +288,7 @@ impl AppState {
                     }
                 }
             }
+            IDM_EDIT_COPY_RICH => self.copy_rich_text(),
             IDM_EDIT_PASTE => unsafe {
                 SendMessageW(self.editor, WM_PASTE, 0, 0);
             },
@@ -335,7 +377,7 @@ impl AppState {
                     self.settings.default_encoding.display_name(),
                     self.settings.default_line_ending.display_name(),
                 );
-                show_info(self.hwnd, "RustyPad Settings", &msg);
+                show_info(self.hwnd, "NoteZero Settings", &msg);
             }
             IDM_VIEW_ZOOM_IN => {
                 self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(500);
@@ -372,27 +414,7 @@ impl AppState {
             IDM_VIEW_THEME_SYSTEM => self.apply_theme(ThemeMode::System),
             IDM_VIEW_THEME_LIGHT => self.apply_theme(ThemeMode::Light),
             IDM_VIEW_THEME_DARK => self.apply_theme(ThemeMode::Dark),
-            IDM_VIEW_OUTLINE => {
-                let outline = extract_outline(self.tab_mut().ensure_doc());
-                let summary = if outline.is_empty() {
-                    "No headings found in this document.".to_owned()
-                } else {
-                    outline
-                        .iter()
-                        .map(|e| {
-                            format!(
-                                "{}H{} {} (Ln {})",
-                                "  ".repeat(usize::from(e.level - 1)),
-                                e.level,
-                                e.title,
-                                e.source_line
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                show_info(self.hwnd, "Document Outline", &summary);
-            }
+            IDM_VIEW_OUTLINE => self.toggle_outline(),
             IDM_VIEW_NEXT_TAB => {
                 let next = (self.active + 1) % self.tabs.len();
                 self.select_tab(next);
@@ -416,12 +438,61 @@ impl AppState {
             IDM_HELP_ABOUT => {
                 show_info(
                     self.hwnd,
-                    "About RustyPad",
-                    "RustyPad 0.1.0\nUltra-lightweight Rust + Native Win32 Windows 11 Notepad\nwith CommonMark/GFM, JSON, CSV, Log & Diff Reader View\nand CVE-2026-20841 Link Guard.",
+                    "About NoteZero",
+                    "NoteZero 0.1.0\nThe 690 KB Windows 11 Notepad for the agentic era —\nzero bloat, zero Electron, zero telemetry, zero unsafe.\n\nFluent Light Mica UI, Collapsible Document Outline,\n1-Click Copy Rich Text (CF_HTML), Multi-Format Reader View,\nand CVE-2026-20841 Link Guard.",
                 );
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn toggle_outline(&mut self) {
+        self.settings.show_outline = !self.settings.show_outline;
+        self.refresh_menus();
+        self.layout_children();
+        self.invalidate();
+    }
+
+    pub(crate) fn copy_rich_text(&mut self) {
+        self.sync_from_editor();
+        let dark = self.palette.dark;
+        let plain = self.tab().text.clone();
+        let cf_html = {
+            let doc = self.tab_mut().ensure_doc();
+            format_cf_html(doc, dark)
+        };
+        if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
+            self.status_notice = Some("Copied rich text".to_owned());
+        } else {
+            self.status_notice = Some("Clipboard busy — try again".to_owned());
+        }
+        self.invalidate();
+    }
+
+    pub(crate) fn jump_to_source_line(&mut self, source_line: usize) {
+        let target_line = source_line.max(1);
+        if let Some(rr) = self.reader_rect() {
+            let vh = (rr.bottom - rr.top).max(1);
+            self.tab_mut().reader.scroll_to_source_line(target_line, vh);
+        }
+        if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
+            let line_idx = target_line.saturating_sub(1);
+            let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
+            if char_idx >= 0 {
+                unsafe {
+                    SendMessageW(
+                        self.editor,
+                        EM_SETSEL,
+                        char_idx as WPARAM,
+                        char_idx as LPARAM,
+                    );
+                    SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
+                }
+            }
+            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
+            self.tab_mut().cursor_byte = byte_pos;
+        }
+        self.invalidate();
     }
 
     fn set_encoding(&mut self, enc: Encoding) {
@@ -442,7 +513,7 @@ impl AppState {
 
     pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
         let Ok(bytes) = std::fs::read(path) else {
-            show_info(self.hwnd, "RustyPad", &format!("Could not open file:\n{path}"));
+            show_info(self.hwnd, "NoteZero", &format!("Could not open file:\n{path}"));
             return;
         };
         let decoded = match force_enc {
@@ -672,6 +743,64 @@ pub(crate) fn utf8_lf_to_utf16_crlf(lf_text: &str, lf_byte: usize) -> usize {
         }
     }
     u16_count
+}
+
+fn byte_offset_of_line(lf_text: &str, line_1based: usize) -> usize {
+    if line_1based <= 1 {
+        return 0;
+    }
+    let mut cur = 1usize;
+    for (idx, b) in lf_text.bytes().enumerate() {
+        if b == b'\n' {
+            cur += 1;
+            if cur == line_1based {
+                return (idx + 1).min(lf_text.len());
+            }
+        }
+    }
+    lf_text.len()
+}
+
+fn copy_rich_to_clipboard(hwnd: HWND, cf_html: &str, plain_text: &str) -> bool {
+    let html_fmt_name = to_wide("HTML Format");
+    let cf_html_id = unsafe { RegisterClipboardFormatW(html_fmt_name.as_ptr()) };
+    let wide = to_wide(&convert_line_ending(plain_text, LineEnding::Crlf));
+    let html_bytes = cf_html.as_bytes();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let mut ok = false;
+        if cf_html_id != 0 {
+            let hmem_html = GlobalAlloc(GMEM_MOVEABLE, html_bytes.len() + 1);
+            if !hmem_html.is_null() {
+                let ptr = GlobalLock(hmem_html).cast::<u8>();
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(html_bytes.as_ptr(), ptr, html_bytes.len());
+                    *ptr.add(html_bytes.len()) = 0;
+                    GlobalUnlock(hmem_html);
+                    if !SetClipboardData(cf_html_id, hmem_html).is_null() {
+                        ok = true;
+                    }
+                }
+            }
+        }
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+        let hmem_txt = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if !hmem_txt.is_null() {
+            let ptr = GlobalLock(hmem_txt).cast::<u16>();
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem_txt);
+                if !SetClipboardData(CF_UNICODETEXT, hmem_txt).is_null() {
+                    ok = true;
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
 }
 
 fn copy_text_to_clipboard(hwnd: HWND, text: &str) {

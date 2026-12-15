@@ -1,4 +1,4 @@
-//! Double-buffered ClearType GDI native reader for RustyPad's `Document` AST.
+//! Double-buffered ClearType GDI native reader for NoteZero's `Document` AST.
 //! Features responsive centered column (320px–780px), char-boundary wrapping, H1–H6,
 //! inline styles, code pills, fenced code cards, callout alerts, nested blockquotes,
 //! clickable task checkboxes, aligned striped tables, CVE-2026-20841-guarded clickable
@@ -6,17 +6,17 @@
 
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, HDC, HFONT, LineTo,
-    MoveToEx, PS_SOLID, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+    DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, HDC, HFONT, LineTo, MoveToEx,
+    PS_SOLID, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
-use rustypad::core::reader::{
-    AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document, spans_plain_text,
+use notezero::core::reader::{
+    AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document, OutlineEntry, spans_plain_text,
 };
-use rustypad::core::security::is_safe_link;
-use crate::win32::theme::Palette;
+use notezero::core::security::is_safe_link;
+use crate::win32::theme::{Palette, ReaderFonts};
 use crate::win32::to_wide;
 
 #[derive(Debug, Clone)]
@@ -35,6 +35,7 @@ struct HitRegion {
 pub struct ReaderViewState {
     pub scroll_y: i32,
     pub content_height: i32,
+    pub anchors: Vec<(usize, i32)>,
     hits: Vec<HitRegion>,
 }
 
@@ -49,6 +50,33 @@ impl ReaderViewState {
         self.scroll_y = self.scroll_y.clamp(0, max_scroll);
     }
 
+    /// Scrolls the Reader View directly to the rendered y-offset for `source_line`.
+    pub fn scroll_to_source_line(&mut self, source_line: usize, viewport_h: i32) {
+        if let Some((_, y_doc)) = self
+            .anchors
+            .iter()
+            .find(|(ln, _)| *ln == source_line)
+            .or_else(|| self.anchors.iter().rev().find(|(ln, _)| *ln <= source_line))
+        {
+            let max_scroll = (self.content_height - viewport_h).max(0);
+            self.scroll_y = (*y_doc - 16).clamp(0, max_scroll);
+        }
+    }
+
+    /// Returns the `source_line` of the currently visible outline section at `scroll_y`.
+    pub fn active_outline_line(&self, entries: &[OutlineEntry]) -> usize {
+        let threshold = self.scroll_y + 44;
+        let mut active = entries.first().map_or(1, |e| e.source_line);
+        for entry in entries {
+            if let Some((_, y_doc)) = self.anchors.iter().find(|(ln, _)| *ln == entry.source_line) {
+                if *y_doc <= threshold {
+                    active = entry.source_line;
+                }
+            }
+        }
+        active
+    }
+
     pub fn hit_test(&self, x: i32, y: i32) -> Option<ReaderHit> {
         for h in &self.hits {
             if x >= h.rect.left && x < h.rect.right && y >= h.rect.top && y < h.rect.bottom {
@@ -59,104 +87,17 @@ impl ReaderViewState {
     }
 }
 
-struct FontSet {
-    body: HFONT,
-    bold: HFONT,
-    italic: HFONT,
-    bold_italic: HFONT,
-    strike: HFONT,
-    code: HFONT,
-    h1: HFONT,
-    h2: HFONT,
-    h3: HFONT,
-    h4: HFONT,
-    small: HFONT,
-}
-
-impl FontSet {
-    fn create(zoom_percent: i32) -> Self {
-        let scale = (zoom_percent.clamp(25, 500) as f32) / 100.0;
-        let px = |base: f32| -> i32 { -((base * scale).round() as i32).max(9) };
-        let ui = to_wide("Segoe UI");
-        let mono = to_wide("Consolas");
-        let mk = |face: &[u16], h: i32, weight: i32, italic: u32, strike: u32| unsafe {
-            CreateFontW(h, 0, 0, 0, weight, italic, 0, strike, 0, 0, 0, 5, 0, face.as_ptr())
-        };
-        Self {
-            body: mk(&ui, px(15.0), 400, 0, 0),
-            bold: mk(&ui, px(15.0), 700, 0, 0),
-            italic: mk(&ui, px(15.0), 400, 1, 0),
-            bold_italic: mk(&ui, px(15.0), 700, 1, 0),
-            strike: mk(&ui, px(15.0), 400, 0, 1),
-            code: mk(&mono, px(13.5), 400, 0, 0),
-            h1: mk(&ui, px(28.0), 700, 0, 0),
-            h2: mk(&ui, px(22.0), 700, 0, 0),
-            h3: mk(&ui, px(18.0), 600, 0, 0),
-            h4: mk(&ui, px(16.0), 600, 0, 0),
-            small: mk(&ui, px(12.5), 600, 0, 0),
-        }
-    }
-
-    fn for_span(&self, span: &DocSpan) -> HFONT {
-        if span.style.code {
-            self.code
-        } else if span.style.strike {
-            self.strike
-        } else if span.style.bold && span.style.italic {
-            self.bold_italic
-        } else if span.style.bold {
-            self.bold
-        } else if span.style.italic {
-            self.italic
-        } else {
-            self.body
-        }
-    }
-
-    fn for_heading(&self, level: u8) -> HFONT {
-        match level {
-            1 => self.h1,
-            2 => self.h2,
-            3 => self.h3,
-            _ => self.h4,
-        }
-    }
-}
-
-impl Drop for FontSet {
-    fn drop(&mut self) {
-        unsafe {
-            for f in [
-                self.body,
-                self.bold,
-                self.italic,
-                self.bold_italic,
-                self.strike,
-                self.code,
-                self.h1,
-                self.h2,
-                self.h3,
-                self.h4,
-                self.small,
-            ] {
-                if !f.is_null() {
-                    DeleteObject(f);
-                }
-            }
-        }
-    }
-}
-
 struct PaintCtx<'a> {
     dc: HDC,
     palette: &'a Palette,
-    fonts: &'a FontSet,
+    fonts: &'a ReaderFonts,
     find_query: &'a str,
     origin_x: i32,
     origin_y: i32,
     scroll_y: i32,
     view_h: i32,
     hits: &'a mut Vec<HitRegion>,
+    anchors: &'a mut Vec<(usize, i32)>,
     line_h: i32,
 }
 
@@ -349,9 +290,14 @@ impl<'a> PaintCtx<'a> {
     fn render_blocks(&mut self, blocks: &[DocBlock], left: i32, mut y: i32, max_w: i32) -> i32 {
         for block in blocks {
             match block {
-                DocBlock::Heading { level, spans, .. } => {
+                DocBlock::Heading {
+                    level,
+                    source_line,
+                    spans,
+                } => {
                     let font = self.fonts.for_heading(*level);
                     y += if *level <= 2 { 10 } else { 6 };
+                    self.anchors.push((*source_line, y));
                     y = self.render_spans(
                         spans,
                         left,
@@ -389,7 +335,8 @@ impl<'a> PaintCtx<'a> {
                         );
                     }
                     let mut cy = top + header_h + 4;
-                    for line in code_lines {
+                    for (lidx, line) in code_lines.iter().enumerate() {
+                        self.anchors.push((lidx + 1, cy));
                         let clipped = fit_prefix_chars(self, line, self.fonts.code, max_w - 24);
                         self.draw_text_at(
                             left + 12,
@@ -421,15 +368,24 @@ impl<'a> PaintCtx<'a> {
                         AlertKind::Caution => self.palette.alert_caution,
                     };
                     let top = y;
-                    self.draw_text_at(left + 18, top + 6, kind.label(), self.fonts.bold, accent);
+                    let est_h = (inner.len().max(1) as i32) * (self.line_h + 10) + self.line_h + 16;
+                    self.draw_round_card(
+                        left,
+                        top,
+                        left + max_w,
+                        top + est_h,
+                        self.palette.callout_bg,
+                    );
+                    self.draw_text_at(left + 16, top + 8, kind.label(), self.fonts.bold, accent);
                     let end_y = self.render_blocks(
                         inner,
-                        left + 18,
-                        top + self.line_h + 10,
+                        left + 16,
+                        top + self.line_h + 12,
                         (max_w - 26).max(80),
                     );
-                    self.fill_box(left, top, left + 4, end_y, accent);
-                    y = end_y + 8;
+                    let card_bottom = end_y.max(top + est_h);
+                    self.fill_box(left, top + 2, left + 4, card_bottom - 2, accent);
+                    y = card_bottom + 10;
                 }
                 DocBlock::List { items } => {
                     for item in items {
@@ -545,7 +501,14 @@ impl<'a> PaintCtx<'a> {
                     self.draw_text_at(left, y, clipped, self.fonts.code, fg);
                     y += self.line_h;
                 }
-                DocBlock::DiffLine { kind, text, .. } => {
+                DocBlock::DiffLine {
+                    kind,
+                    text,
+                    source_line,
+                } => {
+                    if matches!(kind, DiffLineKind::Header | DiffLineKind::Hunk) {
+                        self.anchors.push((*source_line, y));
+                    }
                     let (bg, fg) = match kind {
                         DiffLineKind::Added => {
                             (Some(self.palette.diff_add_bg), self.palette.text_primary)
@@ -721,6 +684,44 @@ impl<'a> PaintCtx<'a> {
             right: (cell_doc.right - 6).max(cell_doc.left + 8),
             bottom: sy + h - 2,
         };
+        if let Some((pill_bg, pill_fg)) = self.palette.status_pill_colors(text) {
+            let (tw, _) = self.measure(text.trim(), self.fonts.small);
+            let pill_w = (tw + 14).min((r.right - r.left).max(24));
+            let pill_l = match align {
+                Align::Center => r.left + ((r.right - r.left) - pill_w) / 2,
+                Align::Right => r.right - pill_w,
+                Align::Left => r.left,
+            };
+            let mut pr = RECT {
+                left: pill_l,
+                top: sy + 4,
+                right: pill_l + pill_w,
+                bottom: sy + h - 4,
+            };
+            unsafe {
+                let pen = CreatePen(PS_SOLID, 1, pill_bg);
+                let brush = CreateSolidBrush(pill_bg);
+                let op = SelectObject(self.dc, pen);
+                let ob = SelectObject(self.dc, brush);
+                RoundRect(self.dc, pr.left, pr.top, pr.right, pr.bottom, 10, 10);
+                SelectObject(self.dc, op);
+                SelectObject(self.dc, ob);
+                DeleteObject(pen);
+                DeleteObject(brush);
+                let old_f = SelectObject(self.dc, self.fonts.small);
+                SetTextColor(self.dc, pill_fg);
+                let wtxt = to_wide(text.trim());
+                DrawTextW(
+                    self.dc,
+                    wtxt.as_ptr(),
+                    -1,
+                    &mut pr,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                SelectObject(self.dc, old_f);
+            }
+            return;
+        }
         let flags = match align {
             Align::Center => DT_CENTER,
             Align::Right => DT_RIGHT,
@@ -757,8 +758,9 @@ pub fn paint_reader_view(
         bottom: h,
     };
 
-    let fonts = FontSet::create(zoom_percent);
+    let fonts = ReaderFonts::create(zoom_percent);
     state.hits.clear();
+    state.anchors.clear();
 
     unsafe {
         let mem_dc = CreateCompatibleDC(hdc);
@@ -788,6 +790,7 @@ pub fn paint_reader_view(
             scroll_y: state.scroll_y,
             view_h: h,
             hits: &mut state.hits,
+            anchors: &mut state.anchors,
             line_h: base_line_h,
         };
 
