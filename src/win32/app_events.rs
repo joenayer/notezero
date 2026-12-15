@@ -403,10 +403,25 @@ pub(crate) fn hydrate_editor_step(state: &mut AppState) {
     }
 }
 
+/// Synchronously hydrates the active tab's `EDIT` buffer at least through `target_byte`
+/// so Find, Replace, and Outline jumps into the unhydrated tail select and scroll accurately.
+pub(crate) fn ensure_editor_hydrated_to(state: &mut AppState, target_byte: usize) {
+    if state.editor.is_null() {
+        return;
+    }
+    let goal = target_byte.min(state.tab().text.len());
+    while state.tab().editor_hydrated_bytes < goal {
+        let before = state.tab().editor_hydrated_bytes;
+        hydrate_editor_step(state);
+        if state.tab().editor_hydrated_bytes <= before {
+            break;
+        }
+    }
+}
+
 /// Synchronously finishes hydrating the active tab's `EDIT` buffer when an operation
 /// (e.g., Select All or Go To Line) requires the full Win32 control content.
 pub(crate) fn ensure_editor_hydrated(state: &mut AppState) {
-    while state.tab().editor_hydrated_bytes < state.tab().text.len() {
-        hydrate_editor_step(state);
-    }
+    let total = state.tab().text.len();
+    ensure_editor_hydrated_to(state, total);
 }

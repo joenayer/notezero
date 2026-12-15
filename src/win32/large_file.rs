@@ -282,6 +282,24 @@ pub(crate) fn next_chunk_end(text: &str, start: usize, max_bytes: usize) -> usiz
     end
 }
 
+/// Merges an edited hydrated `EDIT` prefix with any unhydrated tail of `full_text`,
+/// returning `(merged_text, new_hydrated_bytes)` without dropping or slicing mid-UTF-8.
+pub(crate) fn merge_hydrated_prefix(
+    mut edited_prefix: String,
+    full_text: &str,
+    hydrated_bytes: usize,
+) -> (String, usize) {
+    let new_hydrated = edited_prefix.len();
+    let mut tail_start = hydrated_bytes.min(full_text.len());
+    while tail_start < full_text.len() && !full_text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if tail_start < full_text.len() {
+        edited_prefix.push_str(&full_text[tail_start..]);
+    }
+    (edited_prefix, new_hydrated)
+}
+
 /// Maps a Win32 `EDIT` UTF-16 CRLF character offset back to a UTF-8 byte offset in LF text.
 pub(crate) fn utf16_crlf_offset_in_lf(lf_text: &str, u16_pos: usize) -> usize {
     let mut u16_seen = 0usize;

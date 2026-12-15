@@ -42,8 +42,8 @@ use crate::win32::dialogs::{create_tooltip_window, load_settings, update_tooltip
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
 use crate::win32::large_file::{
-    fast_utf16_crlf_nul, is_large_file, next_chunk_end, utf16_crlf_offset_in_lf,
-    INITIAL_EDIT_CHUNK_BYTES,
+    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
+    utf16_crlf_offset_in_lf, INITIAL_EDIT_CHUNK_BYTES,
 };
 use crate::win32::menu::{build_accelerators, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
@@ -379,13 +379,11 @@ impl AppState {
             return;
         }
         let raw = read_edit_text(self.editor);
-        let mut normalized = convert_line_ending(&raw, LineEnding::Lf);
+        let normalized_prefix = convert_line_ending(&raw, LineEnding::Lf);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
-        let hydrated_prefix_len = normalized.len();
-        if tab.editor_hydrated_bytes < tab.text.len() {
-            normalized.push_str(&tab.text[tab.editor_hydrated_bytes..]);
-        }
+        let (normalized, hydrated_prefix_len) =
+            merge_hydrated_prefix(normalized_prefix, &tab.text, tab.editor_hydrated_bytes);
         tab.editor_hydrated_bytes = hydrated_prefix_len;
         let mut changed = false;
         tab.editor_dirty = false;

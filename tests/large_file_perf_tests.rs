@@ -5,9 +5,9 @@ mod large_file;
 
 use large_file::{
     fast_decode_owned, fast_utf16_crlf_nul, format_file_size, initial_view_mode, is_large_file,
-    next_chunk_end, parse_reader_document, slice_reader_prefix, utf16_crlf_offset_in_lf,
-    visible_block_range, HYDRATE_CHUNK_BYTES, INITIAL_EDIT_CHUNK_BYTES, LARGE_FILE_THRESHOLD,
-    READER_PREVIEW_MAX_BYTES, VIEWPORT_CULL_MARGIN_DP,
+    merge_hydrated_prefix, next_chunk_end, parse_reader_document, slice_reader_prefix,
+    utf16_crlf_offset_in_lf, visible_block_range, HYDRATE_CHUNK_BYTES, INITIAL_EDIT_CHUNK_BYTES,
+    LARGE_FILE_THRESHOLD, READER_PREVIEW_MAX_BYTES, VIEWPORT_CULL_MARGIN_DP,
 };
 use notezero::core::encoding::{
     compute_stats, decode_bytes, to_utf16_crlf_nul, Encoding, LineEnding,
@@ -167,4 +167,22 @@ fn next_chunk_end_covers_full_document_cleanly_on_utf8_boundaries() {
         pos = next;
     }
     assert_eq!(reconstructed, doc);
+}
+
+#[test]
+fn merge_hydrated_prefix_preserves_unhydrated_tail_on_edit_and_save() {
+    let full = "header line\nsecond line\n🚀 unhydrated tail line\nfinal line\n";
+    let hydrated_end = "header line\nsecond line\n".len();
+    // Simulate user editing the hydrated prefix before the tail finishes hydrating.
+    let edited_prefix = "EDITED header\nsecond line\n".to_owned();
+    let (merged, new_hydrated) = merge_hydrated_prefix(edited_prefix, full, hydrated_end);
+    assert_eq!(
+        merged,
+        "EDITED header\nsecond line\n🚀 unhydrated tail line\nfinal line\n"
+    );
+    assert_eq!(new_hydrated, "EDITED header\nsecond line\n".len());
+    assert_eq!(
+        &merged[new_hydrated..],
+        "🚀 unhydrated tail line\nfinal line\n"
+    );
 }

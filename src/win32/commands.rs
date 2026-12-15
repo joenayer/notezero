@@ -20,8 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::encoding::{
-    compute_stats, convert_line_ending, cursor_line_col, encode_bytes, is_dot_log, Encoding,
-    LineEnding,
+    compute_stats, convert_line_ending, encode_bytes, is_dot_log, Encoding, LineEnding,
 };
 use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{
@@ -35,7 +34,7 @@ use notezero::core::undo::UndoStack;
 use crate::win32::app::{
     AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC,
 };
-use crate::win32::app_events::ensure_editor_hydrated;
+use crate::win32::app_events::{ensure_editor_hydrated, ensure_editor_hydrated_to};
 use crate::win32::dialogs::{
     atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
     prompt_save_changes, save_file_dialog, show_info, SaveChoice,
@@ -110,7 +109,8 @@ impl AppState {
             DragFinish(hdrop);
         }
     }
-    pub(crate) fn set_editor_selection(&self, start_lf: usize, end_lf: usize) {
+    pub(crate) fn set_editor_selection(&mut self, start_lf: usize, end_lf: usize) {
+        ensure_editor_hydrated_to(self, end_lf);
         let text = &self.tab().text;
         let s = utf8_lf_to_utf16_crlf(text, start_lf);
         let e = utf8_lf_to_utf16_crlf(text, end_lf);
@@ -365,7 +365,8 @@ impl AppState {
             }
             IDM_EDIT_GOTO => {
                 ensure_editor_hydrated(self);
-                let (cur_ln, _) = cursor_line_col(&self.tab().text, self.tab().cursor_byte);
+                let _ = self.poll_editor_caret();
+                let cur_ln = self.tab().cursor_line.max(1);
                 let total_ln = self.tab().stats.lines;
                 let next_ln = if cur_ln >= total_ln { 1 } else { cur_ln + 1 };
                 let idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, next_ln - 1, 0) };
@@ -510,6 +511,8 @@ impl AppState {
             self.tab_mut().reader.scroll_to_source_line(target_line, vh);
         }
         if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
+            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
+            ensure_editor_hydrated_to(self, byte_pos);
             let line_idx = target_line.saturating_sub(1);
             let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
             if char_idx >= 0 {
@@ -523,7 +526,6 @@ impl AppState {
                     SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
                 }
             }
-            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
             let tab = self.tab_mut();
             tab.cursor_byte = byte_pos;
             tab.cursor_line = target_line;
