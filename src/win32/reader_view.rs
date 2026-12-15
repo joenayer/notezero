@@ -14,7 +14,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 use crate::win32::fluent_draw::{
     fill_and_stroke_round_rect, fill_clipped_left_accent, fill_round_rect,
 };
-use crate::win32::reader_state::{split_tokens, HitRegion};
+use crate::win32::large_file::{visible_block_range, VIEWPORT_CULL_MARGIN_DP};
+use crate::win32::reader_state::{split_tokens, HitRegion, LayoutCacheKey};
 pub use crate::win32::reader_state::{ReaderHit, ReaderViewState};
 use crate::win32::theme::{Palette, ReaderFonts};
 use crate::win32::to_wide;
@@ -43,6 +44,7 @@ pub(crate) struct PaintCtx<'a> {
     pub(crate) line_h: i32,
     pub(crate) is_structured_config: bool,
     pub(crate) dry_run: bool,
+    pub(crate) record_anchors: bool,
 }
 
 impl<'a> PaintCtx<'a> {
@@ -316,7 +318,7 @@ impl<'a> PaintCtx<'a> {
                 } => {
                     let font = self.fonts.for_heading(*level);
                     y += scale_dp(if *level <= 2 { 10 } else { 6 }, dpi);
-                    if !self.dry_run {
+                    if !self.dry_run && self.record_anchors {
                         self.anchors.push((*source_line, y));
                     }
                     y = self.render_spans(
@@ -366,7 +368,7 @@ impl<'a> PaintCtx<'a> {
                     let mut cy = top + header_h + scale_dp(4, dpi);
                     let code_w = (max_w - pad * 2).max(scale_dp(40, dpi));
                     for (lidx, line) in code_lines.iter().enumerate() {
-                        if self.is_structured_config && !self.dry_run {
+                        if self.is_structured_config && !self.dry_run && self.record_anchors {
                             self.anchors.push((lidx + 1, cy));
                         }
                         let clipped = self.clip_with_ellipsis(line, self.fonts.code, code_w);
@@ -617,7 +619,10 @@ impl<'a> PaintCtx<'a> {
                     text,
                     source_line,
                 } => {
-                    if matches!(kind, DiffLineKind::Header | DiffLineKind::Hunk) && !self.dry_run {
+                    if matches!(kind, DiffLineKind::Header | DiffLineKind::Hunk)
+                        && !self.dry_run
+                        && self.record_anchors
+                    {
                         self.anchors.push((*source_line, y));
                     }
                     let (bg, fg) = match kind {
@@ -650,6 +655,7 @@ impl<'a> PaintCtx<'a> {
 }
 
 pub struct ReaderPaintOpts<'a> {
+    pub doc_gen: u64,
     pub zoom_percent: i32,
     pub find_query: &'a str,
     pub fonts: &'a ReaderFonts,
@@ -676,7 +682,6 @@ pub fn paint_reader_view(
     };
 
     state.hits.clear();
-    state.anchors.clear();
 
     unsafe {
         let mem_dc = CreateCompatibleDC(hdc);
@@ -703,6 +708,8 @@ pub fn paint_reader_view(
             .max(scale_dp(14, dpi));
 
         if doc.blocks.is_empty() {
+            state.anchors.clear();
+            state.invalidate_layout();
             // Break-UI #15: Muted centered empty-state message for 0-byte files
             let mut empty_r = RECT {
                 left: col_left,
@@ -723,6 +730,24 @@ pub fn paint_reader_view(
             SelectObject(mem_dc, old_f);
             state.content_height = h;
         } else {
+            let cache_key = LayoutCacheKey {
+                doc_gen: opts.doc_gen,
+                col_w,
+                zoom_percent: opts.zoom_percent,
+                dpi,
+                block_count: doc.blocks.len(),
+            };
+            let cache_hit = state.layout_key == cache_key
+                && state.block_tops.len() == doc.blocks.len()
+                && state.block_bottoms.len() == doc.blocks.len();
+
+            if !cache_hit {
+                state.anchors.clear();
+                state.block_tops.clear();
+                state.block_bottoms.clear();
+                state.block_tops.reserve(doc.blocks.len());
+                state.block_bottoms.reserve(doc.blocks.len());
+            }
             let mut ctx = PaintCtx {
                 dc: mem_dc,
                 palette,
@@ -743,62 +768,38 @@ pub fn paint_reader_view(
                     DocFormat::Json | DocFormat::Yaml | DocFormat::Toml
                 ),
                 dry_run: false,
+                record_anchors: !cache_hit,
             };
-
-            let end_y = ctx.render_blocks(&doc.blocks, col_left, scale_dp(20, dpi), col_w);
-            state.content_height = end_y + scale_dp(32, dpi);
+            if cache_hit {
+                let range = visible_block_range(
+                    &state.block_tops,
+                    &state.block_bottoms,
+                    state.scroll_y,
+                    h,
+                    scale_dp(VIEWPORT_CULL_MARGIN_DP, dpi),
+                );
+                for idx in range {
+                    let _ = ctx.render_blocks(
+                        &doc.blocks[idx..idx + 1],
+                        col_left,
+                        state.block_tops[idx],
+                        col_w,
+                    );
+                }
+            } else {
+                let mut y = scale_dp(20, dpi);
+                for block in &doc.blocks {
+                    state.block_tops.push(y);
+                    y = ctx.render_blocks(std::slice::from_ref(block), col_left, y, col_w);
+                    state.block_bottoms.push(y);
+                }
+                state.content_height = y + scale_dp(32, dpi);
+                state.layout_key = cache_key;
+            }
         }
 
         // Interactive Windows 11 Fluent 2 overlay scrollbar (3dp idle -> 6dp hovered/dragged)
-        if state.content_height > h {
-            let track_pad = scale_dp(4, dpi);
-            let track_h = (h - track_pad * 2).max(1);
-            let min_thumb = scale_dp(24, dpi) as f32;
-            let thumb_h = ((h as f32 / state.content_height as f32) * track_h as f32)
-                .round()
-                .clamp(min_thumb, track_h as f32) as i32;
-            let max_s = (state.content_height - h).max(1);
-            let thumb_y = track_pad
-                + ((state.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
-            let expanded = state.scrollbar_hovered || state.scrollbar_dragging;
-            let sb_w = if expanded {
-                scale_dp(6, dpi).max(5)
-            } else {
-                scale_dp(3, dpi).max(2)
-            };
-            let right_inset = scale_dp(2, dpi);
-            let sb_r = RECT {
-                left: w - right_inset - sb_w,
-                top: thumb_y,
-                right: w - right_inset,
-                bottom: thumb_y + thumb_h,
-            };
-            let sb_color = if state.scrollbar_dragging {
-                palette.accent
-            } else if state.scrollbar_hovered {
-                palette.text_muted
-            } else {
-                palette.control_stroke
-            };
-            fill_round_rect(mem_dc, sb_r, sb_color, (sb_w / 2).max(1));
-
-            let hit_w = scale_dp(14, dpi).max(12);
-            state.scrollbar_track = Some(RECT {
-                left: rect.right - hit_w,
-                top: rect.top + track_pad,
-                right: rect.right,
-                bottom: rect.bottom - track_pad,
-            });
-            state.scrollbar_thumb = Some(RECT {
-                left: rect.right - hit_w,
-                top: rect.top + thumb_y,
-                right: rect.right,
-                bottom: rect.top + thumb_y + thumb_h,
-            });
-        } else {
-            state.scrollbar_track = None;
-            state.scrollbar_thumb = None;
-        }
+        state.paint_overlay_scrollbar(mem_dc, rect, w, h, dpi, palette);
 
         // Left border separator when in Split view
         if rect.left > 0 {

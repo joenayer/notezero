@@ -1,7 +1,11 @@
 //! Scroll, anchor, hit-region state, and token splitting for `reader_view`.
 
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Gdi::HDC;
 
+use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::theme::Palette;
+use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::OutlineEntry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,12 +28,24 @@ pub(crate) struct HitRegion {
     pub(crate) target: ReaderHit,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LayoutCacheKey {
+    pub(crate) doc_gen: u64,
+    pub(crate) col_w: i32,
+    pub(crate) zoom_percent: i32,
+    pub(crate) dpi: u32,
+    pub(crate) block_count: usize,
+}
+
 #[derive(Default)]
 pub struct ReaderViewState {
     pub scroll_y: i32,
     pub content_height: i32,
     pub anchors: Vec<(usize, i32)>,
     pub(crate) hits: Vec<HitRegion>,
+    pub(crate) layout_key: LayoutCacheKey,
+    pub(crate) block_tops: Vec<i32>,
+    pub(crate) block_bottoms: Vec<i32>,
     pub scrollbar_hovered: bool,
     pub scrollbar_dragging: bool,
     pub scrollbar_drag_offset: i32,
@@ -38,6 +54,11 @@ pub struct ReaderViewState {
 }
 
 impl ReaderViewState {
+    pub fn invalidate_layout(&mut self) {
+        self.block_tops.clear();
+        self.block_bottoms.clear();
+        self.layout_key = LayoutCacheKey::default();
+    }
     pub fn scroll_by(&mut self, delta: i32, viewport_h: i32) {
         let max_scroll = (self.content_height - viewport_h).max(0);
         self.scroll_y = (self.scroll_y + delta).clamp(0, max_scroll);
@@ -118,6 +139,68 @@ impl ReaderViewState {
         let max_scroll = (self.content_height - viewport_h).max(0);
         self.scroll_y = ((rel as f32 / travel as f32) * max_scroll as f32).round() as i32;
         self.clamp_scroll(viewport_h);
+    }
+
+    /// Paints the Fluent 2 overlay scrollbar (3dp idle -> 6dp hovered/dragged) and updates
+    /// track/thumb hit rects.
+    pub(crate) fn paint_overlay_scrollbar(
+        &mut self,
+        mem_dc: HDC,
+        rect: RECT,
+        w: i32,
+        h: i32,
+        dpi: u32,
+        palette: &Palette,
+    ) {
+        if self.content_height <= h {
+            self.scrollbar_track = None;
+            self.scrollbar_thumb = None;
+            return;
+        }
+        let track_pad = scale_dp(4, dpi);
+        let track_h = (h - track_pad * 2).max(1);
+        let min_thumb = scale_dp(24, dpi) as f32;
+        let thumb_h = ((h as f32 / self.content_height as f32) * track_h as f32)
+            .round()
+            .clamp(min_thumb, track_h as f32) as i32;
+        let max_s = (self.content_height - h).max(1);
+        let thumb_y =
+            track_pad + ((self.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
+        let expanded = self.scrollbar_hovered || self.scrollbar_dragging;
+        let sb_w = if expanded {
+            scale_dp(6, dpi).max(5)
+        } else {
+            scale_dp(3, dpi).max(2)
+        };
+        let right_inset = scale_dp(2, dpi);
+        let sb_r = RECT {
+            left: w - right_inset - sb_w,
+            top: thumb_y,
+            right: w - right_inset,
+            bottom: thumb_y + thumb_h,
+        };
+        let sb_color = if self.scrollbar_dragging {
+            palette.accent
+        } else if self.scrollbar_hovered {
+            palette.text_muted
+        } else {
+            palette.control_stroke
+        };
+        fill_round_rect(mem_dc, sb_r, sb_color, (sb_w / 2).max(1));
+
+        let hit_w = scale_dp(14, dpi).max(12);
+        self.scrollbar_track = Some(RECT {
+            left: rect.right - hit_w,
+            top: rect.top + track_pad,
+            right: rect.right,
+            bottom: rect.bottom - track_pad,
+        });
+        self.scrollbar_thumb = Some(RECT {
+            left: rect.right - hit_w,
+            top: rect.top + thumb_y,
+            right: rect.right,
+            bottom: rect.top + thumb_y + thumb_h,
+        });
     }
 }
 

@@ -16,8 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::design_tokens::scale_dp;
-use notezero::core::encoding::cursor_line_col;
-use notezero::core::reader::{extract_outline, toggle_task_line};
+use notezero::core::reader::{toggle_task_line, DocFormat};
 use notezero::core::security::is_safe_link;
 use notezero::core::settings::ReaderMode;
 
@@ -27,6 +26,7 @@ use crate::win32::command_bar::{
     CommandBarHit, CommandMenu,
 };
 use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::large_file::is_large_file;
 use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
 use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
 use crate::win32::reader_state::ScrollbarHit;
@@ -100,14 +100,15 @@ impl AppState {
                 String::new()
             };
             let palette = self.palette;
+            let tab = &mut self.tabs[self.active];
+            let _ = tab.ensure_doc();
             let opts = ReaderPaintOpts {
+                doc_gen: tab.doc_gen,
                 zoom_percent: self.settings.zoom_percent,
                 find_query: &query,
                 fonts: &self.reader_fonts,
                 metrics: &metrics,
             };
-            let tab = &mut self.tabs[self.active];
-            let _ = tab.ensure_doc();
             if let Some(ref doc) = tab.doc {
                 paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, &opts);
             }
@@ -156,9 +157,18 @@ impl AppState {
             let mode = self.settings.reader_mode;
             let (entries, active_line) = {
                 let tab = &mut self.tabs[self.active];
-                let entries = extract_outline(tab.ensure_doc());
+                let skip_parse = tab.format == DocFormat::PlainText
+                    || (mode == ReaderMode::Source
+                        && is_large_file(tab.text.len())
+                        && tab.doc.is_none());
+                let entries = if skip_parse {
+                    Vec::new()
+                } else {
+                    let _ = tab.ensure_doc();
+                    tab.outline.clone()
+                };
                 let active_ln = if mode == ReaderMode::Source {
-                    cursor_line_col(&tab.text, tab.cursor_byte).0
+                    tab.cursor_line
                 } else {
                     tab.reader.active_outline_line(&entries)
                 };
@@ -176,10 +186,9 @@ impl AppState {
 
         if let Some(sb_r) = self.status_bar_rect() {
             let tab = self.tab();
-            let (line, col) = cursor_line_col(&tab.text, tab.cursor_byte);
             let info = StatusInfo {
-                line,
-                col,
+                line: tab.cursor_line,
+                col: tab.cursor_col,
                 stats: tab.stats,
                 zoom_percent: self.settings.zoom_percent,
                 eol: tab.line_ending,

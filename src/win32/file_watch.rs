@@ -4,12 +4,12 @@
 //! so changes written by external AI agents are reflected live without losing scroll position
 //! or clobbering unsaved user edits.
 
-use notezero::core::encoding::decode_bytes;
 use notezero::core::file_watch::{evaluate_external_change, ExternalChangeAction, FileStamp};
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
+use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::large_file::{fast_decode_owned, is_large_file};
 
 /// Checks the active tab's backing file on disk and auto-reloads (when unmodified) or
 /// posts a non-blocking status bar warning (when the user has unsaved edits).
@@ -35,21 +35,20 @@ pub(crate) fn check_active_tab_external_change(state: &mut AppState) {
             let Ok(bytes) = std::fs::read(&path) else {
                 return;
             };
-            let decoded = decode_bytes(&bytes);
-            drop(bytes);
+            let (text, encoding, line_ending, _stats) = fast_decode_owned(bytes, None);
 
             let parse_now = state.settings.reader_mode != ReaderMode::Source;
             let saved_scroll_y = state.tab().reader.scroll_y;
             let tab = state.tab_mut();
-            if decoded.text.len() > LARGE_FILE_THRESHOLD {
-                tab.text = decoded.text;
+            if is_large_file(text.len()) {
+                tab.text = text;
                 tab.undo = UndoStack::new_empty();
             } else {
-                tab.text = decoded.text.clone();
-                tab.undo.reset(decoded.text);
+                tab.text = text.clone();
+                tab.undo.reset(text);
             }
-            tab.encoding = decoded.encoding;
-            tab.line_ending = decoded.line_ending;
+            tab.encoding = encoding;
+            tab.line_ending = line_ending;
             tab.file_stamp = Some(new_stamp);
             tab.conflict_notified_stamp = None;
             tab.missing_notified = false;

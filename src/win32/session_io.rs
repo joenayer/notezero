@@ -3,17 +3,20 @@
 
 use std::path::{Path, PathBuf};
 
-use notezero::core::encoding::{compute_stats, decode_bytes};
+use notezero::core::encoding::compute_stats;
 use notezero::core::file_watch::FileStamp;
-use notezero::core::reader::{detect_format, parse_document};
+use notezero::core::reader::{detect_format, extract_outline};
 use notezero::core::session::{
     deserialize_session, serialize_session, SessionSnapshot, SessionTab, MAX_DRAFT_BYTES,
 };
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD};
+use crate::win32::app::{AppState, StatusNotice, TabState};
 use crate::win32::dialogs::atomic_write_file;
+use crate::win32::large_file::{
+    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
+};
 use crate::win32::reader_view::ReaderViewState;
 
 fn session_file_path() -> Option<PathBuf> {
@@ -90,28 +93,24 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
     let mut recovered_drafts = 0usize;
 
     for st in snapshot.tabs {
-        let (text, encoding, line_ending, file_stamp, dirty) = if let Some(draft) = st.draft_text {
-            if st.dirty {
-                recovered_drafts += 1;
-            }
-            let stamp = st.path.as_deref().and_then(FileStamp::read_from_path);
-            (draft, st.encoding, st.line_ending, stamp, st.dirty)
-        } else if let Some(ref file_path) = st.path {
-            let Ok(disk_bytes) = std::fs::read(file_path) else {
+        let (text, encoding, line_ending, stats, file_stamp, dirty) =
+            if let Some(draft) = st.draft_text {
+                if st.dirty {
+                    recovered_drafts += 1;
+                }
+                let stamp = st.path.as_deref().and_then(FileStamp::read_from_path);
+                let stats = compute_stats(&draft);
+                (draft, st.encoding, st.line_ending, stats, stamp, st.dirty)
+            } else if let Some(ref file_path) = st.path {
+                let Ok(disk_bytes) = std::fs::read(file_path) else {
+                    continue;
+                };
+                let (text, encoding, line_ending, stats) = fast_decode_owned(disk_bytes, None);
+                let stamp = FileStamp::read_from_path(file_path);
+                (text, encoding, line_ending, stats, stamp, false)
+            } else {
                 continue;
             };
-            let decoded = decode_bytes(&disk_bytes);
-            let stamp = FileStamp::read_from_path(file_path);
-            (
-                decoded.text,
-                decoded.encoding,
-                decoded.line_ending,
-                stamp,
-                false,
-            )
-        } else {
-            continue;
-        };
 
         let title = st.path.as_deref().map_or_else(
             || {
@@ -130,13 +129,16 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             },
         );
         let format = detect_format(st.path.as_deref(), &text);
-        let stats = compute_stats(&text);
-        let doc = if state.settings.reader_mode != ReaderMode::Source {
-            Some(parse_document(&text, st.path.as_deref()))
+        let parse_now =
+            state.settings.reader_mode != ReaderMode::Source && !is_large_file(text.len());
+        let (doc, outline) = if parse_now {
+            let parsed = parse_reader_document(&text, st.path.as_deref());
+            let ol = extract_outline(&parsed);
+            (Some(parsed), ol)
         } else {
-            None
+            (None, Vec::new())
         };
-        let undo = if text.len() > LARGE_FILE_THRESHOLD {
+        let undo = if is_large_file(text.len()) {
             UndoStack::new_empty()
         } else {
             UndoStack::new(text.clone())
@@ -154,15 +156,21 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             encoding,
             line_ending,
             dirty,
+            editor_dirty: false,
+            editor_hydrated_bytes: 0,
             undo,
             format,
             doc,
+            doc_gen: 1,
+            outline,
             stats,
             reader,
             file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
             cursor_byte,
+            cursor_line: 1,
+            cursor_col: 1,
         });
     }
 
@@ -173,9 +181,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
     let count = restored.len();
     state.tabs = restored;
     state.active = snapshot.active_index.min(count - 1);
-    if state.tab().format.supports_reader_default() {
-        state.settings.reader_mode = ReaderMode::Reader;
-    }
+    state.settings.reader_mode = initial_view_mode(state.tab().format, state.tab().text.len());
     state.status_notice = Some(if recovered_drafts > 0 {
         StatusNotice::info(format!(
             "Recovered {recovered_drafts} unsaved draft(s) from session journal"

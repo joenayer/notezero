@@ -5,24 +5,32 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::{
     DeleteObject, InvalidateRect, ScreenToClient, SetBkColor, SetTextColor, HDC,
 };
-use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows_sys::Win32::UI::Controls::{
+    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY,
+    EM_SETSEL, WM_MOUSELEAVE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, KillTimer, PostQuitMessage,
-    SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO, SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
-    WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
+    KillTimer, PostQuitMessage, SendMessageW, SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO,
+    SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SETCURSOR, WM_SETREDRAW, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+    WM_THEMECHANGED, WM_TIMER,
 };
 
 use notezero::core::design_tokens::scale_dp;
 
-use crate::win32::app::{AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_SESSION_FLUSH};
+use crate::win32::app::{
+    AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR, TIMER_LARGE_EDIT_SYNC,
+    TIMER_SESSION_FLUSH,
+};
 use crate::win32::command_bar::menu_for_mnemonic_vk;
 use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
 use crate::win32::file_watch::check_active_tab_external_change;
+use crate::win32::large_file::{fast_utf16_crlf_nul, next_chunk_end, HYDRATE_CHUNK_BYTES};
 use crate::win32::session_io::save_session_journal;
 use crate::win32::tab_bar::visible_tab_slots;
 
@@ -201,6 +209,18 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                         InvalidateRect(hwnd, &sb_r, 0);
                     }
                 }
+            } else if wparam == TIMER_LARGE_EDIT_SYNC {
+                unsafe {
+                    KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
+                }
+                state.sync_from_editor();
+                if let Some(sb_r) = state.status_bar_rect() {
+                    unsafe {
+                        InvalidateRect(hwnd, &sb_r, 0);
+                    }
+                }
+            } else if wparam == TIMER_HYDRATE_EDITOR {
+                hydrate_editor_step(state);
             }
             0
         }
@@ -223,6 +243,8 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 KillTimer(hwnd, TIMER_FILE_WATCH);
                 KillTimer(hwnd, TIMER_SESSION_FLUSH);
                 KillTimer(hwnd, TIMER_CARET_SYNC);
+                KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
+                KillTimer(hwnd, TIMER_HYDRATE_EDITOR);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let boxed = Box::from_raw(ptr);
                 if !boxed.editor_font.is_null() {
@@ -320,4 +342,86 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
     unsafe {
         DestroyWindow(hwnd);
     }
+}
+
+/// Appends the next 512 KiB chunk of a large file into the Win32 `EDIT` control while
+/// preserving caret selection, first visible scroll line, and dirty flag.
+pub(crate) fn hydrate_editor_step(state: &mut AppState) {
+    if state.editor.is_null() {
+        unsafe {
+            KillTimer(state.hwnd, TIMER_HYDRATE_EDITOR);
+        }
+        return;
+    }
+    let start = state.tab().editor_hydrated_bytes;
+    let total = state.tab().text.len();
+    if start >= total {
+        unsafe {
+            KillTimer(state.hwnd, TIMER_HYDRATE_EDITOR);
+        }
+        return;
+    }
+    let end = next_chunk_end(&state.tab().text, start, HYDRATE_CHUNK_BYTES);
+    let chunk_wide = fast_utf16_crlf_nul(&state.tab().text[start..end]);
+
+    state.suppress_change = true;
+    unsafe {
+        let was_modified = SendMessageW(state.editor, EM_GETMODIFY, 0, 0);
+        let mut sel_s: u32 = 0;
+        let mut sel_e: u32 = 0;
+        SendMessageW(
+            state.editor,
+            EM_GETSEL,
+            (&mut sel_s as *mut u32) as WPARAM,
+            (&mut sel_e as *mut u32) as LPARAM,
+        );
+        let first_vis = SendMessageW(state.editor, EM_GETFIRSTVISIBLELINE, 0, 0);
+
+        SendMessageW(state.editor, WM_SETREDRAW, 0, 0);
+        let cur_len = GetWindowTextLengthW(state.editor).max(0) as usize;
+        SendMessageW(state.editor, EM_SETSEL, cur_len, cur_len as LPARAM);
+        SendMessageW(
+            state.editor,
+            EM_REPLACESEL,
+            0,
+            chunk_wide.as_ptr() as LPARAM,
+        );
+        SendMessageW(state.editor, EM_SETSEL, sel_s as WPARAM, sel_e as LPARAM);
+        let now_vis = SendMessageW(state.editor, EM_GETFIRSTVISIBLELINE, 0, 0);
+        if now_vis != first_vis {
+            SendMessageW(state.editor, EM_LINESCROLL, 0, first_vis - now_vis);
+        }
+        SendMessageW(state.editor, EM_SETMODIFY, was_modified as WPARAM, 0);
+        SendMessageW(state.editor, WM_SETREDRAW, 1, 0);
+    }
+    state.suppress_change = false;
+    state.tab_mut().editor_hydrated_bytes = end;
+    if end >= total {
+        unsafe {
+            KillTimer(state.hwnd, TIMER_HYDRATE_EDITOR);
+        }
+    }
+}
+
+/// Synchronously hydrates the active tab's `EDIT` buffer at least through `target_byte`
+/// so Find, Replace, and Outline jumps into the unhydrated tail select and scroll accurately.
+pub(crate) fn ensure_editor_hydrated_to(state: &mut AppState, target_byte: usize) {
+    if state.editor.is_null() {
+        return;
+    }
+    let goal = target_byte.min(state.tab().text.len());
+    while state.tab().editor_hydrated_bytes < goal {
+        let before = state.tab().editor_hydrated_bytes;
+        hydrate_editor_step(state);
+        if state.tab().editor_hydrated_bytes <= before {
+            break;
+        }
+    }
+}
+
+/// Synchronously finishes hydrating the active tab's `EDIT` buffer when an operation
+/// (e.g., Select All or Go To Line) requires the full Win32 control content.
+pub(crate) fn ensure_editor_hydrated(state: &mut AppState) {
+    let total = state.tab().text.len();
+    ensure_editor_hydrated_to(state, total);
 }

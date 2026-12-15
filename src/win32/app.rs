@@ -8,8 +8,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETMODIFY, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETMODIFY, TTF_IDISHWND,
-    TTF_SUBCLASS, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
+    EM_GETMODIFY, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETLIMITTEXT, EM_SETMARGINS,
+    EM_SETMODIFY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -17,29 +17,34 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyAcceleratorTable, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, LoadCursorW, LoadImageW, MoveWindow, PostQuitMessage, RegisterClassExW,
+    GetMessageW, KillTimer, LoadCursorW, LoadImageW, MoveWindow, PostQuitMessage, RegisterClassExW,
     SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateAcceleratorW, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, EC_LEFTMARGIN,
     EC_RIGHTMARGIN, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_USERDATA,
     HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_HIDE, SW_SHOW, WM_SETFONT, WM_SETREDRAW, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE, WS_VSCROLL,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::encoding::{
-    compute_stats, convert_line_ending, to_utf16_crlf_nul, Encoding, LineEnding, TextStats,
+    compute_stats, convert_line_ending, Encoding, LineEnding, TextStats,
 };
 use notezero::core::file_watch::FileStamp;
-use notezero::core::reader::{DocFormat, Document};
+use notezero::core::reader::{DocFormat, Document, OutlineEntry};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app_events::wnd_proc;
 use crate::win32::command_bar::CommandBarState;
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
-use crate::win32::dialogs::load_settings;
+use crate::win32::dialogs::{create_tooltip_window, load_settings, update_tooltip_text};
 use crate::win32::find_bar::FindBar;
+pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
+use crate::win32::large_file::{
+    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
+    utf16_crlf_offset_in_lf, INITIAL_EDIT_CHUNK_BYTES,
+};
 use crate::win32::menu::{build_accelerators, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
 use crate::win32::reader_view::ReaderViewState;
@@ -54,6 +59,8 @@ use crate::win32::{to_wide, LaunchOptions, IDC_EDITOR};
 pub(crate) const TIMER_FILE_WATCH: usize = 1;
 pub(crate) const TIMER_SESSION_FLUSH: usize = 2;
 pub(crate) const TIMER_CARET_SYNC: usize = 3;
+pub(crate) const TIMER_LARGE_EDIT_SYNC: usize = 4;
+pub(crate) const TIMER_HYDRATE_EDITOR: usize = 5;
 const IDI_APP_ICON: usize = 1;
 
 pub(crate) struct StatusNotice {
@@ -77,10 +84,6 @@ impl StatusNotice {
     }
 }
 
-/// Files larger than 1 MiB auto-disable Win32 `EDIT` word wrap (avoiding $O(N^2)$ layout
-/// freezes) and skip duplicating full-buffer `UndoStack` snapshots.
-pub(crate) const LARGE_FILE_THRESHOLD: usize = 1024 * 1024;
-
 pub(crate) struct TabState {
     pub(crate) path: Option<String>,
     pub(crate) title: String,
@@ -88,15 +91,21 @@ pub(crate) struct TabState {
     pub(crate) encoding: Encoding,
     pub(crate) line_ending: LineEnding,
     pub(crate) dirty: bool,
+    pub(crate) editor_dirty: bool,
+    pub(crate) editor_hydrated_bytes: usize,
     pub(crate) undo: UndoStack,
     pub(crate) format: DocFormat,
     pub(crate) doc: Option<Document>,
+    pub(crate) doc_gen: u64,
+    pub(crate) outline: Vec<OutlineEntry>,
     pub(crate) stats: TextStats,
     pub(crate) reader: ReaderViewState,
     pub(crate) file_stamp: Option<FileStamp>,
     pub(crate) conflict_notified_stamp: Option<FileStamp>,
     pub(crate) missing_notified: bool,
     pub(crate) cursor_byte: usize,
+    pub(crate) cursor_line: usize,
+    pub(crate) cursor_col: usize,
 }
 
 impl TabState {
@@ -108,15 +117,21 @@ impl TabState {
             encoding: settings.default_encoding,
             line_ending: settings.default_line_ending,
             dirty: false,
+            editor_dirty: false,
+            editor_hydrated_bytes: 0,
             undo: UndoStack::new(String::new()),
             format: DocFormat::PlainText,
             doc: None,
+            doc_gen: 0,
+            outline: Vec::new(),
             stats: compute_stats(""),
             reader: ReaderViewState::default(),
             file_stamp: None,
             conflict_notified_stamp: None,
             missing_notified: false,
             cursor_byte: 0,
+            cursor_line: 1,
+            cursor_col: 1,
         }
     }
 }
@@ -269,21 +284,7 @@ impl AppState {
             return;
         }
         self.last_tooltip = next;
-        let mut wide = to_wide(&self.last_tooltip);
-        let mut ti: TTTOOLINFOW = unsafe { std::mem::zeroed() };
-        ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
-        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-        ti.hwnd = self.hwnd;
-        ti.uId = self.hwnd as usize;
-        ti.lpszText = wide.as_mut_ptr();
-        unsafe {
-            SendMessageW(
-                self.tooltip_hwnd,
-                TTM_UPDATETIPTEXTW,
-                0,
-                (&mut ti as *mut TTTOOLINFOW) as LPARAM,
-            );
-        }
+        update_tooltip_text(self.hwnd, self.tooltip_hwnd, &self.last_tooltip);
     }
 
     pub(crate) fn toggle_word_wrap(&mut self) {
@@ -303,8 +304,21 @@ impl AppState {
         self.invalidate();
     }
 
-    /// Reads the `EDIT` control caret offset and updates `tab.cursor_byte` without copying text
-    /// when unmodified (Break-UI #16). Returns `true` if the caret moved.
+    /// Queries Win32 `EDIT` for the 1-based `(line, col)` of `u16_pos` in $O(1)$ without
+    /// copying or scanning the document buffer.
+    pub(crate) fn editor_line_col(&self, u16_pos: u32) -> (usize, usize) {
+        if self.editor.is_null() {
+            return (1, 1);
+        }
+        let line_0 = unsafe { SendMessageW(self.editor, EM_LINEFROMCHAR, u16_pos as WPARAM, 0) };
+        let line_start = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_0 as WPARAM, 0) };
+        let line = (line_0.max(0) as usize) + 1;
+        let col = ((u16_pos as isize) - line_start).max(0) as usize + 1;
+        (line, col)
+    }
+
+    /// Reads the `EDIT` control caret offset and updates `tab.cursor_line`/`cursor_col` in O(1)
+    /// without copying text (Break-UI #16). Returns `true` if the caret moved.
     pub(crate) fn poll_editor_caret(&mut self) -> bool {
         if self.editor.is_null() || self.settings.reader_mode == ReaderMode::Reader {
             return false;
@@ -323,12 +337,19 @@ impl AppState {
             return false;
         }
         self.last_cursor_u16 = start_u16;
-        let byte_pos = utf16_crlf_offset_in_lf(&self.tab().text, start_u16 as usize);
-        if self.tab().cursor_byte != byte_pos {
-            self.tab_mut().cursor_byte = byte_pos;
-            return true;
+        let (line, col) = self.editor_line_col(start_u16);
+        let tab = self.tab_mut();
+        let moved = tab.cursor_line != line || tab.cursor_col != col;
+        tab.cursor_line = line;
+        tab.cursor_col = col;
+        if !is_large_file(tab.text.len()) {
+            let byte_pos = utf16_crlf_offset_in_lf(&tab.text, start_u16 as usize);
+            if tab.cursor_byte != byte_pos {
+                tab.cursor_byte = byte_pos;
+                return true;
+            }
         }
-        false
+        moved
     }
 
     pub(crate) fn sync_from_editor(&mut self) {
@@ -347,22 +368,32 @@ impl AppState {
             );
         }
         self.last_cursor_u16 = start_u16;
-        if !modified {
-            // Break-UI #16: always update cursor_byte on caret navigation without editing
-            let byte_pos = utf16_crlf_offset_in_lf(&self.tab().text, start_u16 as usize);
-            self.tab_mut().cursor_byte = byte_pos;
+        let (line, col) = self.editor_line_col(start_u16);
+        if !modified && !self.tab().editor_dirty {
+            let tab = self.tab_mut();
+            tab.cursor_line = line;
+            tab.cursor_col = col;
+            if !is_large_file(tab.text.len()) {
+                tab.cursor_byte = utf16_crlf_offset_in_lf(&tab.text, start_u16 as usize);
+            }
             return;
         }
         let raw = read_edit_text(self.editor);
-        let normalized = convert_line_ending(&raw, LineEnding::Lf);
+        let normalized_prefix = convert_line_ending(&raw, LineEnding::Lf);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
+        let (normalized, hydrated_prefix_len) =
+            merge_hydrated_prefix(normalized_prefix, &tab.text, tab.editor_hydrated_bytes);
+        tab.editor_hydrated_bytes = hydrated_prefix_len;
         let mut changed = false;
+        tab.editor_dirty = false;
+        tab.cursor_line = line;
+        tab.cursor_col = col;
         if tab.text != normalized {
             tab.text = normalized;
             tab.dirty = true;
             changed = true;
-            if tab.text.len() <= LARGE_FILE_THRESHOLD {
+            if !is_large_file(tab.text.len()) {
                 tab.undo.push(tab.text.clone());
             }
             tab.reparse(parse_now);
@@ -377,7 +408,7 @@ impl AppState {
     }
 
     pub(crate) fn load_active_tab_into_editor(&mut self) {
-        if self.tab().text.len() > LARGE_FILE_THRESHOLD && self.settings.word_wrap {
+        if is_large_file(self.tab().text.len()) && self.settings.word_wrap {
             self.settings.word_wrap = false;
             unsafe {
                 if !self.editor.is_null() {
@@ -386,18 +417,35 @@ impl AppState {
             }
             self.create_editor();
         }
+        let total_len = self.tab().text.len();
+        let initial_end = if is_large_file(total_len) {
+            next_chunk_end(&self.tab().text, 0, INITIAL_EDIT_CHUNK_BYTES)
+        } else {
+            total_len
+        };
         self.suppress_change = true;
         unsafe {
             SendMessageW(self.editor, WM_SETREDRAW, 0, 0);
-            let wide = to_utf16_crlf_nul(&self.tab().text);
+            let wide = fast_utf16_crlf_nul(&self.tab().text[..initial_end]);
             SetWindowTextW(self.editor, wide.as_ptr());
             drop(wide);
+            SendMessageW(self.editor, EM_SETSEL, 0, 0);
             SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
             SendMessageW(self.editor, WM_SETREDRAW, 1, 0);
             InvalidateRect(self.editor, std::ptr::null(), 1);
+            if initial_end < total_len {
+                SetTimer(self.hwnd, TIMER_HYDRATE_EDITOR, 16, None);
+            } else {
+                KillTimer(self.hwnd, TIMER_HYDRATE_EDITOR);
+            }
         }
         self.suppress_change = false;
         self.last_cursor_u16 = 0;
+        let tab = self.tab_mut();
+        tab.editor_dirty = false;
+        tab.editor_hydrated_bytes = initial_end;
+        tab.cursor_line = 1;
+        tab.cursor_col = 1;
         self.update_window_title();
         self.refresh_menus();
     }
@@ -673,52 +721,6 @@ impl AppState {
     }
 }
 
-fn utf16_crlf_offset_in_lf(lf_text: &str, u16_pos: usize) -> usize {
-    let mut u16_seen = 0usize;
-    let mut lf_bytes = 0usize;
-    for ch in lf_text.chars() {
-        if u16_seen >= u16_pos {
-            break;
-        }
-        u16_seen += if ch == '\n' { 2 } else { ch.len_utf16() };
-        lf_bytes += ch.len_utf8();
-    }
-    lf_bytes
-}
-
-fn create_tooltip_window(hwnd: HWND, hinst: HINSTANCE) -> HWND {
-    let cls = to_wide("tooltips_class32");
-    let tt = unsafe {
-        CreateWindowExW(
-            0,
-            cls.as_ptr(),
-            std::ptr::null(),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            hwnd,
-            std::ptr::null_mut(),
-            hinst,
-            std::ptr::null(),
-        )
-    };
-    if !tt.is_null() {
-        let mut empty = to_wide("");
-        let mut ti: TTTOOLINFOW = unsafe { std::mem::zeroed() };
-        ti.cbSize = std::mem::size_of::<TTTOOLINFOW>() as u32;
-        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-        ti.hwnd = hwnd;
-        ti.uId = hwnd as usize;
-        ti.lpszText = empty.as_mut_ptr();
-        unsafe {
-            SendMessageW(tt, TTM_ADDTOOLW, 0, (&mut ti as *mut TTTOOLINFOW) as LPARAM);
-        }
-    }
-    tt
-}
-
 pub fn run_app(opts: LaunchOptions) -> i32 {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -832,12 +834,20 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         split_hover: false,
         split_dragging: false,
     });
+    if opts.files.iter().any(|p| {
+        std::fs::metadata(p)
+            .map(|m| is_large_file(m.len() as usize))
+            .unwrap_or(false)
+    }) {
+        state.settings.word_wrap = false;
+    }
     state.rebuild_fonts_and_brushes();
     state.create_editor();
-    state.load_active_tab_into_editor();
-
-    if opts.files.is_empty() && !opts.benchmark_exit {
-        restore_session_tabs(&mut state);
+    if opts.files.is_empty() {
+        state.load_active_tab_into_editor();
+        if !opts.benchmark_exit {
+            restore_session_tabs(&mut state);
+        }
     } else {
         for path in &opts.files {
             state.open_file(path, opts.force_encoding);

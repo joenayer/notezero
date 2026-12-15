@@ -15,27 +15,32 @@ use windows_sys::Win32::UI::Controls::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextLengthW, GetWindowTextW, SendMessageW, EN_CHANGE, WM_CLEAR, WM_CLOSE, WM_COPY,
-    WM_CUT, WM_PASTE,
+    GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetTimer, EN_CHANGE, WM_CLEAR, WM_CLOSE,
+    WM_COPY, WM_CUT, WM_PASTE,
 };
 
 use notezero::core::encoding::{
-    compute_stats, convert_line_ending, cursor_line_col, decode_bytes, decode_bytes_with,
-    encode_bytes, is_dot_log, Encoding, LineEnding,
+    compute_stats, convert_line_ending, encode_bytes, is_dot_log, Encoding, LineEnding,
 };
 use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, document_plain_text, export_html_with_palette,
-    format_cf_html_with_palette, parse_document, Document,
+    clean_llm_paste, detect_format, document_plain_text, export_html_with_palette, extract_outline,
+    format_cf_html_with_palette, Document,
 };
 use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD};
+use crate::win32::app::{
+    AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC,
+};
+use crate::win32::app_events::{ensure_editor_hydrated, ensure_editor_hydrated_to};
 use crate::win32::dialogs::{
     atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
     prompt_save_changes, save_file_dialog, show_info, SaveChoice,
+};
+use crate::win32::large_file::{
+    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
 };
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::settings_dialog::show_settings_dialog;
@@ -61,17 +66,25 @@ impl TabState {
     pub(crate) fn reparse(&mut self, parse_now: bool) {
         self.format = detect_format(self.path.as_deref(), &self.text);
         self.stats = compute_stats(&self.text);
+        self.doc_gen = self.doc_gen.wrapping_add(1);
+        self.reader.invalidate_layout();
         if parse_now {
-            self.doc = Some(parse_document(&self.text, self.path.as_deref()));
+            let parsed = parse_reader_document(&self.text, self.path.as_deref());
+            self.outline = extract_outline(&parsed);
+            self.doc = Some(parsed);
         } else {
             self.doc = None;
+            self.outline.clear();
         }
     }
 
     pub(crate) fn ensure_doc(&mut self) -> &Document {
         if self.doc.is_none() {
-            let parsed = parse_document(&self.text, self.path.as_deref());
+            let parsed = parse_reader_document(&self.text, self.path.as_deref());
             self.format = parsed.format;
+            self.outline = extract_outline(&parsed);
+            self.doc_gen = self.doc_gen.wrapping_add(1);
+            self.reader.invalidate_layout();
             self.doc = Some(parsed);
         }
         self.doc.as_ref().expect("doc just populated")
@@ -96,7 +109,8 @@ impl AppState {
             DragFinish(hdrop);
         }
     }
-    pub(crate) fn set_editor_selection(&self, start_lf: usize, end_lf: usize) {
+    pub(crate) fn set_editor_selection(&mut self, start_lf: usize, end_lf: usize) {
+        ensure_editor_hydrated_to(self, end_lf);
         let text = &self.tab().text;
         let s = utf8_lf_to_utf16_crlf(text, start_lf);
         let e = utf8_lf_to_utf16_crlf(text, end_lf);
@@ -195,6 +209,25 @@ impl AppState {
 
     pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
         if cmd_id == IDC_EDITOR && notify == EN_CHANGE as u16 && !self.suppress_change {
+            if is_large_file(self.tab().text.len())
+                && self.settings.reader_mode == ReaderMode::Source
+            {
+                let became_dirty = !self.tab().dirty;
+                {
+                    let tab = self.tab_mut();
+                    tab.dirty = true;
+                    tab.editor_dirty = true;
+                }
+                self.session_dirty = true;
+                unsafe {
+                    SetTimer(self.hwnd, TIMER_LARGE_EDIT_SYNC, 400, None);
+                }
+                if became_dirty {
+                    self.update_window_title();
+                    self.invalidate();
+                }
+                return;
+            }
             self.sync_from_editor();
             self.update_window_title();
             self.invalidate();
@@ -331,7 +364,9 @@ impl AppState {
                 self.invalidate();
             }
             IDM_EDIT_GOTO => {
-                let (cur_ln, _) = cursor_line_col(&self.tab().text, self.tab().cursor_byte);
+                ensure_editor_hydrated(self);
+                let _ = self.poll_editor_caret();
+                let cur_ln = self.tab().cursor_line.max(1);
                 let total_ln = self.tab().stats.lines;
                 let next_ln = if cur_ln >= total_ln { 1 } else { cur_ln + 1 };
                 let idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, next_ln - 1, 0) };
@@ -347,9 +382,12 @@ impl AppState {
                     &format!("Current line: {cur_ln} of {total_ln}."),
                 );
             }
-            IDM_EDIT_SELECT_ALL => unsafe {
-                SendMessageW(self.editor, EM_SETSEL, 0, -1);
-            },
+            IDM_EDIT_SELECT_ALL => {
+                ensure_editor_hydrated(self);
+                unsafe {
+                    SendMessageW(self.editor, EM_SETSEL, 0, -1);
+                }
+            }
             IDM_EDIT_TIME_DATE => {
                 let ts = to_wide(&format_local_timestamp());
                 unsafe {
@@ -473,6 +511,8 @@ impl AppState {
             self.tab_mut().reader.scroll_to_source_line(target_line, vh);
         }
         if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
+            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
+            ensure_editor_hydrated_to(self, byte_pos);
             let line_idx = target_line.saturating_sub(1);
             let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
             if char_idx >= 0 {
@@ -486,8 +526,10 @@ impl AppState {
                     SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
                 }
             }
-            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
-            self.tab_mut().cursor_byte = byte_pos;
+            let tab = self.tab_mut();
+            tab.cursor_byte = byte_pos;
+            tab.cursor_line = target_line;
+            tab.cursor_col = 1;
         }
         self.invalidate();
     }
@@ -517,12 +559,7 @@ impl AppState {
             );
             return;
         };
-        let decoded = match force_enc {
-            Some(enc) => decode_bytes_with(&bytes, enc),
-            None => decode_bytes(&bytes),
-        };
-        drop(bytes);
-        let mut text = decoded.text;
+        let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
         let mut dirty = false;
         if is_dot_log(&text) {
             if !text.ends_with('\n') {
@@ -530,6 +567,7 @@ impl AppState {
             }
             text.push_str(&format_local_timestamp());
             text.push('\n');
+            stats = compute_stats(&text);
             dirty = true;
         }
         let title = Path::new(path)
@@ -538,18 +576,15 @@ impl AppState {
             .unwrap_or(path)
             .to_owned();
         let format = detect_format(Some(path), &text);
-        let stats = compute_stats(&text);
-        let target_mode = if format.supports_reader_default() {
-            ReaderMode::Reader
+        let target_mode = initial_view_mode(format, text.len());
+        let (doc, outline) = if target_mode != ReaderMode::Source {
+            let parsed = parse_reader_document(&text, Some(path));
+            let ol = extract_outline(&parsed);
+            (Some(parsed), ol)
         } else {
-            ReaderMode::Source
+            (None, Vec::new())
         };
-        let doc = if target_mode != ReaderMode::Source {
-            Some(parse_document(&text, Some(path)))
-        } else {
-            None
-        };
-        let undo = if text.len() > LARGE_FILE_THRESHOLD {
+        let undo = if is_large_file(text.len()) {
             UndoStack::new_empty()
         } else {
             UndoStack::new(text.clone())
@@ -559,18 +594,24 @@ impl AppState {
             path: Some(path.to_owned()),
             title,
             text,
-            encoding: decoded.encoding,
-            line_ending: decoded.line_ending,
+            encoding,
+            line_ending,
             dirty,
+            editor_dirty: false,
+            editor_hydrated_bytes: 0,
             undo,
             format,
             doc,
+            doc_gen: 1,
+            outline,
             stats,
             reader: ReaderViewState::default(),
             file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
             cursor_byte: 0,
+            cursor_line: 1,
+            cursor_col: 1,
         };
 
         let reuse = self.tabs.len() == 1
