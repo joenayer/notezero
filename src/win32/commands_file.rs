@@ -1,0 +1,370 @@
+//! File open/save/close, drag-and-drop, Win32 clipboard, and UTF-16 offset helpers for `AppState`.
+
+use std::path::Path;
+
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+
+use notezero::core::encoding::{
+    compute_stats, convert_line_ending, encode_bytes, is_dot_log, Encoding, LineEnding,
+};
+use notezero::core::file_watch::FileStamp;
+use notezero::core::reader::{detect_format, extract_outline};
+use notezero::core::settings::ReaderMode;
+use notezero::core::undo::UndoStack;
+
+use crate::win32::app::{AppState, TabState};
+use crate::win32::dialogs::{
+    atomic_write_file, format_local_timestamp, prompt_save_changes, save_file_dialog, show_info,
+    SaveChoice,
+};
+use crate::win32::large_file::{
+    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
+};
+use crate::win32::reader_view::ReaderViewState;
+use crate::win32::{from_wide, to_wide};
+
+const CF_UNICODETEXT: u32 = 13;
+
+impl AppState {
+    pub(crate) fn handle_drop_files(&mut self, hdrop: HDROP) {
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0) };
+        for i in 0..count {
+            let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) };
+            if len > 0 {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                unsafe {
+                    DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
+                }
+                let path = from_wide(&buf);
+                self.open_file(&path, None);
+            }
+        }
+        unsafe {
+            DragFinish(hdrop);
+        }
+    }
+
+    pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
+        let Ok(bytes) = std::fs::read(path) else {
+            show_info(
+                self.hwnd,
+                "NoteZero",
+                &format!("Could not open file:\n{path}"),
+            );
+            return;
+        };
+        let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
+        let mut dirty = false;
+        if is_dot_log(&text) {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format_local_timestamp());
+            text.push('\n');
+            stats = compute_stats(&text);
+            dirty = true;
+        }
+        let title = Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path)
+            .to_owned();
+        let format = detect_format(Some(path), &text);
+        let target_mode = initial_view_mode(format, text.len());
+        let (doc, outline) = if target_mode != ReaderMode::Source {
+            let parsed = parse_reader_document(&text, Some(path));
+            let ol = extract_outline(&parsed);
+            (Some(parsed), ol)
+        } else {
+            (None, Vec::new())
+        };
+        let undo = if is_large_file(text.len()) {
+            UndoStack::new_empty()
+        } else {
+            UndoStack::new(text.clone())
+        };
+        let file_stamp = FileStamp::read_from_path(path);
+        let new_tab = TabState {
+            path: Some(path.to_owned()),
+            title,
+            text,
+            encoding,
+            line_ending,
+            dirty,
+            editor_dirty: false,
+            editor_hydrated_bytes: 0,
+            undo,
+            format,
+            doc,
+            doc_gen: 1,
+            outline,
+            stats,
+            reader: ReaderViewState::default(),
+            file_stamp,
+            conflict_notified_stamp: None,
+            missing_notified: false,
+            cursor_byte: 0,
+            cursor_line: 1,
+            cursor_col: 1,
+        };
+
+        let reuse = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && !self.tabs[0].dirty
+            && self.tabs[0].text.is_empty();
+        if reuse {
+            self.tabs[0] = new_tab;
+            self.active = 0;
+        } else {
+            self.sync_from_editor();
+            self.tabs.push(new_tab);
+            self.active = self.tabs.len() - 1;
+        }
+
+        self.settings.reader_mode = target_mode;
+        self.settings.add_recent(path);
+        self.parity.sync_guard.reset();
+        self.session_dirty = true;
+        self.load_active_tab_into_editor();
+        self.layout_children();
+        self.invalidate();
+    }
+
+    pub(crate) fn save_tab(&mut self, idx: usize, save_as: bool) -> bool {
+        if idx == self.active {
+            self.sync_from_editor();
+        }
+        let target_path = if !save_as {
+            self.tabs[idx].path.clone()
+        } else {
+            None
+        }
+        .or_else(|| save_file_dialog(self.hwnd, &self.tabs[idx].title, false));
+
+        let Some(path) = target_path else {
+            return false;
+        };
+        let (bytes, _lossy) = encode_bytes(
+            &self.tabs[idx].text,
+            self.tabs[idx].encoding,
+            self.tabs[idx].line_ending,
+        );
+        if let Err(err) = atomic_write_file(&path, &bytes) {
+            show_info(self.hwnd, "Save Failed", &err);
+            return false;
+        }
+        let title = Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path)
+            .to_owned();
+        let parse_now = self.settings.reader_mode != ReaderMode::Source;
+        let tab = &mut self.tabs[idx];
+        tab.path = Some(path.clone());
+        tab.title = title;
+        tab.dirty = false;
+        tab.file_stamp = FileStamp::read_from_path(&path);
+        tab.conflict_notified_stamp = None;
+        tab.missing_notified = false;
+        tab.reparse(parse_now);
+        self.settings.add_recent(&path);
+        self.session_dirty = true;
+        if idx == self.active {
+            self.update_window_title();
+        }
+        self.invalidate();
+        true
+    }
+
+    pub(crate) fn close_tab(&mut self, idx: usize) -> bool {
+        if idx >= self.tabs.len() {
+            return true;
+        }
+        if idx == self.active {
+            self.sync_from_editor();
+        }
+        if self.tabs[idx].dirty {
+            match prompt_save_changes(self.hwnd, &self.tabs[idx].title) {
+                SaveChoice::Save => {
+                    if !self.save_tab(idx, false) {
+                        return false;
+                    }
+                }
+                SaveChoice::Cancel => return false,
+                SaveChoice::DontSave => {}
+            }
+        }
+        if self.tabs.len() == 1 {
+            self.tabs[0] = TabState::new_empty(&self.settings);
+            self.active = 0;
+        } else {
+            self.tabs.remove(idx);
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len() - 1;
+            }
+        }
+        self.session_dirty = true;
+        self.load_active_tab_into_editor();
+        self.layout_children();
+        self.invalidate();
+        true
+    }
+}
+
+pub(crate) fn read_edit_text(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; (len + 1) as usize];
+    unsafe {
+        GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    }
+    from_wide(&buf)
+}
+
+pub(crate) fn utf16_offset_to_utf8_lf(crlf_text: &str, u16_pos: usize) -> usize {
+    let mut u16_seen = 0usize;
+    let mut lf_bytes = 0usize;
+    for ch in crlf_text.chars() {
+        if u16_seen >= u16_pos {
+            break;
+        }
+        u16_seen += ch.len_utf16();
+        if ch != '\r' {
+            lf_bytes += ch.len_utf8();
+        }
+    }
+    lf_bytes
+}
+
+pub(crate) fn utf8_lf_to_utf16_crlf(lf_text: &str, lf_byte: usize) -> usize {
+    let clamped = lf_byte.min(lf_text.len());
+    let mut safe = clamped;
+    while safe > 0 && !lf_text.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    let mut u16_count = 0usize;
+    for ch in lf_text[..safe].chars() {
+        if ch == '\n' {
+            u16_count += 2;
+        } else {
+            u16_count += ch.len_utf16();
+        }
+    }
+    u16_count
+}
+
+pub(crate) fn byte_offset_of_line(lf_text: &str, line_1based: usize) -> usize {
+    if line_1based <= 1 {
+        return 0;
+    }
+    let mut cur = 1usize;
+    for (idx, b) in lf_text.bytes().enumerate() {
+        if b == b'\n' {
+            cur += 1;
+            if cur == line_1based {
+                return (idx + 1).min(lf_text.len());
+            }
+        }
+    }
+    lf_text.len()
+}
+
+pub(crate) fn copy_rich_to_clipboard(hwnd: HWND, cf_html: &str, plain_text: &str) -> bool {
+    let html_fmt_name = to_wide("HTML Format");
+    let cf_html_id = unsafe { RegisterClipboardFormatW(html_fmt_name.as_ptr()) };
+    let wide = to_wide(&convert_line_ending(plain_text, LineEnding::Crlf));
+    let html_bytes = cf_html.as_bytes();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let mut ok = false;
+        if cf_html_id != 0 {
+            let hmem_html = GlobalAlloc(GMEM_MOVEABLE, html_bytes.len() + 1);
+            if !hmem_html.is_null() {
+                let ptr = GlobalLock(hmem_html).cast::<u8>();
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(html_bytes.as_ptr(), ptr, html_bytes.len());
+                    *ptr.add(html_bytes.len()) = 0;
+                    GlobalUnlock(hmem_html);
+                    if !SetClipboardData(cf_html_id, hmem_html).is_null() {
+                        ok = true;
+                    }
+                }
+            }
+        }
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+        let hmem_txt = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if !hmem_txt.is_null() {
+            let ptr = GlobalLock(hmem_txt).cast::<u16>();
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem_txt);
+                if !SetClipboardData(CF_UNICODETEXT, hmem_txt).is_null() {
+                    ok = true;
+                }
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+pub(crate) fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
+    let wide = to_wide(&convert_line_ending(text, LineEnding::Crlf));
+    let byte_len = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if !hmem.is_null() {
+            let ptr = GlobalLock(hmem).cast::<u16>();
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem);
+                SetClipboardData(CF_UNICODETEXT, hmem);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+pub(crate) fn read_text_from_clipboard(hwnd: HWND) -> Option<String> {
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let result = if !handle.is_null() {
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if ptr.is_null() {
+                None
+            } else {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                let s = String::from_utf16_lossy(slice);
+                GlobalUnlock(handle);
+                Some(s)
+            }
+        } else {
+            None
+        };
+        CloseClipboard();
+        result
+    }
+}
