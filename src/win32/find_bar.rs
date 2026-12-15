@@ -1,5 +1,5 @@
-//! Inline Find & Replace bar with accessible UIA button labels, Match Case,
-//! Wrap Around, and live match counter.
+//! Inline Find & Replace bar with DPI-scaled responsive compact labels (Break-UI #2),
+//! DarkMode_Explorer theming, Match Case, Wrap Around, and live match counter.
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -11,18 +11,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ES_AUTOHSCROLL, HMENU, SW_HIDE, SW_SHOW, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
+use crate::win32::theme::apply_control_theme;
 use crate::win32::{
     from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT,
     IDC_FIND_PREV, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT,
     IDC_WRAP_AROUND,
 };
+use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::search::SearchOptions;
 
 const EM_SETCUEBANNER: u32 = 0x1501;
 const SS_CENTERIMAGE: u32 = 0x0200;
-
-pub const FIND_BAR_HEIGHT_SINGLE: i32 = 40;
-pub const FIND_BAR_HEIGHT_REPLACE: i32 = 76;
 
 pub struct FindBar {
     pub visible: bool,
@@ -40,7 +39,7 @@ pub struct FindBar {
 }
 
 impl FindBar {
-    pub fn create(parent: HWND, hinst: HINSTANCE, ui_font: HFONT) -> Self {
+    pub fn create(parent: HWND, hinst: HINSTANCE, ui_font: HFONT, is_dark: bool) -> Self {
         let edit_cls = to_wide("EDIT");
         let btn_cls = to_wide("BUTTON");
         let static_cls = to_wide("STATIC");
@@ -63,10 +62,13 @@ impl FindBar {
                     std::ptr::null(),
                 )
             };
-            if !h.is_null() && !ui_font.is_null() {
-                unsafe {
-                    SendMessageW(h, WM_SETFONT, ui_font as WPARAM, 1 as LPARAM);
+            if !h.is_null() {
+                if !ui_font.is_null() {
+                    unsafe {
+                        SendMessageW(h, WM_SETFONT, ui_font as WPARAM, 1 as LPARAM);
+                    }
                 }
+                apply_control_theme(h, is_dark);
             }
             h
         };
@@ -85,49 +87,48 @@ impl FindBar {
         );
         let btn_next = make(
             &btn_cls,
-            "Find Next",
+            "Next",
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             IDC_FIND_NEXT,
         );
         let btn_prev = make(
             &btn_cls,
-            "Find Previous",
+            "Prev",
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             IDC_FIND_PREV,
         );
         let btn_replace = make(
             &btn_cls,
-            "Replace Next",
+            "Replace",
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             IDC_REPLACE_NEXT,
         );
         let btn_replace_all = make(
             &btn_cls,
-            "Replace All",
+            "All",
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             IDC_REPLACE_ALL,
         );
         let chk_case = make(
             &btn_cls,
-            "Match Case",
+            "Aa",
             WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             IDC_MATCH_CASE,
         );
         let chk_wrap = make(
             &btn_cls,
-            "Wrap Around",
+            "Wrap",
             WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             IDC_WRAP_AROUND,
         );
         let btn_close = make(
             &btn_cls,
-            "Close Find Bar",
+            "×",
             WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
             IDC_FIND_CLOSE,
         );
         let lbl_count = make(&static_cls, "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
 
-        // Cue banners & default Wrap Around = checked
         let find_cue = to_wide("Find");
         let rep_cue = to_wide("Replace");
         unsafe {
@@ -152,13 +153,47 @@ impl FindBar {
         }
     }
 
-    pub fn height(&self) -> i32 {
+    fn all_controls(&self) -> [HWND; 10] {
+        [
+            self.find_edit,
+            self.replace_edit,
+            self.btn_next,
+            self.btn_prev,
+            self.btn_replace,
+            self.btn_replace_all,
+            self.chk_case,
+            self.chk_wrap,
+            self.btn_close,
+            self.lbl_count,
+        ]
+    }
+
+    pub fn apply_theme(&self, is_dark: bool) {
+        for h in self.all_controls() {
+            apply_control_theme(h, is_dark);
+        }
+    }
+
+    pub fn update_font(&self, ui_font: HFONT) {
+        if ui_font.is_null() {
+            return;
+        }
+        unsafe {
+            for h in self.all_controls() {
+                if !h.is_null() {
+                    SendMessageW(h, WM_SETFONT, ui_font as WPARAM, 1 as LPARAM);
+                }
+            }
+        }
+    }
+
+    pub fn height(&self, metrics: &LayoutMetrics) -> i32 {
         if !self.visible {
             0
         } else if self.show_replace {
-            FIND_BAR_HEIGHT_REPLACE
+            metrics.find_bar_replace_h
         } else {
-            FIND_BAR_HEIGHT_SINGLE
+            metrics.find_bar_h
         }
     }
 
@@ -201,39 +236,56 @@ impl FindBar {
         }
     }
 
-    pub fn layout(&self, area: RECT) {
+    /// Responsive DPI-scaled layout that stays overlap-free down to narrow 480–640dp windows.
+    pub fn layout(&self, area: RECT, metrics: &LayoutMetrics) {
         if !self.visible {
             return;
         }
-        let w = (area.right - area.left).max(320);
-        let y1 = area.top + 6;
-        let h = 26;
-        let input_w = (w - 490).clamp(140, 300);
+        let dpi = metrics.dpi;
+        let w = (area.right - area.left).max(scale_dp(320, dpi));
+        let pad_x = scale_dp(8, dpi);
+        let gap = scale_dp(6, dpi);
+        let h = scale_dp(28, dpi);
+        let y1 = area.top + ((metrics.find_bar_h - h) / 2).max(scale_dp(4, dpi));
 
-        let mut x = area.left + 8;
+        let next_w = scale_dp(52, dpi);
+        let prev_w = scale_dp(52, dpi);
+        let case_w = scale_dp(46, dpi);
+        let wrap_w = scale_dp(58, dpi);
+        let close_w = metrics.min_hit_target;
+        let count_min = scale_dp(54, dpi);
+        let fixed_w = pad_x * 2 + gap * 6 + next_w + prev_w + case_w + wrap_w + close_w + count_min;
+        let input_w = (w - fixed_w).clamp(scale_dp(110, dpi), scale_dp(280, dpi));
+
+        let mut x = area.left + pad_x;
         unsafe {
             MoveWindow(self.find_edit, x, y1, input_w, h, 1);
-            x += input_w + 6;
-            MoveWindow(self.btn_next, x, y1, 76, h, 1);
-            x += 80;
-            MoveWindow(self.btn_prev, x, y1, 92, h, 1);
-            x += 96;
-            MoveWindow(self.chk_case, x, y1, 92, h, 1);
-            x += 96;
-            MoveWindow(self.chk_wrap, x, y1, 98, h, 1);
-            x += 102;
-            let count_w = (area.right - x - 104).max(60);
+            x += input_w + gap;
+            MoveWindow(self.btn_next, x, y1, next_w, h, 1);
+            x += next_w + gap;
+            MoveWindow(self.btn_prev, x, y1, prev_w, h, 1);
+            x += prev_w + gap;
+            MoveWindow(self.chk_case, x, y1, case_w, h, 1);
+            x += case_w + gap;
+            MoveWindow(self.chk_wrap, x, y1, wrap_w, h, 1);
+            x += wrap_w + gap;
+            let close_left = (area.right - pad_x - close_w).max(x);
+            let count_w = (close_left - gap - x).max(0);
             MoveWindow(self.lbl_count, x, y1, count_w, h, 1);
-            MoveWindow(self.btn_close, area.right - 98, y1, 90, h, 1);
+            MoveWindow(self.btn_close, close_left, y1, close_w, h, 1);
 
             if self.show_replace {
-                let y2 = area.top + 42;
-                let mut rx = area.left + 8;
+                let row2_top = area.top + metrics.find_bar_h;
+                let row2_h = (metrics.find_bar_replace_h - metrics.find_bar_h).max(h);
+                let y2 = row2_top + ((row2_h - h) / 2).max(scale_dp(2, dpi));
+                let rep_w = scale_dp(74, dpi);
+                let all_w = scale_dp(52, dpi);
+                let mut rx = area.left + pad_x;
                 MoveWindow(self.replace_edit, rx, y2, input_w, h, 1);
-                rx += input_w + 6;
-                MoveWindow(self.btn_replace, rx, y2, 92, h, 1);
-                rx += 96;
-                MoveWindow(self.btn_replace_all, rx, y2, 86, h, 1);
+                rx += input_w + gap;
+                MoveWindow(self.btn_replace, rx, y2, rep_w, h, 1);
+                rx += rep_w + gap;
+                MoveWindow(self.btn_replace_all, rx, y2, all_w, h, 1);
             }
         }
     }
@@ -262,9 +314,9 @@ impl FindBar {
         let text = if !has_query {
             String::new()
         } else if total == 0 {
-            "No results".to_owned()
+            "0/0".to_owned()
         } else {
-            format!("{current} of {total}")
+            format!("{current}/{total}")
         };
         let w = to_wide(&text);
         unsafe {
@@ -273,19 +325,7 @@ impl FindBar {
     }
 
     pub fn is_child_control(&self, hwnd: HWND) -> bool {
-        [
-            self.find_edit,
-            self.replace_edit,
-            self.btn_next,
-            self.btn_prev,
-            self.btn_replace,
-            self.btn_replace_all,
-            self.chk_case,
-            self.chk_wrap,
-            self.btn_close,
-            self.lbl_count,
-        ]
-        .contains(&hwnd)
+        self.all_controls().contains(&hwnd)
     }
 }
 

@@ -42,7 +42,9 @@ make verify
 5. **Package identity**: `Cargo.toml` `[package].name` must remain `"notezero"`.
 6. **CVE-2026-20841 test coverage**: link-guard tests exercising `is_safe_link` must remain present and passing; every link surface (Reader clicks, HTML5 export, `CF_HTML` copy) must validate through `is_safe_link`.
 7. **Design-token color purity**: zero hardcoded CSS hex colors in `src/core/reader_html.rs` (all colors must come from `src/core/design_tokens.rs`) AND zero hardcoded `COLORREF`/`rgb(...)` in `src/win32/*.rs` outside `src/win32/theme.rs`.
-8. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+8. **Centralized Win32 font creation**: zero hardcoded font families (`"Segoe UI"`, `"Consolas"`, `"Cascadia"`) or `CreateFontW(` calls in `src/win32/*.rs` outside `src/win32/theme.rs` (all chrome and reader fonts must be cached per-DPI in `UiFonts` / `ReaderFonts`).
+9. **DPI-scaled chrome layout**: zero raw unscaled chrome pixel constants (`TAB_BAR_HEIGHT`, `OUTLINE_WIDTH`, `STATUS_BAR_HEIGHT`, `ROW_HEIGHT`, `FIND_BAR_HEIGHT_`) defined in `src/win32/*.rs` (all chrome dimensions must come from `LayoutMetrics::for_dpi(dpi)` and `scale_dp`).
+10. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
 
 ## Workflow Hygiene
 

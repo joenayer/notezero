@@ -1,10 +1,18 @@
-//! Paint and pointer-click handlers for `AppState` (tab bar, reader view, outline sidebar,
+//! Paint, hover/pressed tracking, cursor feedback (`IDC_HAND`), tooltips, and pointer-click
+//! handlers for `AppState` (tab bar, Fluent 2 Command Bar, outline sidebar, reader view,
 //! status bar, CVE-2026-20841-guarded links, and interactive task checkboxes).
 
-use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, FillRect, PAINTSTRUCT};
+use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, ScreenToClient, PAINTSTRUCT,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, SW_SHOW,
+};
 
 use notezero::core::encoding::cursor_line_col;
 use notezero::core::reader::{extract_outline, toggle_task_line};
@@ -12,20 +20,21 @@ use notezero::core::security::is_safe_link;
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD};
-use crate::win32::menu::{paint_status_bar, StatusInfo, STATUS_BAR_HEIGHT};
-use crate::win32::outline_bar::paint_outline_bar;
+use crate::win32::command_bar::{
+    command_bar_tooltip, hit_test_command_bar, menu_anchor_screen_point, paint_command_bar,
+    CommandBarHit,
+};
+use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
+use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
 use crate::win32::reader_view::{paint_reader_view, ReaderHit, ReaderPaintOpts};
-use crate::win32::tab_bar::{hit_test_tab_bar, paint_tab_bar, TabHit, TabSummary, TAB_BAR_HEIGHT};
-use crate::win32::to_wide;
+use crate::win32::tab_bar::{
+    hit_test_tab_bar, paint_tab_bar, tab_bar_tooltip, TabBarPaintCtx, TabHit, TabSummary,
+};
+use crate::win32::{to_wide, IDM_EDIT_SETTINGS};
 
 impl AppState {
-    pub(crate) fn handle_paint(&mut self) {
-        let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-        let hdc = unsafe { BeginPaint(self.hwnd, &mut ps) };
-        let cr = self.client_rect();
-
-        let tab_summaries: Vec<TabSummary> = self
-            .tabs
+    fn tab_summaries(&self) -> Vec<TabSummary> {
+        self.tabs
             .iter()
             .enumerate()
             .map(|(i, t)| TabSummary {
@@ -34,27 +43,45 @@ impl AppState {
                 dirty: t.dirty,
                 active: i == self.active,
             })
-            .collect();
-        paint_tab_bar(
+            .collect()
+    }
+
+    pub(crate) fn handle_paint(&mut self) {
+        let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+        let hdc = unsafe { BeginPaint(self.hwnd, &mut ps) };
+        let cr = self.client_rect();
+        let tab_r = self.tab_bar_rect();
+        let cmd_r = self.command_bar_rect();
+        let metrics = self.metrics;
+
+        let tab_summaries = self.tab_summaries();
+        let tab_ctx = TabBarPaintCtx {
+            tabs: &tab_summaries,
+            mode: self.settings.reader_mode,
+            show_outline: self.settings.show_outline,
+            state: &self.tab_bar,
+            palette: &self.palette,
+            fonts: &self.ui_fonts,
+            metrics: &metrics,
+        };
+        paint_tab_bar(hdc, tab_r, &tab_ctx);
+
+        paint_command_bar(
             hdc,
-            RECT {
-                left: cr.left,
-                top: cr.top,
-                right: cr.right,
-                bottom: TAB_BAR_HEIGHT,
-            },
-            &tab_summaries,
-            self.settings.reader_mode,
-            self.settings.show_outline,
+            cmd_r,
+            &self.command_bar,
             &self.palette,
+            &self.ui_fonts,
+            &metrics,
         );
 
         if self.find_bar.visible {
+            let fb_top = cmd_r.bottom;
             let fb_r = RECT {
                 left: cr.left,
-                top: TAB_BAR_HEIGHT,
+                top: fb_top,
                 right: cr.right,
-                bottom: TAB_BAR_HEIGHT + self.find_bar.height(),
+                bottom: fb_top + self.find_bar.height(&metrics),
             };
             unsafe {
                 FillRect(hdc, &fb_r, self.surface_brush);
@@ -70,8 +97,9 @@ impl AppState {
             let palette = self.palette;
             let opts = ReaderPaintOpts {
                 zoom_percent: self.settings.zoom_percent,
-                dpi: self.window_dpi(),
                 find_query: &query,
+                fonts: &self.reader_fonts,
+                metrics: &metrics,
             };
             let tab = &mut self.tabs[self.active];
             let _ = tab.ensure_doc();
@@ -93,23 +121,17 @@ impl AppState {
                 };
                 (entries, active_ln)
             };
-            paint_outline_bar(
-                hdc,
-                or,
-                &entries,
-                active_line,
-                &mut self.outline_bar,
-                &palette,
-            );
+            let outline_ctx = OutlinePaintCtx {
+                entries: &entries,
+                active_source_line: active_line,
+                palette: &palette,
+                fonts: &self.ui_fonts,
+                metrics: &metrics,
+            };
+            paint_outline_bar(hdc, or, &mut self.outline_bar, &outline_ctx);
         }
 
-        if self.settings.status_bar {
-            let sb_r = RECT {
-                left: cr.left,
-                top: (cr.bottom - STATUS_BAR_HEIGHT).max(0),
-                right: cr.right,
-                bottom: cr.bottom,
-            };
+        if let Some(sb_r) = self.status_bar_rect() {
             let tab = self.tab();
             let (line, col) = cursor_line_col(&tab.text, tab.cursor_byte);
             let info = StatusInfo {
@@ -125,7 +147,7 @@ impl AppState {
                     .as_ref()
                     .map(|n| (n.text.as_str(), n.warning)),
             };
-            paint_status_bar(hdc, sb_r, &self.palette, &info);
+            paint_status_bar(hdc, sb_r, &self.palette, &self.ui_fonts, &metrics, &info);
         }
 
         unsafe {
@@ -133,41 +155,130 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_click(&mut self, x: i32, y: i32) {
+    pub(crate) fn handle_mouse_move(&mut self, x: i32, y: i32) {
+        if !self.hover_tracking {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                TrackMouseEvent(&mut tme);
+            }
+            self.hover_tracking = true;
+        }
+
+        let tab_r = self.tab_bar_rect();
+        let cmd_r = self.command_bar_rect();
+        let next_tab_hover = hit_test_tab_bar(
+            tab_r,
+            self.tabs.len(),
+            self.tab_bar.scroll_offset,
+            &self.metrics,
+            x,
+            y,
+        );
+        let next_cmd_hover = hit_test_command_bar(cmd_r, &self.metrics, x, y);
+        let next_outline_hover = self.outline_bar.hit_test(x, y);
+
+        let changed = next_tab_hover != self.tab_bar.hover
+            || next_cmd_hover != self.command_bar.hover
+            || next_outline_hover != self.outline_bar.hovered_line;
+
+        self.tab_bar.hover = next_tab_hover;
+        self.command_bar.hover = next_cmd_hover;
+        self.outline_bar.hovered_line = next_outline_hover;
+
+        if next_tab_hover != TabHit::None {
+            let summaries = self.tab_summaries();
+            self.update_tooltip(tab_bar_tooltip(next_tab_hover, &summaries));
+        } else if next_cmd_hover != CommandBarHit::None {
+            self.update_tooltip(command_bar_tooltip(next_cmd_hover).map(str::to_owned));
+        } else {
+            self.update_tooltip(None);
+        }
+
+        if changed {
+            self.invalidate();
+        }
+    }
+
+    pub(crate) fn handle_mouse_leave(&mut self) {
+        self.hover_tracking = false;
+        let changed = self.tab_bar.hover != TabHit::None
+            || self.tab_bar.pressed != TabHit::None
+            || self.command_bar.hover != CommandBarHit::None
+            || self.command_bar.pressed != CommandBarHit::None
+            || self.outline_bar.hovered_line.is_some();
+        self.tab_bar.hover = TabHit::None;
+        self.tab_bar.pressed = TabHit::None;
+        self.command_bar.hover = CommandBarHit::None;
+        self.command_bar.pressed = CommandBarHit::None;
+        self.outline_bar.hovered_line = None;
+        self.update_tooltip(None);
+        if changed {
+            self.invalidate();
+        }
+    }
+
+    pub(crate) fn handle_set_cursor(&self, lparam: LPARAM) -> bool {
+        let hit_test = (lparam & 0xFFFF) as u32;
+        if hit_test != HTCLIENT {
+            return false;
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            if GetCursorPos(&mut pt) == 0 {
+                return false;
+            }
+            ScreenToClient(self.hwnd, &mut pt);
+        }
+        let over_chrome = self.tab_bar.hover != TabHit::None
+            || self.command_bar.hover != CommandBarHit::None
+            || self.outline_bar.hovered_line.is_some()
+            || self.tab().reader.hit_test(pt.x, pt.y).is_some();
+        if over_chrome {
+            unsafe {
+                let hand = LoadCursorW(std::ptr::null_mut(), IDC_HAND);
+                SetCursor(hand);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn handle_mouse_down(&mut self, x: i32, y: i32) {
         self.status_notice = None;
-        let cr = self.client_rect();
-        let tab_rect = RECT {
-            left: cr.left,
-            top: cr.top,
-            right: cr.right,
-            bottom: TAB_BAR_HEIGHT,
-        };
-        match hit_test_tab_bar(tab_rect, self.tabs.len(), x, y) {
-            TabHit::ToggleOutline => {
-                self.toggle_outline();
-                return;
+        let tab_r = self.tab_bar_rect();
+        let tab_hit = hit_test_tab_bar(
+            tab_r,
+            self.tabs.len(),
+            self.tab_bar.scroll_offset,
+            &self.metrics,
+            x,
+            y,
+        );
+        if tab_hit != TabHit::None {
+            self.tab_bar.pressed = tab_hit;
+            self.invalidate();
+            return;
+        }
+        let cmd_r = self.command_bar_rect();
+        let cmd_hit = hit_test_command_bar(cmd_r, &self.metrics, x, y);
+        if cmd_hit != CommandBarHit::None {
+            self.command_bar.pressed = cmd_hit;
+            self.invalidate();
+            // Open native popup menu immediately on press for snappy Fluent feel
+            if let CommandBarHit::Menu(which) = cmd_hit {
+                self.refresh_menus();
+                let anchor = menu_anchor_screen_point(self.hwnd, cmd_r, &self.metrics, which);
+                let hmenu = self.popup_menus.for_command_menu(which);
+                show_popup_menu(self.hwnd, hmenu, anchor);
+                self.command_bar.pressed = CommandBarHit::None;
+                self.invalidate();
             }
-            TabHit::CopyRichText => {
-                self.copy_rich_text();
-                return;
-            }
-            TabHit::SelectTab(i) => {
-                self.select_tab(i);
-                return;
-            }
-            TabHit::CloseTab(i) => {
-                self.close_tab(i);
-                return;
-            }
-            TabHit::NewTab => {
-                self.new_tab();
-                return;
-            }
-            TabHit::SetMode(m) => {
-                self.set_reader_mode(m);
-                return;
-            }
-            TabHit::None => {}
+            return;
         }
 
         if let Some(line) = self.outline_bar.hit_test(x, y) {
@@ -211,6 +322,56 @@ impl AppState {
                     }
                 }
             }
+        }
+    }
+
+    pub(crate) fn handle_mouse_up(&mut self, x: i32, y: i32) {
+        let prev_tab = self.tab_bar.pressed;
+        let prev_cmd = self.command_bar.pressed;
+        self.tab_bar.pressed = TabHit::None;
+        self.command_bar.pressed = CommandBarHit::None;
+
+        if prev_tab != TabHit::None {
+            let tab_r = self.tab_bar_rect();
+            let hit = hit_test_tab_bar(
+                tab_r,
+                self.tabs.len(),
+                self.tab_bar.scroll_offset,
+                &self.metrics,
+                x,
+                y,
+            );
+            if hit == prev_tab {
+                match hit {
+                    TabHit::ToggleOutline => self.toggle_outline(),
+                    TabHit::CopyRichText => self.copy_rich_text(),
+                    TabHit::ScrollLeft => {
+                        let count = self.tabs.len();
+                        self.tab_bar.scroll_by(-1, count);
+                    }
+                    TabHit::ScrollRight => {
+                        let count = self.tabs.len();
+                        self.tab_bar.scroll_by(1, count);
+                    }
+                    TabHit::SelectTab(i) => self.select_tab(i),
+                    TabHit::CloseTab(i) => {
+                        self.close_tab(i);
+                    }
+                    TabHit::NewTab => self.new_tab(),
+                    TabHit::SetMode(m) => self.set_reader_mode(m),
+                    TabHit::None => {}
+                }
+            }
+            self.invalidate();
+            return;
+        }
+
+        if prev_cmd == CommandBarHit::Settings {
+            let cmd_r = self.command_bar_rect();
+            if hit_test_command_bar(cmd_r, &self.metrics, x, y) == CommandBarHit::Settings {
+                self.handle_command(IDM_EDIT_SETTINGS, 0);
+            }
+            self.invalidate();
         }
     }
 }

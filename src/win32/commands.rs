@@ -25,10 +25,11 @@ use notezero::core::encoding::{
 };
 use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, export_html, format_cf_html, parse_document, Document,
+    clean_llm_paste, detect_format, export_html_with_palette, format_cf_html_with_palette,
+    parse_document, Document,
 };
 use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
-use notezero::core::settings::{ReaderMode, ThemeMode};
+use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD};
@@ -46,11 +47,11 @@ use crate::win32::{
     IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
     IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB, IDM_FILE_EXIT,
     IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_SAVE,
-    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
-    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
-    IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
-    IDM_VIEW_ZOOM_RESET,
+    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
+    IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
+    IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 
 const CF_UNICODETEXT: u32 = 13;
@@ -236,10 +237,10 @@ impl AppState {
                 self.sync_from_editor();
                 let default_name = format!("{}.html", self.tab().title);
                 if let Some(out_path) = save_file_dialog(self.hwnd, &default_name, true) {
-                    let dark = self.palette.dark;
+                    let semantic = self.palette.semantic;
                     let title = self.tab().title.clone();
                     let doc = self.tab_mut().ensure_doc();
-                    let html = export_html(doc, &title, dark);
+                    let html = export_html_with_palette(doc, &title, &semantic);
                     if let Err(err) = atomic_write_file(&out_path, html.as_bytes()) {
                         show_info(self.hwnd, "Export Failed", &err);
                     }
@@ -355,9 +356,12 @@ impl AppState {
                 }
             }
             IDM_EDIT_FONT => {
-                if let Some((name, pt)) =
-                    choose_font_dialog(self.hwnd, &self.settings.font_name, self.settings.font_size)
-                {
+                if let Some((name, pt)) = choose_font_dialog(
+                    self.hwnd,
+                    &self.settings.font_name,
+                    self.settings.font_size,
+                    self.window_dpi(),
+                ) {
                     self.settings.font_name = name;
                     self.settings.font_size = pt;
                     self.rebuild_fonts_and_brushes();
@@ -413,6 +417,9 @@ impl AppState {
             IDM_VIEW_THEME_SYSTEM => self.apply_theme(ThemeMode::System),
             IDM_VIEW_THEME_LIGHT => self.apply_theme(ThemeMode::Light),
             IDM_VIEW_THEME_DARK => self.apply_theme(ThemeMode::Dark),
+            IDM_VIEW_THEME_PAPER => self.apply_theme(ThemeMode::Paper),
+            IDM_VIEW_ACCENT_SYSTEM => self.apply_accent_mode(AccentMode::System),
+            IDM_VIEW_ACCENT_PRESET => self.apply_accent_mode(AccentMode::Preset),
             IDM_VIEW_OUTLINE => self.toggle_outline(),
             IDM_VIEW_NEXT_TAB => {
                 let next = (self.active + 1) % self.tabs.len();
@@ -454,11 +461,11 @@ impl AppState {
 
     pub(crate) fn copy_rich_text(&mut self) {
         self.sync_from_editor();
-        let dark = self.palette.dark;
+        let semantic = self.palette.semantic;
         let plain = self.tab().text.clone();
         let cf_html = {
             let doc = self.tab_mut().ensure_doc();
-            format_cf_html(doc, dark)
+            format_cf_html_with_palette(doc, &semantic)
         };
         if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
             self.status_notice = Some(StatusNotice::info("Copied rich text"));

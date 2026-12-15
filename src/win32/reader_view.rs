@@ -1,44 +1,48 @@
 //! Double-buffered ClearType GDI native reader for NoteZero's `Document` AST.
-//! Features responsive centered column (320px–780px), char-boundary wrapping, H1–H6,
-//! inline styles, code pills, fenced code cards, callout alerts, nested blockquotes,
-//! clickable task checkboxes, aligned striped tables, CVE-2026-20841-guarded clickable
-//! links, Find-in-page highlights, scroll, zoom, and copy support.
+//! Fully DPI-scaled via `LayoutMetrics`, cached `ReaderFonts`, O(log L) binary-search prefix
+//! wrapping, overflow ellipsis on code/diff/badge blocks, 18dp visual / 32dp hit checkboxes,
+//! and muted centered empty-document state.
 
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx,
-    RoundRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    RoundRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC,
+    HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::reader_state::{split_tokens, HitRegion};
 pub use crate::win32::reader_state::{ReaderHit, ReaderViewState};
 use crate::win32::theme::{Palette, ReaderFonts};
 use crate::win32::to_wide;
+use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::reader::{
-    spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document,
+    AlertKind, Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document,
 };
 use notezero::core::security::is_safe_link;
 
-struct PaintCtx<'a> {
-    dc: HDC,
-    palette: &'a Palette,
-    fonts: &'a ReaderFonts,
-    find_query: &'a str,
-    origin_x: i32,
-    origin_y: i32,
-    scroll_y: i32,
-    view_h: i32,
-    hits: &'a mut Vec<HitRegion>,
-    anchors: &'a mut Vec<(usize, i32)>,
-    line_h: i32,
-    is_structured_config: bool,
-    dry_run: bool,
+const GLYPH_CHECKMARK: &str = "\u{E73E}";
+
+pub(crate) struct PaintCtx<'a> {
+    pub(crate) dc: HDC,
+    pub(crate) palette: &'a Palette,
+    pub(crate) fonts: &'a ReaderFonts,
+    pub(crate) metrics: &'a LayoutMetrics,
+    pub(crate) dpi: u32,
+    pub(crate) find_query: &'a str,
+    pub(crate) origin_x: i32,
+    pub(crate) origin_y: i32,
+    pub(crate) scroll_y: i32,
+    pub(crate) view_h: i32,
+    pub(crate) hits: &'a mut Vec<HitRegion>,
+    pub(crate) anchors: &'a mut Vec<(usize, i32)>,
+    pub(crate) line_h: i32,
+    pub(crate) is_structured_config: bool,
+    pub(crate) dry_run: bool,
 }
 
 impl<'a> PaintCtx<'a> {
-    fn measure(&self, text: &str, font: HFONT) -> (i32, i32) {
+    pub(crate) fn measure(&self, text: &str, font: HFONT) -> (i32, i32) {
         let w: Vec<u16> = text.encode_utf16().collect();
         if w.is_empty() {
             return (0, self.line_h);
@@ -52,12 +56,13 @@ impl<'a> PaintCtx<'a> {
         (sz.cx, sz.cy.max(self.line_h))
     }
 
-    fn draw_text_at(&self, x: i32, y_doc: i32, text: &str, font: HFONT, color: u32) {
+    pub(crate) fn draw_text_at(&self, x: i32, y_doc: i32, text: &str, font: HFONT, color: u32) {
         if self.dry_run {
             return;
         }
         let sy = y_doc - self.scroll_y;
-        if sy + 64 < 0 || sy > self.view_h + 32 {
+        let cull = scale_dp(64, self.dpi);
+        if sy + cull < 0 || sy > self.view_h + cull / 2 {
             return;
         }
         let w: Vec<u16> = text.encode_utf16().collect();
@@ -81,7 +86,14 @@ impl<'a> PaintCtx<'a> {
         }
     }
 
-    fn fill_box(&self, left: i32, top_doc: i32, right: i32, bottom_doc: i32, color: u32) {
+    pub(crate) fn fill_box(
+        &self,
+        left: i32,
+        top_doc: i32,
+        right: i32,
+        bottom_doc: i32,
+        color: u32,
+    ) {
         if self.dry_run {
             return;
         }
@@ -103,7 +115,15 @@ impl<'a> PaintCtx<'a> {
         }
     }
 
-    fn draw_round_card(&self, left: i32, top_doc: i32, right: i32, bottom_doc: i32, fill: u32) {
+    pub(crate) fn draw_round_card(
+        &self,
+        left: i32,
+        top_doc: i32,
+        right: i32,
+        bottom_doc: i32,
+        fill: u32,
+        stroke: u32,
+    ) {
         if self.dry_run {
             return;
         }
@@ -112,12 +132,13 @@ impl<'a> PaintCtx<'a> {
         if sb < 0 || st > self.view_h {
             return;
         }
+        let rad = scale_dp(8, self.dpi);
         unsafe {
-            let pen = CreatePen(PS_SOLID, 1, self.palette.border);
+            let pen = CreatePen(PS_SOLID, 1, stroke);
             let brush = CreateSolidBrush(fill);
             let old_p = SelectObject(self.dc, pen);
             let old_b = SelectObject(self.dc, brush);
-            RoundRect(self.dc, left, st, right, sb, 8, 8);
+            RoundRect(self.dc, left, st, right, sb, rad, rad);
             SelectObject(self.dc, old_p);
             SelectObject(self.dc, old_b);
             DeleteObject(pen);
@@ -152,8 +173,20 @@ impl<'a> PaintCtx<'a> {
         });
     }
 
-    /// Renders wrapped spans inside `[left, left + max_w]` with char-boundary fallback for
-    /// long unbroken tokens and Find-in-page highlight pills. Returns the new `y_doc`.
+    /// Truncates `text` to fit within `max_px`, appending `…` if overflowed (Break-UI #4 & #5).
+    fn clip_with_ellipsis(&self, text: &str, font: HFONT, max_px: i32) -> String {
+        let (full_w, _) = self.measure(text, font);
+        if full_w <= max_px {
+            return text.to_owned();
+        }
+        let (ell_w, _) = self.measure("…", font);
+        let budget = (max_px - ell_w).max(scale_dp(12, self.dpi));
+        let prefix = fit_prefix_chars(self, text, font, budget);
+        format!("{prefix}…")
+    }
+
+    /// Renders wrapped spans inside `[left, left + max_w]` with O(log L) char-boundary fallback
+    /// and Find-in-page highlight pills. Returns the new `y_doc`.
     fn render_spans(
         &mut self,
         spans: &[DocSpan],
@@ -163,10 +196,12 @@ impl<'a> PaintCtx<'a> {
         override_font: Option<HFONT>,
         base_color: u32,
     ) -> i32 {
-        let max_w = max_w.max(60);
+        let max_w = max_w.max(scale_dp(60, self.dpi));
         let mut x = left;
         let mut row_h = self.line_h;
         let query_lower = self.find_query.to_ascii_lowercase();
+        let line_gap = scale_dp(2, self.dpi);
+        let code_pad = scale_dp(6, self.dpi);
 
         for span in spans {
             let font = override_font.unwrap_or_else(|| self.fonts.for_span(span));
@@ -179,20 +214,19 @@ impl<'a> PaintCtx<'a> {
             for part in split_tokens(&span.text) {
                 if part == "\n" {
                     x = left;
-                    y_doc += row_h + 2;
+                    y_doc += row_h + line_gap;
                     continue;
                 }
-                let pad = if span.style.code { 6 } else { 0 };
+                let pad = if span.style.code { code_pad } else { 0 };
                 let mut slice = part;
                 while !slice.is_empty() {
                     let (tw, th) = self.measure(slice, font);
                     row_h = row_h.max(th);
                     if x > left && x + tw + pad > left + max_w {
                         x = left;
-                        y_doc += row_h + 2;
+                        y_doc += row_h + line_gap;
                     }
-                    // Char-boundary wrap if a single token exceeds max_w
-                    let avail = (left + max_w - x - pad).max(24);
+                    let avail = (left + max_w - x - pad).max(scale_dp(24, self.dpi));
                     let chunk = if tw > avail {
                         fit_prefix_chars(self, slice, font, avail)
                     } else {
@@ -201,7 +235,6 @@ impl<'a> PaintCtx<'a> {
                     let (cw, ch) = self.measure(chunk, font);
                     row_h = row_h.max(ch);
 
-                    // Find-in-page highlight
                     if !query_lower.is_empty() && chunk.to_ascii_lowercase().contains(&query_lower)
                     {
                         self.fill_box(
@@ -233,15 +266,16 @@ impl<'a> PaintCtx<'a> {
                     slice = &slice[chunk.len()..];
                     if !slice.is_empty() {
                         x = left;
-                        y_doc += row_h + 2;
+                        y_doc += row_h + line_gap;
                     }
                 }
             }
         }
-        y_doc + row_h + 4
+        y_doc + row_h + scale_dp(4, self.dpi)
     }
 
     fn render_blocks(&mut self, blocks: &[DocBlock], left: i32, mut y: i32, max_w: i32) -> i32 {
+        let dpi = self.dpi;
         for block in blocks {
             match block {
                 DocBlock::Heading {
@@ -250,7 +284,7 @@ impl<'a> PaintCtx<'a> {
                     spans,
                 } => {
                     let font = self.fonts.for_heading(*level);
-                    y += if *level <= 2 { 10 } else { 6 };
+                    y += scale_dp(if *level <= 2 { 10 } else { 6 }, dpi);
                     if !self.dry_run {
                         self.anchors.push((*source_line, y));
                     }
@@ -264,60 +298,75 @@ impl<'a> PaintCtx<'a> {
                     );
                     if *level <= 2 {
                         self.fill_box(left, y, left + max_w, y + 1, self.palette.border);
-                        y += 8;
+                        y += scale_dp(8, dpi);
                     } else {
-                        y += 4;
+                        y += scale_dp(4, dpi);
                     }
                 }
                 DocBlock::Paragraph { spans, .. } => {
                     y = self.render_spans(spans, left, y, max_w, None, self.palette.text_primary);
-                    y += 8;
+                    y += scale_dp(8, dpi);
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
                     let top = y;
-                    let header_h = if lang.is_empty() { 8 } else { 24 };
+                    let header_h = scale_dp(if lang.is_empty() { 8 } else { 24 }, dpi);
                     let code_lines: Vec<&str> = code.lines().collect();
                     let line_count = code_lines.len().max(1) as i32;
-                    let code_h = (self.line_h - 1).max(15);
-                    let box_h = header_h + line_count * code_h + 14;
+                    let code_h = (self.line_h - scale_dp(1, dpi)).max(scale_dp(15, dpi));
+                    let box_h = header_h + line_count * code_h + scale_dp(14, dpi);
+                    let pad = scale_dp(12, dpi);
                     self.draw_round_card(
                         left,
                         top,
                         left + max_w,
                         top + box_h,
                         self.palette.code_bg,
+                        self.palette.border,
                     );
                     if !lang.is_empty() {
                         self.draw_text_at(
-                            left + 12,
-                            top + 5,
+                            left + pad,
+                            top + scale_dp(5, dpi),
                             lang,
                             self.fonts.small,
                             self.palette.text_muted,
                         );
                     }
-                    let mut cy = top + header_h + 4;
+                    let mut cy = top + header_h + scale_dp(4, dpi);
+                    let code_w = (max_w - pad * 2).max(scale_dp(40, dpi));
                     for (lidx, line) in code_lines.iter().enumerate() {
                         if self.is_structured_config && !self.dry_run {
                             self.anchors.push((lidx + 1, cy));
                         }
-                        let clipped = fit_prefix_chars(self, line, self.fonts.code, max_w - 24);
+                        let clipped = self.clip_with_ellipsis(line, self.fonts.code, code_w);
                         self.draw_text_at(
-                            left + 12,
+                            left + pad,
                             cy,
-                            clipped,
+                            &clipped,
                             self.fonts.code,
                             self.palette.text_primary,
                         );
                         cy += code_h;
                     }
-                    y = top + box_h + 10;
+                    y = top + box_h + scale_dp(10, dpi);
                 }
                 DocBlock::BlockQuote { blocks: inner, .. } => {
                     let top = y;
-                    let end_y = self.render_blocks(inner, left + 18, y + 2, (max_w - 18).max(80));
-                    self.fill_box(left + 4, top, left + 8, end_y - 4, self.palette.border);
-                    y = end_y + 4;
+                    let indent = scale_dp(18, dpi);
+                    let end_y = self.render_blocks(
+                        inner,
+                        left + indent,
+                        y + scale_dp(2, dpi),
+                        (max_w - indent).max(scale_dp(80, dpi)),
+                    );
+                    self.fill_box(
+                        left + scale_dp(4, dpi),
+                        top,
+                        left + scale_dp(8, dpi),
+                        end_y - scale_dp(4, dpi),
+                        self.palette.border,
+                    );
+                    y = end_y + scale_dp(4, dpi);
                 }
                 DocBlock::Alert {
                     kind,
@@ -332,56 +381,98 @@ impl<'a> PaintCtx<'a> {
                         AlertKind::Caution => self.palette.alert_caution,
                     };
                     let top = y;
-                    let inner_top = top + self.line_h + 12;
-                    let inner_w = (max_w - 26).max(80);
+                    let pad = scale_dp(16, dpi);
+                    let inner_top = top + self.line_h + scale_dp(12, dpi);
+                    let inner_w = (max_w - scale_dp(26, dpi)).max(scale_dp(80, dpi));
                     let was_dry = self.dry_run;
                     self.dry_run = true;
-                    let measured_end = self.render_blocks(inner, left + 16, inner_top, inner_w);
+                    let measured_end = self.render_blocks(inner, left + pad, inner_top, inner_w);
                     self.dry_run = was_dry;
-                    let card_bottom = (measured_end + 6).max(inner_top + self.line_h + 8);
+                    let card_bottom = (measured_end + scale_dp(6, dpi))
+                        .max(inner_top + self.line_h + scale_dp(8, dpi));
                     self.draw_round_card(
                         left,
                         top,
                         left + max_w,
                         card_bottom,
                         self.palette.callout_bg,
+                        self.palette.border,
                     );
-                    self.draw_text_at(left + 16, top + 8, kind.label(), self.fonts.bold, accent);
-                    let _ = self.render_blocks(inner, left + 16, inner_top, inner_w);
-                    self.fill_box(left, top + 2, left + 4, card_bottom - 2, accent);
-                    y = card_bottom + 10;
+                    self.draw_text_at(
+                        left + pad,
+                        top + scale_dp(8, dpi),
+                        kind.label(),
+                        self.fonts.bold,
+                        accent,
+                    );
+                    let _ = self.render_blocks(inner, left + pad, inner_top, inner_w);
+                    self.fill_box(
+                        left,
+                        top + scale_dp(2, dpi),
+                        left + scale_dp(4, dpi),
+                        card_bottom - scale_dp(2, dpi),
+                        accent,
+                    );
+                    y = card_bottom + scale_dp(10, dpi);
                 }
                 DocBlock::List { items } => {
+                    let indent_step = scale_dp(18, dpi);
+                    let cb_vis = self.metrics.checkbox_visual;
+                    let cb_hit = self.metrics.checkbox_hit;
+                    let text_off = (cb_vis + scale_dp(8, dpi)).max(scale_dp(24, dpi));
                     for item in items {
-                        let indent = i32::from(item.depth.min(6)) * 18;
+                        let indent = i32::from(item.depth.min(6)) * indent_step;
                         let ix = left + indent;
                         if let Some(checked) = item.task {
-                            let box_top = y + 3;
+                            let box_top = y + ((self.line_h - cb_vis) / 2).max(1);
+                            let fill = if checked {
+                                self.palette.accent
+                            } else {
+                                self.palette.window_bg
+                            };
+                            let stroke = if checked {
+                                self.palette.accent
+                            } else {
+                                self.palette.control_stroke
+                            };
                             self.draw_round_card(
                                 ix,
                                 box_top,
-                                ix + 15,
-                                box_top + 15,
-                                if checked {
-                                    self.palette.accent
-                                } else {
-                                    self.palette.window_bg
-                                },
+                                ix + cb_vis,
+                                box_top + cb_vis,
+                                fill,
+                                stroke,
                             );
-                            if checked {
-                                self.draw_text_at(
-                                    ix + 3,
-                                    box_top - 1,
-                                    "✓",
-                                    self.fonts.small,
-                                    self.palette.accent_fg,
-                                );
+                            if checked && !self.dry_run {
+                                let sy = box_top - self.scroll_y;
+                                if sy + cb_vis >= 0 && sy <= self.view_h {
+                                    let mut cr = RECT {
+                                        left: ix,
+                                        top: sy,
+                                        right: ix + cb_vis,
+                                        bottom: sy + cb_vis,
+                                    };
+                                    let gw = to_wide(GLYPH_CHECKMARK);
+                                    unsafe {
+                                        let old_f = SelectObject(self.dc, self.fonts.icon);
+                                        SetTextColor(self.dc, self.palette.accent_fg);
+                                        DrawTextW(
+                                            self.dc,
+                                            gw.as_ptr(),
+                                            -1,
+                                            &mut cr,
+                                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                                        );
+                                        SelectObject(self.dc, old_f);
+                                    }
+                                }
                             }
+                            let hit_pad = ((cb_hit - cb_vis) / 2).max(2);
                             self.push_hit(
-                                ix - 2,
-                                box_top - 2,
-                                ix + 18,
-                                box_top + 18,
+                                ix - hit_pad,
+                                box_top - hit_pad,
+                                ix + cb_vis + hit_pad,
+                                box_top + cb_vis + hit_pad,
                                 ReaderHit::TaskCheckbox(item.source_line),
                             );
                         } else {
@@ -391,7 +482,7 @@ impl<'a> PaintCtx<'a> {
                                 "•".to_owned()
                             };
                             self.draw_text_at(
-                                ix + 2,
+                                ix + scale_dp(2, dpi),
                                 y,
                                 &marker,
                                 self.fonts.bold,
@@ -405,14 +496,14 @@ impl<'a> PaintCtx<'a> {
                         };
                         y = self.render_spans(
                             &item.spans,
-                            ix + 22,
+                            ix + text_off,
                             y,
-                            (max_w - indent - 22).max(80),
+                            (max_w - indent - text_off).max(scale_dp(80, dpi)),
                             None,
                             item_color,
                         );
                     }
-                    y += 8;
+                    y += scale_dp(8, dpi);
                 }
                 DocBlock::Table {
                     headers,
@@ -421,11 +512,17 @@ impl<'a> PaintCtx<'a> {
                     ..
                 } => {
                     y = self.render_table(headers, alignments, rows, left, y, max_w);
-                    y += 12;
+                    y += scale_dp(12, dpi);
                 }
                 DocBlock::ThematicBreak => {
-                    self.fill_box(left, y + 6, left + max_w, y + 8, self.palette.border);
-                    y += 18;
+                    self.fill_box(
+                        left,
+                        y + scale_dp(6, dpi),
+                        left + max_w,
+                        y + scale_dp(8, dpi),
+                        self.palette.border,
+                    );
+                    y += scale_dp(18, dpi);
                 }
                 DocBlock::Frontmatter { entries } => {
                     let headers = vec![
@@ -438,25 +535,30 @@ impl<'a> PaintCtx<'a> {
                         .map(|(k, v)| vec![vec![DocSpan::plain(k)], vec![DocSpan::plain(v)]])
                         .collect();
                     y = self.render_table(&headers, &aligns, &rows, left, y, max_w);
-                    y += 10;
+                    y += scale_dp(10, dpi);
                 }
                 DocBlock::Badge { label, ok, detail } => {
-                    let badge_text = format!("{label} — {detail}");
+                    let raw = format!("{label} — {detail}");
+                    let pad_x = scale_dp(10, dpi);
+                    let pad_y = scale_dp(4, dpi);
+                    let text_budget = (max_w - pad_x * 2).max(scale_dp(40, dpi));
+                    let badge_text = self.clip_with_ellipsis(&raw, self.fonts.small, text_budget);
                     let (bw, bh) = self.measure(&badge_text, self.fonts.small);
                     self.draw_round_card(
                         left,
                         y,
-                        (left + bw + 20).min(left + max_w),
-                        y + bh + 8,
+                        (left + bw + pad_x * 2).min(left + max_w),
+                        y + bh + pad_y * 2,
                         self.palette.surface_bg,
+                        self.palette.border,
                     );
                     let fg = if *ok {
                         self.palette.alert_tip
                     } else {
                         self.palette.alert_caution
                     };
-                    self.draw_text_at(left + 10, y + 4, &badge_text, self.fonts.small, fg);
-                    y += bh + 16;
+                    self.draw_text_at(left + pad_x, y + pad_y, &badge_text, self.fonts.small, fg);
+                    y += bh + scale_dp(16, dpi);
                 }
                 DocBlock::LogLine { level, text, .. } => {
                     let fg = match level.as_str() {
@@ -466,8 +568,8 @@ impl<'a> PaintCtx<'a> {
                         "DEBUG" => self.palette.text_muted,
                         _ => self.palette.text_primary,
                     };
-                    let clipped = fit_prefix_chars(self, text, self.fonts.code, max_w);
-                    self.draw_text_at(left, y, clipped, self.fonts.code, fg);
+                    let clipped = self.clip_with_ellipsis(text, self.fonts.code, max_w);
+                    self.draw_text_at(left, y, &clipped, self.fonts.code, fg);
                     y += self.line_h;
                 }
                 DocBlock::DiffLine {
@@ -492,242 +594,26 @@ impl<'a> PaintCtx<'a> {
                     if let Some(bg_c) = bg {
                         self.fill_box(left, y, left + max_w, y + self.line_h, bg_c);
                     }
-                    let clipped = fit_prefix_chars(self, text, self.fonts.code, max_w - 8);
-                    self.draw_text_at(left + 4, y, clipped, self.fonts.code, fg);
+                    let pad = scale_dp(4, dpi);
+                    let clipped = self.clip_with_ellipsis(
+                        text,
+                        self.fonts.code,
+                        (max_w - pad * 2).max(scale_dp(40, dpi)),
+                    );
+                    self.draw_text_at(left + pad, y, &clipped, self.fonts.code, fg);
                     y += self.line_h;
                 }
             }
         }
         y
     }
-
-    fn compute_table_col_widths(
-        &self,
-        headers: &[Vec<DocSpan>],
-        rows: &[Vec<Vec<DocSpan>>],
-        max_w: i32,
-    ) -> Vec<i32> {
-        let cols = headers.len().max(1);
-        let cell_pad = 18;
-        let min_floor = (max_w / cols as i32).clamp(36, 56);
-        let mut desired = vec![min_floor; cols];
-        for (c, cell) in headers.iter().enumerate().take(cols) {
-            let txt = spans_plain_text(cell);
-            let (tw, _) = self.measure(&txt, self.fonts.bold);
-            desired[c] = desired[c].max(tw + cell_pad);
-        }
-        for row in rows.iter().take(64) {
-            for (c, cell) in row.iter().enumerate().take(cols) {
-                let txt = spans_plain_text(cell);
-                let (tw, _) = self.measure(&txt, self.fonts.body);
-                desired[c] = desired[c].max(tw + cell_pad);
-            }
-        }
-        let total: i32 = desired.iter().sum();
-        if total <= max_w {
-            let extra = max_w - total;
-            let mut widths = desired;
-            let mut used = 0i32;
-            for (i, w) in widths.iter_mut().enumerate() {
-                if i + 1 == cols {
-                    *w += extra - used;
-                } else {
-                    let add = ((extra as i64 * *w as i64) / total.max(1) as i64) as i32;
-                    *w += add;
-                    used += add;
-                }
-            }
-            return widths;
-        }
-        // Shrink proportionally from columns above `min_floor` so short columns never truncate.
-        let excess = total - max_w;
-        let shrinkable: i32 = desired.iter().map(|&w| (w - min_floor).max(0)).sum();
-        let mut widths = desired;
-        if shrinkable > 0 {
-            let mut shrunk = 0i32;
-            for w in &mut widths {
-                let room = (*w - min_floor).max(0);
-                if room > 0 {
-                    let cut =
-                        (((excess as i64 * room as i64) / shrinkable as i64) as i32).min(room);
-                    *w -= cut;
-                    shrunk += cut;
-                }
-            }
-            let mut rem = excess - shrunk;
-            while rem > 0 {
-                if let Some(widest) = widths.iter_mut().filter(|w| **w > min_floor).max() {
-                    *widest -= 1;
-                    rem -= 1;
-                } else {
-                    break;
-                }
-            }
-        }
-        widths
-    }
-
-    fn render_table(
-        &self,
-        headers: &[Vec<DocSpan>],
-        alignments: &[Align],
-        rows: &[Vec<Vec<DocSpan>>],
-        left: i32,
-        mut y: i32,
-        max_w: i32,
-    ) -> i32 {
-        let cols = headers.len().max(1);
-        let col_widths = self.compute_table_col_widths(headers, rows, max_w);
-        let mut col_x = Vec::with_capacity(cols);
-        let mut cx = left;
-        for &w in &col_widths {
-            col_x.push(cx);
-            cx += w;
-        }
-        let table_right = cx.max(left + max_w);
-        let row_h = self.line_h + 10;
-
-        // Header row
-        self.fill_box(left, y, table_right, y + row_h, self.palette.surface_bg);
-        for (c, cell) in headers.iter().enumerate().take(cols) {
-            let txt = spans_plain_text(cell);
-            let align = alignments.get(c).copied().unwrap_or(Align::Left);
-            self.draw_cell(
-                RECT {
-                    left: col_x[c],
-                    top: y,
-                    right: col_x[c] + col_widths[c],
-                    bottom: y + row_h,
-                },
-                &txt,
-                self.fonts.bold,
-                align,
-            );
-        }
-        self.fill_box(
-            left,
-            y + row_h - 1,
-            table_right,
-            y + row_h,
-            self.palette.border,
-        );
-        y += row_h;
-
-        // Body rows (striped)
-        for (r_idx, row) in rows.iter().enumerate() {
-            let sy = y - self.scroll_y;
-            if sy <= self.view_h && sy + row_h >= 0 {
-                if r_idx % 2 == 1 {
-                    self.fill_box(
-                        left,
-                        y,
-                        table_right,
-                        y + row_h,
-                        self.palette.table_stripe_bg,
-                    );
-                }
-                for (c, cell) in row.iter().enumerate().take(cols) {
-                    let txt = spans_plain_text(cell);
-                    let align = alignments.get(c).copied().unwrap_or(Align::Left);
-                    self.draw_cell(
-                        RECT {
-                            left: col_x[c],
-                            top: y,
-                            right: col_x[c] + col_widths[c],
-                            bottom: y + row_h,
-                        },
-                        &txt,
-                        self.fonts.body,
-                        align,
-                    );
-                }
-                self.fill_box(
-                    left,
-                    y + row_h - 1,
-                    table_right,
-                    y + row_h,
-                    self.palette.border,
-                );
-            }
-            y += row_h;
-        }
-        y
-    }
-
-    fn draw_cell(&self, cell_doc: RECT, text: &str, font: HFONT, align: Align) {
-        if self.dry_run {
-            return;
-        }
-        let sy = cell_doc.top - self.scroll_y;
-        let h = cell_doc.bottom - cell_doc.top;
-        if sy + h < 0 || sy > self.view_h {
-            return;
-        }
-        let mut r = RECT {
-            left: cell_doc.left + 6,
-            top: sy + 2,
-            right: (cell_doc.right - 6).max(cell_doc.left + 8),
-            bottom: sy + h - 2,
-        };
-        if let Some((pill_bg, pill_fg)) = self.palette.status_pill_colors(text) {
-            let (tw, _) = self.measure(text.trim(), self.fonts.small);
-            let pill_w = (tw + 14).min((r.right - r.left).max(24));
-            let pill_l = match align {
-                Align::Center => r.left + ((r.right - r.left) - pill_w) / 2,
-                Align::Right => r.right - pill_w,
-                Align::Left => r.left,
-            };
-            let mut pr = RECT {
-                left: pill_l,
-                top: sy + 4,
-                right: pill_l + pill_w,
-                bottom: sy + h - 4,
-            };
-            unsafe {
-                let pen = CreatePen(PS_SOLID, 1, pill_bg);
-                let brush = CreateSolidBrush(pill_bg);
-                let op = SelectObject(self.dc, pen);
-                let ob = SelectObject(self.dc, brush);
-                RoundRect(self.dc, pr.left, pr.top, pr.right, pr.bottom, 10, 10);
-                SelectObject(self.dc, op);
-                SelectObject(self.dc, ob);
-                DeleteObject(pen);
-                DeleteObject(brush);
-                let old_f = SelectObject(self.dc, self.fonts.small);
-                SetTextColor(self.dc, pill_fg);
-                let wtxt = to_wide(text.trim());
-                DrawTextW(
-                    self.dc,
-                    wtxt.as_ptr(),
-                    -1,
-                    &mut pr,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-                SelectObject(self.dc, old_f);
-            }
-            return;
-        }
-        let flags = match align {
-            Align::Center => DT_CENTER,
-            Align::Right => DT_RIGHT,
-            Align::Left => DT_LEFT,
-        } | DT_VCENTER
-            | DT_SINGLELINE
-            | DT_END_ELLIPSIS;
-        let tw = to_wide(text);
-        unsafe {
-            let old = SelectObject(self.dc, font);
-            SetTextColor(self.dc, self.palette.text_primary);
-            DrawTextW(self.dc, tw.as_ptr(), -1, &mut r, flags);
-            SelectObject(self.dc, old);
-        }
-    }
 }
 
 pub struct ReaderPaintOpts<'a> {
     pub zoom_percent: i32,
-    pub dpi: u32,
     pub find_query: &'a str,
+    pub fonts: &'a ReaderFonts,
+    pub metrics: &'a LayoutMetrics,
 }
 
 /// Paints the full `Document` into `rect` using double-buffered ClearType GDI.
@@ -741,6 +627,7 @@ pub fn paint_reader_view(
 ) {
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
+    let dpi = opts.metrics.dpi;
     let local_rect = RECT {
         left: 0,
         top: 0,
@@ -748,7 +635,6 @@ pub fn paint_reader_view(
         bottom: h,
     };
 
-    let fonts = ReaderFonts::create(opts.zoom_percent, opts.dpi);
     state.hits.clear();
     state.anchors.clear();
 
@@ -762,60 +648,90 @@ pub fn paint_reader_view(
         DeleteObject(bg_brush);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
-        let col_w = if w >= 352 {
-            (w - 32).clamp(320, 780)
+        let side_pad = opts.metrics.reader_side_pad;
+        let min_col = opts.metrics.reader_min_col_w;
+        let max_col = opts.metrics.reader_max_col_w;
+        let col_w = if w >= min_col + side_pad * 2 {
+            (w - side_pad * 2).clamp(min_col, max_col)
         } else {
-            (w - 16).max(120)
+            (w - scale_dp(16, dpi)).max(scale_dp(120, dpi))
         };
-        let col_left = ((w - col_w) / 2).max(8);
-        let dpi_scale = (opts.dpi.clamp(72, 384) as f32) / 96.0;
-        let base_line_h = ((20.0 * (opts.zoom_percent.clamp(25, 500) as f32 / 100.0) * dpi_scale)
+        let col_left = ((w - col_w) / 2).max(scale_dp(8, dpi));
+        let dpi_scale = (dpi.clamp(72, 384) as f32) / 96.0;
+        let base_line_h = ((22.0 * (opts.zoom_percent.clamp(25, 500) as f32 / 100.0) * dpi_scale)
             .round() as i32)
-            .max(14);
+            .max(scale_dp(14, dpi));
 
-        let mut ctx = PaintCtx {
-            dc: mem_dc,
-            palette,
-            fonts: &fonts,
-            find_query: opts.find_query,
-            origin_x: rect.left,
-            origin_y: rect.top,
-            scroll_y: state.scroll_y,
-            view_h: h,
-            hits: &mut state.hits,
-            anchors: &mut state.anchors,
-            line_h: base_line_h,
-            is_structured_config: matches!(
-                doc.format,
-                DocFormat::Json | DocFormat::Yaml | DocFormat::Toml
-            ),
-            dry_run: false,
-        };
+        if doc.blocks.is_empty() {
+            // Break-UI #15: Muted centered empty-state message for 0-byte files
+            let mut empty_r = RECT {
+                left: col_left,
+                top: (h / 3).max(scale_dp(24, dpi)),
+                right: col_left + col_w,
+                bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
+            };
+            let old_f = SelectObject(mem_dc, opts.fonts.body);
+            SetTextColor(mem_dc, palette.text_muted);
+            let msg = to_wide("Empty document — switch to Source or Split view to start writing");
+            DrawTextW(
+                mem_dc,
+                msg.as_ptr(),
+                -1,
+                &mut empty_r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            SelectObject(mem_dc, old_f);
+            state.content_height = h;
+        } else {
+            let mut ctx = PaintCtx {
+                dc: mem_dc,
+                palette,
+                fonts: opts.fonts,
+                metrics: opts.metrics,
+                dpi,
+                find_query: opts.find_query,
+                origin_x: rect.left,
+                origin_y: rect.top,
+                scroll_y: state.scroll_y,
+                view_h: h,
+                hits: &mut state.hits,
+                anchors: &mut state.anchors,
+                line_h: base_line_h,
+                is_structured_config: matches!(
+                    doc.format,
+                    DocFormat::Json | DocFormat::Yaml | DocFormat::Toml
+                ),
+                dry_run: false,
+            };
 
-        let end_y = ctx.render_blocks(&doc.blocks, col_left, 20, col_w);
-        state.content_height = end_y + 32;
+            let end_y = ctx.render_blocks(&doc.blocks, col_left, scale_dp(20, dpi), col_w);
+            state.content_height = end_y + scale_dp(32, dpi);
+        }
 
-        // Subtle scrollbar indicator on right edge
+        // Crisp `control_stroke` scrollbar indicator on right edge
         if state.content_height > h {
-            let track_h = h - 8;
+            let track_pad = scale_dp(4, dpi);
+            let track_h = (h - track_pad * 2).max(1);
+            let min_thumb = scale_dp(24, dpi) as f32;
             let thumb_h = ((h as f32 / state.content_height as f32) * track_h as f32)
                 .round()
-                .clamp(24.0, track_h as f32) as i32;
+                .clamp(min_thumb, track_h as f32) as i32;
             let max_s = (state.content_height - h).max(1);
-            let thumb_y =
-                4 + ((state.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
-            let sb_brush = CreateSolidBrush(palette.border);
+            let thumb_y = track_pad
+                + ((state.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;
+            let sb_w = scale_dp(6, dpi).max(4);
+            let sb_brush = CreateSolidBrush(palette.control_stroke);
             let sb_r = RECT {
-                left: w - 8,
+                left: w - scale_dp(2, dpi) - sb_w,
                 top: thumb_y,
-                right: w - 2,
+                right: w - scale_dp(2, dpi),
                 bottom: thumb_y + thumb_h,
             };
             FillRect(mem_dc, &sb_r, sb_brush);
             DeleteObject(sb_brush);
         }
 
-        // Left border separator when in Split view (harmless hairline if offset > 0)
+        // Left border separator when in Split view
         if rect.left > 0 {
             let pen = CreatePen(PS_SOLID, 1, palette.border);
             let old_p = SelectObject(mem_dc, pen);
@@ -832,21 +748,39 @@ pub fn paint_reader_view(
     }
 }
 
-fn fit_prefix_chars<'a>(ctx: &PaintCtx<'_>, text: &'a str, font: HFONT, max_px: i32) -> &'a str {
+/// O(log L) binary-search prefix fit on UTF-8 char boundaries (Break-UI #14).
+pub(crate) fn fit_prefix_chars<'a>(
+    ctx: &PaintCtx<'_>,
+    text: &'a str,
+    font: HFONT,
+    max_px: i32,
+) -> &'a str {
     if text.is_empty() {
         return text;
     }
-    let mut best_end = 0;
-    for (idx, ch) in text.char_indices() {
-        let next_end = idx + ch.len_utf8();
-        let (w, _) = ctx.measure(&text[..next_end], font);
-        if w > max_px && best_end > 0 {
-            return &text[..best_end];
-        }
-        best_end = next_end;
-        if w > max_px {
-            return &text[..best_end];
+    let (full_w, _) = ctx.measure(text, font);
+    if full_w <= max_px {
+        return text;
+    }
+    let mut ends: Vec<usize> = text.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    if ends.is_empty() {
+        return text;
+    }
+    let mut lo = 0usize;
+    let mut hi = ends.len();
+    let mut best = 1usize; // always advance at least 1 char to avoid infinite loop
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let end = ends[mid];
+        let (w, _) = ctx.measure(&text[..end], font);
+        if w <= max_px {
+            best = mid + 1;
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
     }
-    text
+    let idx = best.saturating_sub(1).min(ends.len() - 1);
+    let end = ends.swap_remove(idx);
+    &text[..end]
 }

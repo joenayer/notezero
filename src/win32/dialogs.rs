@@ -119,9 +119,11 @@ pub fn choose_font_dialog(
     hwnd: HWND,
     current_name: &str,
     current_pt: i32,
+    dpi: u32,
 ) -> Option<(String, i32)> {
+    let eff_dpi = if dpi == 0 { 96 } else { dpi } as i32;
     let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
-    lf.lfHeight = -((current_pt.clamp(8, 72) * 96) / 72);
+    lf.lfHeight = -((current_pt.clamp(8, 72) * eff_dpi) / 72);
     lf.lfWeight = 400;
     let face = to_wide(current_name);
     let copy_len = face.len().min(lf.lfFaceName.len());

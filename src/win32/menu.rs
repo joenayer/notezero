@@ -1,23 +1,25 @@
-//! Windows 11 Notepad menu bar, keyboard accelerators, and dark-mode owner-drawn
-//! responsive status bar.
+//! Popup menus for the Fluent 2 Command Bar, keyboard accelerators, and DPI-scaled
+//! dark-mode owner-drawn responsive status bar.
 
-use windows_sys::Win32::Foundation::{RECT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx,
-    SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
+    DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
+    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC,
+    PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_F3, VK_F5, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreateMenu, CreatePopupMenu, ACCEL, FALT,
-    FCONTROL, FSHIFT, FVIRTKEY, HACCEL, HMENU, MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED,
+    AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
+    TrackPopupMenuEx, ACCEL, FALT, FCONTROL, FSHIFT, FVIRTKEY, HACCEL, HMENU, MF_BYCOMMAND,
+    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_LEFTALIGN, TPM_LEFTBUTTON,
+    TPM_TOPALIGN,
 };
 
-use crate::win32::theme::Palette;
+use crate::win32::command_bar::CommandMenu;
+use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::{
     to_wide, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND,
     IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE,
@@ -25,16 +27,15 @@ use crate::win32::{
     IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE,
     IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_CLOSE_TAB,
     IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN,
-    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
-    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
-    IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
-    IDM_VIEW_ZOOM_RESET,
+    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
+    IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
+    IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
+use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::encoding::{Encoding, LineEnding, TextStats};
-use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
-
-pub const STATUS_BAR_HEIGHT: i32 = 26;
+use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
 
 fn add_item(menu: HMENU, id: usize, label: &str) {
     let w = to_wide(label);
@@ -49,115 +50,209 @@ fn add_sep(menu: HMENU) {
     }
 }
 
-/// Builds the full Windows 11 Notepad-compatible menu bar.
-pub fn build_menu_bar() -> HMENU {
-    unsafe {
-        let bar = CreateMenu();
+/// Owned set of native popup menus opened from the owner-drawn Fluent 2 Command Bar.
+pub struct PopupMenus {
+    pub file: HMENU,
+    pub edit: HMENU,
+    pub view: HMENU,
+    pub encoding: HMENU,
+    pub help: HMENU,
+}
 
-        let file_menu = CreatePopupMenu();
-        add_item(file_menu, IDM_FILE_NEW_TAB, "New &tab\tCtrl+N");
-        add_item(file_menu, IDM_FILE_NEW_WINDOW, "New &window\tCtrl+Shift+N");
-        add_item(file_menu, IDM_FILE_OPEN, "&Open...\tCtrl+O");
-        add_item(file_menu, IDM_FILE_SAVE, "&Save\tCtrl+S");
-        add_item(file_menu, IDM_FILE_SAVE_AS, "Save &as...\tCtrl+Shift+S");
-        add_item(file_menu, IDM_FILE_SAVE_ALL, "Save a&ll\tCtrl+Alt+S");
-        add_sep(file_menu);
-        add_item(file_menu, IDM_FILE_EXPORT_HTML, "&Export HTML...\tCtrl+E");
-        add_sep(file_menu);
-        add_item(file_menu, IDM_FILE_CLOSE_TAB, "&Close tab\tCtrl+W");
-        add_item(file_menu, IDM_FILE_EXIT, "E&xit");
+impl PopupMenus {
+    pub fn build() -> Self {
+        unsafe {
+            let file = CreatePopupMenu();
+            add_item(file, IDM_FILE_NEW_TAB, "New &tab\tCtrl+N");
+            add_item(file, IDM_FILE_NEW_WINDOW, "New &window\tCtrl+Shift+N");
+            add_item(file, IDM_FILE_OPEN, "&Open...\tCtrl+O");
+            add_item(file, IDM_FILE_SAVE, "&Save\tCtrl+S");
+            add_item(file, IDM_FILE_SAVE_AS, "Save &as...\tCtrl+Shift+S");
+            add_item(file, IDM_FILE_SAVE_ALL, "Save a&ll\tCtrl+Alt+S");
+            add_sep(file);
+            add_item(file, IDM_FILE_EXPORT_HTML, "&Export HTML...\tCtrl+E");
+            add_sep(file);
+            add_item(file, IDM_FILE_CLOSE_TAB, "&Close tab\tCtrl+W");
+            add_item(file, IDM_FILE_EXIT, "E&xit");
 
-        let edit_menu = CreatePopupMenu();
-        add_item(edit_menu, IDM_EDIT_UNDO, "&Undo\tCtrl+Z");
-        add_item(edit_menu, IDM_EDIT_REDO, "&Redo\tCtrl+Y");
-        add_sep(edit_menu);
-        add_item(edit_menu, IDM_EDIT_CUT, "Cu&t\tCtrl+X");
-        add_item(edit_menu, IDM_EDIT_COPY, "&Copy\tCtrl+C");
-        add_item(
-            edit_menu,
-            IDM_EDIT_COPY_RICH,
-            "Copy &Rich Text\tCtrl+Shift+C",
-        );
-        add_item(edit_menu, IDM_EDIT_PASTE, "&Paste\tCtrl+V");
-        add_item(
-            edit_menu,
-            IDM_EDIT_PASTE_CLEAN,
-            "Paste &clean (LLM unescape)\tCtrl+Shift+V",
-        );
-        add_item(edit_menu, IDM_EDIT_DELETE, "De&lete\tDel");
-        add_sep(edit_menu);
-        add_item(edit_menu, IDM_EDIT_FIND, "&Find...\tCtrl+F");
-        add_item(edit_menu, IDM_EDIT_FIND_NEXT, "Find &next\tF3");
-        add_item(edit_menu, IDM_EDIT_FIND_PREV, "Find &previous\tShift+F3");
-        add_item(edit_menu, IDM_EDIT_REPLACE, "&Replace...\tCtrl+H");
-        add_item(edit_menu, IDM_EDIT_GOTO, "&Go to...\tCtrl+G");
-        add_sep(edit_menu);
-        add_item(edit_menu, IDM_EDIT_SELECT_ALL, "Select &all\tCtrl+A");
-        add_item(edit_menu, IDM_EDIT_TIME_DATE, "Time/&Date\tF5");
-        add_sep(edit_menu);
-        add_item(edit_menu, IDM_EDIT_FONT, "Fo&nt...");
-        add_item(edit_menu, IDM_EDIT_SETTINGS, "Setti&ngs...");
+            let edit = CreatePopupMenu();
+            add_item(edit, IDM_EDIT_UNDO, "&Undo\tCtrl+Z");
+            add_item(edit, IDM_EDIT_REDO, "&Redo\tCtrl+Y");
+            add_sep(edit);
+            add_item(edit, IDM_EDIT_CUT, "Cu&t\tCtrl+X");
+            add_item(edit, IDM_EDIT_COPY, "&Copy\tCtrl+C");
+            add_item(edit, IDM_EDIT_COPY_RICH, "Copy &Rich Text\tCtrl+Shift+C");
+            add_item(edit, IDM_EDIT_PASTE, "&Paste\tCtrl+V");
+            add_item(
+                edit,
+                IDM_EDIT_PASTE_CLEAN,
+                "Paste &clean (LLM unescape)\tCtrl+Shift+V",
+            );
+            add_item(edit, IDM_EDIT_DELETE, "De&lete\tDel");
+            add_sep(edit);
+            add_item(edit, IDM_EDIT_FIND, "&Find...\tCtrl+F");
+            add_item(edit, IDM_EDIT_FIND_NEXT, "Find &next\tF3");
+            add_item(edit, IDM_EDIT_FIND_PREV, "Find &previous\tShift+F3");
+            add_item(edit, IDM_EDIT_REPLACE, "&Replace...\tCtrl+H");
+            add_item(edit, IDM_EDIT_GOTO, "&Go to...\tCtrl+G");
+            add_sep(edit);
+            add_item(edit, IDM_EDIT_SELECT_ALL, "Select &all\tCtrl+A");
+            add_item(edit, IDM_EDIT_TIME_DATE, "Time/&Date\tF5");
+            add_sep(edit);
+            add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
+            add_item(edit, IDM_EDIT_SETTINGS, "Setti&ngs...");
 
-        let view_menu = CreatePopupMenu();
-        add_item(
-            view_menu,
+            let view = CreatePopupMenu();
+            add_item(view, IDM_VIEW_MODE_READER, "&Reader View\tCtrl+Shift+M");
+            add_item(view, IDM_VIEW_MODE_SPLIT, "S&plit View");
+            add_item(view, IDM_VIEW_MODE_SOURCE, "&Source View");
+            add_item(view, IDM_VIEW_OUTLINE, "Document &Outline\tCtrl+Shift+O");
+            add_item(view, IDM_EDIT_COPY_RICH, "Copy &Rich Text\tCtrl+Shift+C");
+            add_sep(view);
+            add_item(view, IDM_VIEW_ZOOM_IN, "Zoom &in\tCtrl++");
+            add_item(view, IDM_VIEW_ZOOM_OUT, "Zoom &out\tCtrl+-");
+            add_item(view, IDM_VIEW_ZOOM_RESET, "&Restore default zoom\tCtrl+0");
+            add_sep(view);
+            add_item(view, IDM_VIEW_STATUS_BAR, "&Status bar");
+            add_item(view, IDM_VIEW_WORD_WRAP, "&Word wrap\tAlt+Z");
+            add_sep(view);
+
+            let theme_sub = CreatePopupMenu();
+            add_item(theme_sub, IDM_VIEW_THEME_SYSTEM, "&System");
+            add_item(theme_sub, IDM_VIEW_THEME_LIGHT, "&Light Mica");
+            add_item(theme_sub, IDM_VIEW_THEME_DARK, "&Dark Mica");
+            add_item(theme_sub, IDM_VIEW_THEME_PAPER, "Warm &Paper");
+            add_sep(theme_sub);
+            add_item(theme_sub, IDM_VIEW_ACCENT_SYSTEM, "System DWM &Accent");
+            add_item(theme_sub, IDM_VIEW_ACCENT_PRESET, "&Preset Accent");
+            let theme_lbl = to_wide("&Theme");
+            AppendMenuW(view, MF_POPUP, theme_sub as usize, theme_lbl.as_ptr());
+
+            let encoding = CreatePopupMenu();
+            add_item(encoding, IDM_ENC_UTF8, "UTF-8");
+            add_item(encoding, IDM_ENC_UTF8_BOM, "UTF-8 with BOM");
+            add_item(encoding, IDM_ENC_UTF16_LE, "UTF-16 LE");
+            add_item(encoding, IDM_ENC_UTF16_BE, "UTF-16 BE");
+            add_item(encoding, IDM_ENC_ANSI, "ANSI (Windows-1252)");
+            add_sep(encoding);
+            add_item(encoding, IDM_EOL_CRLF, "Windows (CRLF)");
+            add_item(encoding, IDM_EOL_LF, "Unix (LF)");
+            add_item(encoding, IDM_EOL_CR, "Macintosh (CR)");
+
+            let help = CreatePopupMenu();
+            add_item(help, IDM_HELP_ABOUT, "&About NoteZero");
+
+            Self {
+                file,
+                edit,
+                view,
+                encoding,
+                help,
+            }
+        }
+    }
+
+    pub fn for_command_menu(&self, which: CommandMenu) -> HMENU {
+        match which {
+            CommandMenu::File => self.file,
+            CommandMenu::Edit => self.edit,
+            CommandMenu::View => self.view,
+            CommandMenu::Encoding => self.encoding,
+            CommandMenu::Help => self.help,
+        }
+    }
+
+    /// Synchronizes checkmarks across popup menus with current settings and active tab state.
+    pub fn sync_checks(&self, settings: &Settings, enc: Encoding, eol: LineEnding) {
+        let set = |menu: HMENU, id: usize, checked: bool| unsafe {
+            CheckMenuItem(
+                menu,
+                id as u32,
+                MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED },
+            );
+        };
+        set(self.view, IDM_VIEW_STATUS_BAR, settings.status_bar);
+        set(self.view, IDM_VIEW_OUTLINE, settings.show_outline);
+        set(self.view, IDM_VIEW_WORD_WRAP, settings.word_wrap);
+        set(
+            self.view,
             IDM_VIEW_MODE_READER,
-            "&Reader View\tCtrl+Shift+M",
+            settings.reader_mode == ReaderMode::Reader,
         );
-        add_item(view_menu, IDM_VIEW_MODE_SPLIT, "S&plit View");
-        add_item(view_menu, IDM_VIEW_MODE_SOURCE, "&Source View");
-        add_item(
-            view_menu,
-            IDM_VIEW_OUTLINE,
-            "Document &Outline\tCtrl+Shift+O",
+        set(
+            self.view,
+            IDM_VIEW_MODE_SPLIT,
+            settings.reader_mode == ReaderMode::Split,
         );
-        add_item(
-            view_menu,
-            IDM_EDIT_COPY_RICH,
-            "Copy &Rich Text\tCtrl+Shift+C",
+        set(
+            self.view,
+            IDM_VIEW_MODE_SOURCE,
+            settings.reader_mode == ReaderMode::Source,
         );
-        add_sep(view_menu);
-        add_item(view_menu, IDM_VIEW_ZOOM_IN, "Zoom &in\tCtrl++");
-        add_item(view_menu, IDM_VIEW_ZOOM_OUT, "Zoom &out\tCtrl+-");
-        add_item(
-            view_menu,
-            IDM_VIEW_ZOOM_RESET,
-            "&Restore default zoom\tCtrl+0",
+        set(
+            self.view,
+            IDM_VIEW_THEME_SYSTEM,
+            settings.theme == ThemeMode::System,
         );
-        add_sep(view_menu);
-        add_item(view_menu, IDM_VIEW_STATUS_BAR, "&Status bar");
-        add_item(view_menu, IDM_VIEW_WORD_WRAP, "&Word wrap\tAlt+Z");
-        add_sep(view_menu);
-        add_item(view_menu, IDM_VIEW_THEME_SYSTEM, "Theme: &System");
-        add_item(view_menu, IDM_VIEW_THEME_LIGHT, "Theme: &Light");
-        add_item(view_menu, IDM_VIEW_THEME_DARK, "Theme: &Dark");
+        set(
+            self.view,
+            IDM_VIEW_THEME_LIGHT,
+            settings.theme == ThemeMode::Light,
+        );
+        set(
+            self.view,
+            IDM_VIEW_THEME_DARK,
+            settings.theme == ThemeMode::Dark,
+        );
+        set(
+            self.view,
+            IDM_VIEW_THEME_PAPER,
+            settings.theme == ThemeMode::Paper,
+        );
+        set(
+            self.view,
+            IDM_VIEW_ACCENT_SYSTEM,
+            settings.accent_mode == AccentMode::System,
+        );
+        set(
+            self.view,
+            IDM_VIEW_ACCENT_PRESET,
+            settings.accent_mode == AccentMode::Preset,
+        );
+        set(self.encoding, IDM_ENC_UTF8, enc == Encoding::Utf8);
+        set(self.encoding, IDM_ENC_UTF8_BOM, enc == Encoding::Utf8Bom);
+        set(self.encoding, IDM_ENC_UTF16_LE, enc == Encoding::Utf16Le);
+        set(self.encoding, IDM_ENC_UTF16_BE, enc == Encoding::Utf16Be);
+        set(self.encoding, IDM_ENC_ANSI, enc == Encoding::Ansi);
+        set(self.encoding, IDM_EOL_CRLF, eol == LineEnding::Crlf);
+        set(self.encoding, IDM_EOL_LF, eol == LineEnding::Lf);
+        set(self.encoding, IDM_EOL_CR, eol == LineEnding::Cr);
+    }
+}
 
-        let enc_menu = CreatePopupMenu();
-        add_item(enc_menu, IDM_ENC_UTF8, "UTF-8");
-        add_item(enc_menu, IDM_ENC_UTF8_BOM, "UTF-8 with BOM");
-        add_item(enc_menu, IDM_ENC_UTF16_LE, "UTF-16 LE");
-        add_item(enc_menu, IDM_ENC_UTF16_BE, "UTF-16 BE");
-        add_item(enc_menu, IDM_ENC_ANSI, "ANSI (Windows-1252)");
-        add_sep(enc_menu);
-        add_item(enc_menu, IDM_EOL_CRLF, "Windows (CRLF)");
-        add_item(enc_menu, IDM_EOL_LF, "Unix (LF)");
-        add_item(enc_menu, IDM_EOL_CR, "Macintosh (CR)");
+impl Drop for PopupMenus {
+    fn drop(&mut self) {
+        unsafe {
+            for m in [self.file, self.edit, self.view, self.encoding, self.help] {
+                if !m.is_null() {
+                    DestroyMenu(m);
+                }
+            }
+        }
+    }
+}
 
-        let help_menu = CreatePopupMenu();
-        add_item(help_menu, IDM_HELP_ABOUT, "&About NoteZero");
-
-        let f_w = to_wide("&File");
-        let e_w = to_wide("&Edit");
-        let v_w = to_wide("&View");
-        let enc_w = to_wide("E&ncoding");
-        let h_w = to_wide("&Help");
-
-        AppendMenuW(bar, MF_POPUP, file_menu as usize, f_w.as_ptr());
-        AppendMenuW(bar, MF_POPUP, edit_menu as usize, e_w.as_ptr());
-        AppendMenuW(bar, MF_POPUP, view_menu as usize, v_w.as_ptr());
-        AppendMenuW(bar, MF_POPUP, enc_menu as usize, enc_w.as_ptr());
-        AppendMenuW(bar, MF_POPUP, help_menu as usize, h_w.as_ptr());
-        bar
+/// Opens a native Win32 popup menu anchored at screen coordinates `pt`.
+pub fn show_popup_menu(hwnd: HWND, hmenu: HMENU, pt: POINT) {
+    unsafe {
+        TrackPopupMenuEx(
+            hmenu,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON,
+            pt.x,
+            pt.y,
+            hwnd,
+            std::ptr::null(),
+        );
     }
 }
 
@@ -201,43 +296,6 @@ pub fn build_accelerators() -> HACCEL {
     unsafe { CreateAcceleratorTableW(table.as_ptr(), table.len() as i32) }
 }
 
-/// Synchronizes checkmarks in the menu bar with current settings and active tab state.
-pub fn sync_menu_checks(hmenu: HMENU, settings: &Settings, enc: Encoding, eol: LineEnding) {
-    let set = |id: usize, checked: bool| unsafe {
-        CheckMenuItem(
-            hmenu,
-            id as u32,
-            MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED },
-        );
-    };
-    set(IDM_VIEW_STATUS_BAR, settings.status_bar);
-    set(IDM_VIEW_OUTLINE, settings.show_outline);
-    set(IDM_VIEW_WORD_WRAP, settings.word_wrap);
-    set(
-        IDM_VIEW_MODE_READER,
-        settings.reader_mode == ReaderMode::Reader,
-    );
-    set(
-        IDM_VIEW_MODE_SPLIT,
-        settings.reader_mode == ReaderMode::Split,
-    );
-    set(
-        IDM_VIEW_MODE_SOURCE,
-        settings.reader_mode == ReaderMode::Source,
-    );
-    set(IDM_VIEW_THEME_SYSTEM, settings.theme == ThemeMode::System);
-    set(IDM_VIEW_THEME_LIGHT, settings.theme == ThemeMode::Light);
-    set(IDM_VIEW_THEME_DARK, settings.theme == ThemeMode::Dark);
-    set(IDM_ENC_UTF8, enc == Encoding::Utf8);
-    set(IDM_ENC_UTF8_BOM, enc == Encoding::Utf8Bom);
-    set(IDM_ENC_UTF16_LE, enc == Encoding::Utf16Le);
-    set(IDM_ENC_UTF16_BE, enc == Encoding::Utf16Be);
-    set(IDM_ENC_ANSI, enc == Encoding::Ansi);
-    set(IDM_EOL_CRLF, eol == LineEnding::Crlf);
-    set(IDM_EOL_LF, eol == LineEnding::Lf);
-    set(IDM_EOL_CR, eol == LineEnding::Cr);
-}
-
 pub struct StatusInfo<'a> {
     pub line: usize,
     pub col: usize,
@@ -249,10 +307,46 @@ pub struct StatusInfo<'a> {
     pub notice: Option<(&'a str, bool)>,
 }
 
-/// Paints the dark-mode-aware owner-drawn responsive status bar.
-pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusInfo<'_>) {
+fn format_with_commas(n: usize) -> String {
+    let digits = n.to_string();
+    let len = digits.len();
+    if len <= 3 {
+        return digits;
+    }
+    let mut out = String::with_capacity(len + (len - 1) / 3);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn pluralize<'a>(n: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if n == 1 {
+        singular
+    } else {
+        plural
+    }
+}
+
+/// Paints the DPI-scaled dark-mode-aware owner-drawn responsive status bar.
+pub fn paint_status_bar(
+    hdc: HDC,
+    rect: RECT,
+    palette: &Palette,
+    fonts: &UiFonts,
+    metrics: &LayoutMetrics,
+    info: &StatusInfo<'_>,
+) {
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
+    let dpi = metrics.dpi;
+    let pad_x = scale_dp(12, dpi);
+    let gap = scale_dp(10, dpi);
+    let wide_left = scale_dp(640, dpi);
+    let wide_right = scale_dp(520, dpi);
     let local = RECT {
         left: 0,
         top: 0,
@@ -276,11 +370,14 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         SelectObject(mem_dc, old_p);
         DeleteObject(pen);
 
-        let face = to_wide("Segoe UI");
-        let font = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, face.as_ptr());
-        let old_f = SelectObject(mem_dc, font);
+        let old_f = SelectObject(mem_dc, fonts.small);
         SetBkMode(mem_dc, TRANSPARENT as i32);
         SetTextColor(mem_dc, palette.text_muted);
+
+        let chars_str = format_with_commas(info.stats.chars);
+        let words_str = format_with_commas(info.stats.words);
+        let char_unit = pluralize(info.stats.chars, "character", "characters");
+        let word_unit = pluralize(info.stats.words, "word", "words");
 
         let left_text = if let Some((msg, is_warn)) = info.notice {
             if is_warn {
@@ -288,17 +385,27 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
             } else {
                 format!("✓ {msg}")
             }
-        } else if w >= 620 {
+        } else if w >= wide_left {
             format!(
-                "Ln {}, Col {}   |   {} characters, {} words, {} min read",
-                info.line, info.col, info.stats.chars, info.stats.words, info.stats.reading_minutes
+                "Ln {}, Col {}   |   {} {}, {} {}, {} min read",
+                format_with_commas(info.line),
+                format_with_commas(info.col),
+                chars_str,
+                char_unit,
+                words_str,
+                word_unit,
+                info.stats.reading_minutes
             )
         } else {
             format!(
-                "Ln {}, Col {}   |   {} chars",
-                info.line, info.col, info.stats.chars
+                "Ln {}, Col {}   |   {} {}",
+                format_with_commas(info.line),
+                format_with_commas(info.col),
+                chars_str,
+                char_unit
             )
         };
+
         if let Some((_, is_warn)) = info.notice {
             SetTextColor(
                 mem_dc,
@@ -309,7 +416,8 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
                 },
             );
         }
-        let right_text = if w >= 520 {
+
+        let right_text = if w >= wide_right {
             format!(
                 "[{}]   |   {}%   |   {}   |   {}",
                 info.badge,
@@ -334,17 +442,24 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
         if rw_len > 0 {
             GetTextExtentPoint32W(mem_dc, rw.as_ptr(), rw_len, &mut r_sz);
         }
-        let right_left = (w - 12 - r_sz.cx - 8).max(w / 2);
+
+        // Dynamic right allocation: never crowd left below 40% width, and ellipsize both if needed.
+        let inner_w = (w - pad_x * 2).max(1);
+        let max_right_w = ((inner_w * 55) / 100).max(scale_dp(80, dpi));
+        let right_w = r_sz.cx.min(max_right_w);
+        let right_left = (w - pad_x - right_w).max(pad_x + gap);
+        let left_right = (right_left - gap).max(pad_x + scale_dp(24, dpi));
+
         let mut left_r = RECT {
-            left: 12,
+            left: pad_x,
             top: 1,
-            right: (right_left - 8).max(24),
+            right: left_right,
             bottom: h,
         };
         let mut right_r = RECT {
             left: right_left,
             top: 1,
-            right: w - 12,
+            right: w - pad_x,
             bottom: h,
         };
 
@@ -361,11 +476,10 @@ pub fn paint_status_bar(hdc: HDC, rect: RECT, palette: &Palette, info: &StatusIn
             rw.as_ptr(),
             -1,
             &mut right_r,
-            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
 
         SelectObject(mem_dc, old_f);
-        DeleteObject(font);
         BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
         SelectObject(mem_dc, old_bmp);
         DeleteObject(bmp);
