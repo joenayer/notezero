@@ -5,6 +5,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-15
+
+### Security
+- **End-to-End `.env` Secret Masking on `Copy Rich Text` (`Ctrl+Shift+C`)**: wired `copy_rich_text()` in `src/win32/commands.rs` to `crate::core::reader::document_plain_text(&doc)` so `CF_UNICODETEXT` preserves `••••••••` secret masking alongside `CF_HTML` and standalone HTML5 export (never leaking raw `.env` secrets to the clipboard).
+
+### Fixed
+- **150%-DPI Visual Polish (`src/win32/*`)**:
+  - Added `DT_NOPREFIX` to user-text `DrawTextW` calls across tables, Reader View, Document Outline, tab bar, status bar, and Settings controls so literal `&` characters never get swallowed as mnemonics.
+  - Expanded wide multi-column tables (`>= 5` columns) across the Reader viewport (`view_w - 2 * reader_side_pad`) instead of cramping into the 740dp prose column.
+  - Soft-wrapped `DocBlock::LogLine` in Reader View while preserving severity coloring (eliminating `...` truncation on long error lines).
+  - Polished Fluent 2 Settings dialog: switched elevated cards to neutral `pane_bg` + subtle `border`, enforced `>= 4.5:1` WCAG contrast on the primary `Done` button via `Palette::primary_button_fg()`, added `VK_RETURN` confirm/close, switched to `AdjustWindowRectExForDpi`, handled `WM_DPICHANGED`, and re-posted `PostQuitMessage` on `WM_QUIT`.
+  - Clamped horizontal tab-bar wheel scroll strictly to overflowing tabs and restored `Alt+F/E/V/N/H` Command Bar mnemonics.
+  - Replaced hardcoded `"NoteZero 0.1.0"` in `Help → About` with dynamic `env!("CARGO_PKG_VERSION")`.
+- **Log & CSV Document Outline & `CF_HTML` Visual Parity (`src/core/*`)**:
+  - Stripped leading ISO timestamps and redundant severity prefixes from Log Outline entries so actual error messages are readable at a glance.
+  - Anchored CSV/TSV Outline items (`Columns (N)` for small tables, `Rows 1–40` for large tables) at `source_line: 1` so the first outline item highlights on load.
+  - Upgraded `CF_HTML` rich-text export with Badge ok/err pill colors, LogLine severity colors, DiffLine add/del tints, nested/ordered list indentation, and styled inline `<code>` pills.
+- **Explorer Integration & Visual Harness (`scripts/*`)**:
+  - Added `.html` and `.htm` to `scripts/install_context_menu.ps1` (19 supported file types total).
+  - Enabled Per-Monitor V2 DPI awareness (`SetProcessDpiAwarenessContext`) in `scripts/verify_visual_win11.ps1`.
+
+### Changed
+- **SDLC Guardrails & CI**: added Rule 10 (`Cargo.toml` / `assets/notezero.rc` version sync), Rule 11 (PowerShell wildcard registry `-LiteralPath` safety), and Windows x64 `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` in CI and `Makefile`.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

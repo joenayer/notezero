@@ -25,8 +25,8 @@ use notezero::core::encoding::{
 };
 use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, export_html_with_palette, format_cf_html_with_palette,
-    parse_document, Document,
+    clean_llm_paste, detect_format, document_plain_text, export_html_with_palette,
+    format_cf_html_with_palette, parse_document, Document,
 };
 use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
@@ -451,10 +451,12 @@ impl AppState {
     pub(crate) fn copy_rich_text(&mut self) {
         self.sync_from_editor();
         let semantic = self.palette.semantic;
-        let plain = self.tab().text.clone();
-        let cf_html = {
+        let (cf_html, plain) = {
             let doc = self.tab_mut().ensure_doc();
-            format_cf_html_with_palette(doc, &semantic)
+            (
+                format_cf_html_with_palette(doc, &semantic),
+                document_plain_text(doc),
+            )
         };
         if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
             self.status_notice = Some(StatusNotice::info("Copied rich text"));
