@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-16
+
+### Added
+- **Notepad++ & Typora Editing Parity (`src/core/text_ops.rs`, `src/win32/text_actions.rs`, `tests/text_ops_tests.rs`, PR #34)**:
+  - **Line Operations**: Duplicate Line/Selection (`Ctrl+D`), Move Lines Up (`Ctrl+Shift+Up`), Move Lines Down (`Ctrl+Shift+Down`), Sort Lines Ascending/Descending, Remove Duplicate Lines, Remove Empty Lines, and Trim Trailing Whitespace.
+  - **Case Conversions**: UPPERCASE (`Ctrl+Shift+U`), lowercase (`Ctrl+Shift+L`), and Unicode-safe Title Case.
+  - **Markdown Inline Formatting**: Smart-toggle Bold (`Ctrl+B`), Italic (`Ctrl+I`), and Inline Code (`Ctrl+Shift+E`).
+  - **Per-Tab Read-Only Mode**: Toggleable via Edit menu and Command Palette (`Ctrl+K`); enforces `EM_SETREADONLY`, guards text and Reader checkbox mutations, and displays an `RO` badge in the status bar.
+  - **Tab Right-Click Context Menu**: `WM_RBUTTONUP` on tabs with Close Tab, Close Other Tabs, Close Tabs to the Right, Copy File Path, and Open Containing Folder.
+  - All 19 new commands wired end-to-end across Edit submenus, keyboard accelerators, and Command Palette (`120/120` total tests).
+
+### Refactored
+- **Status Bar Extraction (`src/win32/status_bar.rs`, `src/win32/menu.rs`, PR #34)**: Extracted the DPI-scaled dark-mode owner-drawn status bar into `src/win32/status_bar.rs` to keep `src/win32/menu.rs` well under the 600-line ceiling.
+
 ## [1.6.0] - 2026-12-16
 
 ### Performance
