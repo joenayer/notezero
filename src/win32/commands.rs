@@ -36,6 +36,7 @@ use crate::win32::dialogs::{
     save_file_dialog, show_info,
 };
 use crate::win32::large_file::{is_large_file, parse_reader_document};
+use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
     compare_active_tab_with_disk, mark_content_edited, print_active_tab, sync_editor_to_reader,
     toggle_auto_save, toggle_sync_scroll,
@@ -44,12 +45,12 @@ use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::{
     to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
     IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_CLEAN_AI,
-    IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND,
-    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
-    IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL,
-    IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
-    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
-    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
+    IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE,
+    IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON,
+    IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE,
+    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI,
+    IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF,
+    IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
     IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
     IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
     IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER,
@@ -327,6 +328,7 @@ impl AppState {
             },
             IDM_EDIT_CLEAN_AI => clean_active_tab_ai_output(self),
             IDM_EDIT_FORMAT_JSON => pretty_print_active_json(self),
+            IDM_EDIT_COMMAND_PALETTE => show_command_palette(self),
             IDM_EDIT_PASTE_CLEAN => {
                 if let Some(clip) = read_text_from_clipboard(self.hwnd) {
                     let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);

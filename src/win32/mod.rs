@@ -16,6 +16,7 @@ pub mod fluent_draw;
 pub mod large_file;
 pub mod menu;
 pub mod outline_bar;
+pub mod palette_dialog;
 pub mod parity_features;
 pub mod reader_blocks;
 pub mod reader_state;
@@ -65,6 +66,7 @@ pub const IDM_EDIT_SETTINGS: usize = 2016;
 pub const IDM_EDIT_COPY_RICH: usize = 2017;
 pub const IDM_EDIT_CLEAN_AI: usize = 2018;
 pub const IDM_EDIT_FORMAT_JSON: usize = 2019;
+pub const IDM_EDIT_COMMAND_PALETTE: usize = 2020;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;
