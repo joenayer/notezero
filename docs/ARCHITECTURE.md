@@ -1,6 +1,6 @@
 # NoteZero Architecture
 
-NoteZero is structured around a strict boundary between a **platform-independent pure-Rust core** (`src/core/`) and a **thin native Win32 presentation shell** (`src/win32/`). This separation keeps parsing, formatting, security, and layout math 100% unit-testable on Linux CI while producing a single `844.5 KiB` Windows x64 executable with zero Electron or WebView2 dependencies.
+NoteZero is structured around a strict boundary between a **platform-independent pure-Rust core** (`src/core/`) and a **thin native Win32 presentation shell** (`src/win32/`). This separation keeps parsing, formatting, security, and layout math 100% unit-testable on Linux CI while producing a single sub-1 MiB Windows x64 executable with zero Electron or WebView2 dependencies.
 
 ## 1. Core vs. Platform Boundary
 
@@ -19,7 +19,8 @@ All business logic, document parsing, encoding, security validation, and design 
 | `diff_engine.rs` | Pure-Rust unified diff generator (`compute_unified_diff`, `diff_document`) powering `Compare with Disk` and external-conflict diff tabs. |
 | `sync_scroll.rs` | Bidirectional proportional scroll mapping and `SyncScrollGuard` anti-jitter / anti-feedback lock for Split View. |
 | `checkbox.rs` | Strict GFM task-list prefix toggle (`[ ]` ↔ `[x]`) without mutating inline prose. |
-| `search.rs`, `undo.rs` | Unicode find/replace engine and bounded 128-level undo/redo stack. |
+| `search.rs`, `undo.rs` | Unicode find/replace engine, `parse_goto_line` (`line` and `line:col`), and bounded 128-level undo/redo stack. |
+| `syntax.rs`, `command_palette.rs`, `agent_tools.rs`, `reader_search.rs` | 20-language syntax highlighter, fuzzy Command Palette scorer, AI output cleaner & JSON formatter, and in-Reader match finder. |
 | `session.rs`, `settings.rs`, `file_watch.rs` | `NZS1` session journal serializer with 64-bit FNV-1a checksum, 500 ms `RecoveryScheduler`, `notezero.ini` settings parser/writer, and external file-change state machine. |
 
 ### `src/win32/` — Native Win32 + Dynamic `gdiplus.dll` Shell (`#[cfg(windows)]`)
@@ -66,3 +67,6 @@ NoteZero applies an **Inverted Pyramid of Constraints**: instead of relying on p
 10. **PE version sync (`Rule 10`)**: `Cargo.toml` `[package].version` must match `assets/notezero.rc` `FILEVERSION`, `PRODUCTVERSION`, `FileVersion`, and `ProductVersion`.
 11. **PowerShell registry safety (`Rule 11`)**: Registry cmdlets targeting `*` wildcard paths in `scripts/*.ps1` must use `-LiteralPath`.
 12. **Panic-free core production code (`Rule 12`)**: Zero `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, or `unimplemented!()` in `src/core/` production code (outside `#[cfg(test)]`).
+13. **Win32 command ID wiring (`Rule 13`)**: Every `IDM_*` constant defined in `src/win32/mod.rs` must be dispatched in `src/win32/commands.rs`.
+14. **Temp-file TOCTOU safety (`Rule 14`)**: Zero predictable static temp filenames (`.notezero.tmp`, `notezero_print.html`) in `src/`; all temp files must use unique `create_new(true)` paths.
+15. **Go To Line dialog wiring (`Rule 15`)**: `IDM_EDIT_GOTO` must delegate to `show_goto_line_dialog(self)` rather than a placeholder `show_info` stub.

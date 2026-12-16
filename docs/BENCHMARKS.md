@@ -24,13 +24,19 @@ $line = ("The quick brown fox jumps over the lazy dog 0123456789 " * 2) + "`r`n"
 [System.IO.File]::WriteAllText("D:\notezero\bench_5mb.txt",  $line * 52000)
 [System.IO.File]::WriteAllText("D:\notezero\bench_20mb.txt", $line * 208000)
 
-# Measure wall-clock ms across N runs for any target file (or empty startup)
+# Measure wall-clock ms across N runs using .NET Process.WaitForExit()
+# (avoids PowerShell Start-Process -Wait's ~1,000 ms polling floor).
 function Measure-NoteZero {
     param([string[]]$ArgsList = @(), [int]$Runs = 5)
     $times = 1..$Runs | ForEach-Object {
+        $psi = [System.Diagnostics.ProcessStartInfo]::new("D:\notezero\notezero.exe")
+        $psi.UseShellExecute = $false
+        $psi.Arguments = (($ArgsList + "--benchmark-exit") | ForEach-Object {
+            if ($_ -match '\s') { "`"$_`"" } else { $_ }
+        }) -join " "
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        $p = Start-Process -FilePath "D:\notezero\notezero.exe" `
-            -ArgumentList ($ArgsList + "--benchmark-exit") -PassThru -Wait
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.WaitForExit()
         $sw.Stop()
         [math]::Round($sw.Elapsed.TotalMilliseconds, 2)
     }

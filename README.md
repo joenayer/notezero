@@ -7,27 +7,27 @@
 
 **A sub-1 MiB native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero `v1.0.0` ships as a single standalone **`~886 KiB`** Windows x64 `.exe`. It pairs native Win32 startup speed (`74.1 ms` avg) and low memory overhead (`2.73 MB` Private Memory) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `98.8 ms`, `20 MB` in `177.2 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and **CVE-2026-20841** link protection.
+NoteZero `v1.1.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
 
-## Verified `v0.3.0` Windows 11 Benchmarks
+## Verified Windows 11 Benchmarks (`v1.0.0` Baseline on Drive D)
 
-Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive D, stripped `v0.3.0` `notezero.exe`). See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for full methodology and `v0.2.1` → `v0.3.0` progression.
+Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive D, stripped `x86_64-pc-windows-gnu` `notezero.exe` via `[System.Diagnostics.Process]::Start`). See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for full methodology and release progression.
 
-| Metric | NoteZero `v0.3.0` | Notes |
+| Metric | NoteZero `v1.0.0` (Measured) | Notes |
 | --- | --- | --- |
-| Standalone binary size | **844.5 KiB** (`864,768 B`) | Single `.exe`, 0 WebView2 / Electron runtime |
-| Empty startup (`--benchmark-exit`) | **74.1 ms** avg (`65.8–78.9 ms`) | Cold-launched native Win32 process |
-| 5 MB `.txt` open (`5.2 MB`, 52k lines) | **98.8 ms** avg (`97.9–99.7 ms`) | Progressive hydration (`7.1×` faster than `v0.2.1`) |
-| 20 MB `.txt` open (`20.6 MB`, 208k lines) | **177.2 ms** avg (`165.2–193.9 ms`) | Progressive hydration (`12.5×` faster than `v0.2.1`) |
-| Live memory (`sample_math_mermaid.md`) | **2.73 MB** Private (`15.14 MB` WS) | Interactive Reader View (`Responding=True`) |
-| Core safety & test suite | **103/103** tests, **13/13** guardrails, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
+| Standalone binary size | **885.5 KiB** (`906,752 B`) | Single `.exe`, 0 WebView2 / Electron runtime |
+| Empty startup (`--benchmark-exit`, 5 runs) | **115.5 ms** min / **159.5 ms** avg | Cold-launched native Win32 process |
+| 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
+| 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
+| Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
+| Core safety & test suite (`v1.1.0`) | **107/107** tests, **15/15** guardrails, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
-| Capability | NoteZero `v0.3.0` | Windows 11 Notepad | Markpad `v2.9.4` |
+| Capability | NoteZero `v1.1.0` | Windows 11 Notepad | Markpad `v2.9.4` |
 | --- | --- | --- | --- |
-| Runtime & binary footprint | **844.5 KiB** single `.exe` (Rust + Win32, 0 WebView2/Electron) | ~151 MB MSIX (WinUI 3) | Web/runtime-backed Markdown desktop app |
-| Instant Large-File Open (`5–20 MB`) | **Yes** (`98.8 ms` 5 MB / `177.2 ms` 20 MB; progressive hydration) | Slow on multi-MB wrap / ~155 MB RAM | Markdown-focused |
+| Runtime & binary footprint | **Sub-1 MiB** single `.exe` (Rust + Win32, 0 WebView2/Electron) | ~151 MB MSIX (WinUI 3) | Web/runtime-backed Markdown desktop app |
+| Instant Large-File Open (`5–20 MB`) | **Yes** (`~127 ms` 5 MB / `~166 ms` 20 MB; progressive hydration) | Slow on multi-MB wrap / ~155 MB RAM | Markdown-focused |
 | Synchronized Split Scroll | **Yes** (bidirectional with anti-jitter lock) | No | Yes |
 | 500 ms Scratchpad Recovery | **Yes** (continuous atomic `NZS1` journal + FNV-1a checksum) | Tab session restore | Yes |
 | Auto-Save | **Yes** (idle-debounced, conflict-guarded) | No | Yes |
@@ -100,7 +100,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 NoteZero mitigates Windows 11 Notepad's Markdown link execution vulnerability (**CVE-2026-20841**) in `src/core/security.rs`:
 
 - **Strict Link Allowlist (`is_safe_link`)**: Permits only `http://`, `https://`, `mailto:`, `#anchor`, and safe relative document paths.
-- **Blocked Payloads**: Rejects `file://`, `smb://`, UNC (`\\server\share`, `//server/share`), `javascript:`, `data:`, `vbscript:`, `ms-msdt:`, `search-ms:`, local drive paths, `..` traversal, control characters, and executable extensions across Reader clicks, HTML5 export, `Ctrl+P` print export, and `CF_HTML` clipboard copy.
+- **Blocked Payloads**: Rejects `file://`, `smb://`, UNC (`\\server\share`, `//server/share`), `javascript:`, `data:`, `vbscript:`, `ms-msdt:`, `search-ms:`, local drive paths, `..` traversal, control characters, NTFS Alternate Data Streams (`:`), trailing-dot/space `ShellExecuteW` bypasses (`payload.exe.`, `payload.bat `), and executable/dangerous extensions (`.exe`, `.bat`, `.ps1`, `.chm`, `.appref-ms`, `.diagcab`, `.mht`, `.mhtml`) across Reader clicks, HTML5 export, `Ctrl+P` print export, and `CF_HTML` clipboard copy.
+- **Offline CSP & Atomic Temp Files**: Exported HTML includes strict offline `Content-Security-Policy` headers, and all atomic save/print operations use unique `create_new(true)` PID+sequence temp files (Rule 14).
 - **Memory & Panic Safety**: `src/core/` is enforced at **0 `unsafe`** blocks and **0 panics/unwraps** in production code by `scripts/verify_guardrails.py`.
 
 See [`SECURITY.md`](SECURITY.md) for vulnerability reporting instructions.
