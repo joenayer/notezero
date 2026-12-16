@@ -43,16 +43,25 @@ use crate::win32::parity_features::{
     toggle_auto_save, toggle_sync_scroll,
 };
 use crate::win32::settings_dialog::show_settings_dialog;
+use crate::win32::text_actions::{
+    close_other_tabs, close_tabs_to_right, copy_tab_path, open_tab_folder, run_text_action,
+    toggle_read_only, TextAction,
+};
 use crate::win32::{
     to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
-    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_CLEAN_AI,
-    IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE,
-    IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON,
-    IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE,
-    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI,
-    IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF,
-    IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
-    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
+    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_CASE_LOWER,
+    IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER, IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE,
+    IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE,
+    IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT,
+    IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO, IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC,
+    IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
+    IDM_EDIT_READ_ONLY, IDM_EDIT_REDO, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
+    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC,
+    IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
+    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
+    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB,
+    IDM_FILE_COMPARE_DISK, IDM_FILE_COPY_PATH, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML,
+    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT,
     IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
     IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER,
     IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
@@ -283,6 +292,10 @@ impl AppState {
             IDM_FILE_CLOSE_TAB => {
                 self.close_tab(self.active);
             }
+            IDM_FILE_CLOSE_OTHERS => close_other_tabs(self, self.active),
+            IDM_FILE_CLOSE_RIGHT => close_tabs_to_right(self, self.active),
+            IDM_FILE_COPY_PATH => copy_tab_path(self, self.active),
+            IDM_FILE_OPEN_FOLDER => open_tab_folder(self, self.active),
             IDM_FILE_EXIT => unsafe {
                 SendMessageW(self.hwnd, WM_CLOSE, 0, 0);
             },
@@ -334,6 +347,21 @@ impl AppState {
             IDM_EDIT_CLEAN_AI => clean_active_tab_ai_output(self),
             IDM_EDIT_FORMAT_JSON => pretty_print_active_json(self),
             IDM_EDIT_COMMAND_PALETTE => show_command_palette(self),
+            IDM_EDIT_DUPLICATE_LINE => run_text_action(self, TextAction::DuplicateLine),
+            IDM_EDIT_MOVE_LINE_UP => run_text_action(self, TextAction::MoveLineUp),
+            IDM_EDIT_MOVE_LINE_DOWN => run_text_action(self, TextAction::MoveLineDown),
+            IDM_EDIT_SORT_ASC => run_text_action(self, TextAction::SortAsc),
+            IDM_EDIT_SORT_DESC => run_text_action(self, TextAction::SortDesc),
+            IDM_EDIT_DEDUPE_LINES => run_text_action(self, TextAction::DedupeLines),
+            IDM_EDIT_TRIM_TRAILING => run_text_action(self, TextAction::TrimTrailing),
+            IDM_EDIT_REMOVE_EMPTY => run_text_action(self, TextAction::RemoveEmptyLines),
+            IDM_EDIT_CASE_UPPER => run_text_action(self, TextAction::CaseUpper),
+            IDM_EDIT_CASE_LOWER => run_text_action(self, TextAction::CaseLower),
+            IDM_EDIT_CASE_TITLE => run_text_action(self, TextAction::CaseTitle),
+            IDM_EDIT_MD_BOLD => run_text_action(self, TextAction::MdBold),
+            IDM_EDIT_MD_ITALIC => run_text_action(self, TextAction::MdItalic),
+            IDM_EDIT_MD_CODE => run_text_action(self, TextAction::MdCode),
+            IDM_EDIT_READ_ONLY => toggle_read_only(self),
             IDM_EDIT_PASTE_CLEAN => {
                 if let Some(clip) = read_text_from_clipboard(self.hwnd) {
                     let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);

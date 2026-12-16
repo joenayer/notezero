@@ -30,6 +30,7 @@ use crate::win32::parity_features::{mark_content_edited, sync_reader_to_editor};
 use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::ReaderHit;
 use crate::win32::tab_bar::{hit_test_tab_bar, tab_bar_tooltip, visible_tab_slots, TabHit};
+use crate::win32::text_actions::show_tab_context_menu;
 use crate::win32::{to_wide, IDM_EDIT_SETTINGS};
 
 impl AppState {
@@ -366,6 +367,11 @@ impl AppState {
                     }
                 }
                 ReaderHit::TaskCheckbox(line_1based) => {
+                    if self.tab().read_only {
+                        self.status_notice = Some(StatusNotice::warn("Document is read-only"));
+                        self.invalidate();
+                        return;
+                    }
                     if let Some(updated) = toggle_task_line(&self.tab().text, line_1based) {
                         let parse_now = self.settings.reader_mode != ReaderMode::Source;
                         let saved_scroll = self.tab().reader.scroll_y;
@@ -407,6 +413,21 @@ impl AppState {
             y,
         ) {
             self.close_tab(idx);
+        }
+    }
+
+    /// Right-clicking a tab opens its context menu (Close Others, Copy Path, Open Folder).
+    pub(crate) fn handle_right_click(&mut self, x: i32, y: i32) {
+        let tab_r = self.tab_bar_rect();
+        if let TabHit::SelectTab(idx) | TabHit::CloseTab(idx) = hit_test_tab_bar(
+            tab_r,
+            self.tabs.len(),
+            self.tab_bar.scroll_offset,
+            &self.metrics,
+            x,
+            y,
+        ) {
+            show_tab_context_menu(self, idx, x, y);
         }
     }
 

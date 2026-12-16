@@ -111,6 +111,7 @@ impl AppState {
             conflict_notified_stamp: None,
             missing_notified: false,
             follow_tail: false,
+            read_only: false,
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,

@@ -26,4 +26,5 @@ pub mod session;
 pub mod settings;
 pub mod sync_scroll;
 pub mod syntax;
+pub mod text_ops;
 pub mod undo;
