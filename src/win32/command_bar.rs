@@ -61,11 +61,11 @@ fn compute_layout(rect: RECT, metrics: &LayoutMetrics) -> CommandBarLayout {
     };
 
     let specs: [(CommandMenu, &'static str, i32); 5] = [
-        (CommandMenu::File, "File", 44),
-        (CommandMenu::Edit, "Edit", 46),
-        (CommandMenu::View, "View", 50),
-        (CommandMenu::Encoding, "Encoding", 76),
-        (CommandMenu::Help, "Help", 48),
+        (CommandMenu::File, "File", 42),
+        (CommandMenu::Edit, "Edit", 42),
+        (CommandMenu::View, "View", 48),
+        (CommandMenu::Encoding, "Encoding", 74),
+        (CommandMenu::Help, "Help", 46),
     ];
 
     let mut x = rect.left + pad_x;

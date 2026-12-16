@@ -255,16 +255,31 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 }
             }
 
-            // Format badge pill (hidden on narrow tabs < 120dp per Break-UI #10)
+            // Format badge pill (hidden on narrow tabs < 120dp per Break-UI #10; width measured to text)
             let mut title_left = tr.left + scale_dp(8, dpi);
             if tab_w >= badge_min_tab_w {
-                let badge_w = scale_dp(34, dpi);
+                SelectObject(mem_dc, f.small_semibold);
+                let bw = to_wide(tab.badge);
+                let mut bsz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+                let bw_len = bw.len().saturating_sub(1) as i32;
+                if bw_len > 0 {
+                    windows_sys::Win32::Graphics::Gdi::GetTextExtentPoint32W(
+                        mem_dc,
+                        bw.as_ptr(),
+                        bw_len,
+                        &mut bsz,
+                    );
+                }
+                let badge_w = (bsz.cx + scale_dp(12, dpi)).max(scale_dp(22, dpi));
+                let badge_h = scale_dp(18, dpi)
+                    .min((tr.bottom - tr.top - scale_dp(8, dpi)).max(scale_dp(14, dpi)));
+                let badge_top = tr.top + ((tr.bottom - tr.top) - badge_h) / 2;
                 let mut badge_r = RECT {
-                    left: tr.left + scale_dp(6, dpi),
-                    top: tr.top + scale_dp(8, dpi),
-                    right: (tr.left + scale_dp(6, dpi) + badge_w)
+                    left: tr.left + scale_dp(8, dpi),
+                    top: badge_top,
+                    right: (tr.left + scale_dp(8, dpi) + badge_w)
                         .min(vt.close_rect.left - scale_dp(6, dpi)),
-                    bottom: tr.bottom - scale_dp(8, dpi),
+                    bottom: badge_top + badge_h,
                 };
                 if badge_r.right > badge_r.left + scale_dp(16, dpi) {
                     fill_pill(
@@ -274,9 +289,7 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                         p.callout_bg,
                         scale_dp(4, dpi),
                     );
-                    SelectObject(mem_dc, f.small_semibold);
                     SetTextColor(mem_dc, p.accent);
-                    let bw = to_wide(tab.badge);
                     DrawTextW(
                         mem_dc,
                         bw.as_ptr(),
@@ -515,11 +528,28 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
             );
         }
 
-        // Bottom hairline divider
+        // Bottom hairline divider — split around active tab so it merges cleanly into command bar
+        let active_span = layout.visible_tabs.iter().find_map(|vt| {
+            ctx.tabs
+                .get(vt.index)
+                .filter(|t| t.active)
+                .map(|_| (vt.tab_rect.left + 1, vt.tab_rect.right - 1))
+        });
         let border_pen = CreatePen(PS_SOLID, 1, p.border);
         let old_pen = SelectObject(mem_dc, border_pen);
-        MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
-        LineTo(mem_dc, w, h - 1);
+        if let Some((al, ar)) = active_span {
+            if al > 0 {
+                MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
+                LineTo(mem_dc, al, h - 1);
+            }
+            if ar < w {
+                MoveToEx(mem_dc, ar, h - 1, std::ptr::null_mut());
+                LineTo(mem_dc, w, h - 1);
+            }
+        } else {
+            MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
+            LineTo(mem_dc, w, h - 1);
+        }
         SelectObject(mem_dc, old_pen);
         DeleteObject(border_pen);
 

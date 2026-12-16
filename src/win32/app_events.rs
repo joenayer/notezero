@@ -285,7 +285,15 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             } else if wparam == TIMER_AUTO_SAVE {
                 on_auto_save_timer(state);
             } else if wparam == TIMER_CARET_SYNC {
-                if state.poll_editor_caret() {
+                let mut repaint_sb = state.poll_editor_caret();
+                if let Some(ref notice) = state.status_notice {
+                    let ttl_ms = if notice.warning { 6000 } else { 3500 };
+                    if notice.created_at.elapsed().as_millis() >= ttl_ms {
+                        state.status_notice = None;
+                        repaint_sb = true;
+                    }
+                }
+                if repaint_sb {
                     if let Some(sb_r) = state.status_bar_rect() {
                         unsafe {
                             InvalidateRect(hwnd, &sb_r, 0);
@@ -306,10 +314,17 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             } else if wparam == TIMER_HYDRATE_EDITOR {
                 hydrate_editor_step(state);
             } else if wparam == TIMER_LOAD_ANIM {
-                let _ = state.loader.tick_frame(hwnd);
+                let frame = state.loader.tick_frame(hwnd);
                 let cmd_r = state.command_bar_rect();
                 unsafe {
                     InvalidateRect(hwnd, &cmd_r, 0);
+                }
+                if !frame.active || state.loader.is_loading() {
+                    if let Some(sb_r) = state.status_bar_rect() {
+                        unsafe {
+                            InvalidateRect(hwnd, &sb_r, 0);
+                        }
+                    }
                 }
             }
             0
@@ -501,7 +516,8 @@ pub(crate) fn hydrate_editor_step(state: &mut AppState) {
         if now_vis != first_vis {
             SendMessageW(state.editor, EM_LINESCROLL, 0, first_vis - now_vis);
         }
-        SendMessageW(state.editor, EM_SETMODIFY, was_modified as WPARAM, 0);
+        let keep_modified = if state.tab().dirty { was_modified } else { 0 };
+        SendMessageW(state.editor, EM_SETMODIFY, keep_modified as WPARAM, 0);
         SendMessageW(state.editor, WM_SETREDRAW, 1, 0);
     }
     state.suppress_change = false;

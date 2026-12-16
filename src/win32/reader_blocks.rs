@@ -31,7 +31,14 @@ impl<'a> PaintCtx<'a> {
                     spans,
                 } => {
                     let font = self.fonts.for_heading(*level);
-                    y += scale_dp(if *level <= 2 { 10 } else { 6 }, dpi);
+                    let top_gap = if y <= scale_dp(28, dpi) {
+                        scale_dp(4, dpi)
+                    } else if *level <= 2 {
+                        scale_dp(18, dpi)
+                    } else {
+                        scale_dp(12, dpi)
+                    };
+                    y += top_gap;
                     if !self.dry_run && self.record_anchors {
                         self.anchors.push((*source_line, y));
                     }
@@ -45,14 +52,14 @@ impl<'a> PaintCtx<'a> {
                     );
                     if *level <= 2 {
                         self.fill_box(left, y, left + max_w, y + 1, self.palette.border);
-                        y += scale_dp(8, dpi);
+                        y += scale_dp(10, dpi);
                     } else {
-                        y += scale_dp(4, dpi);
+                        y += scale_dp(6, dpi);
                     }
                 }
                 DocBlock::Paragraph { spans, .. } => {
                     y = self.render_spans(spans, left, y, max_w, None, self.palette.text_primary);
-                    y += scale_dp(8, dpi);
+                    y += scale_dp(12, dpi);
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
                     let top = y;
@@ -163,7 +170,7 @@ impl<'a> PaintCtx<'a> {
                         }
                         cy += code_h;
                     }
-                    y = top + box_h + scale_dp(10, dpi);
+                    y = top + box_h + scale_dp(14, dpi);
                 }
                 DocBlock::BlockQuote { blocks: inner, .. } => {
                     let top = y;
@@ -229,7 +236,7 @@ impl<'a> PaintCtx<'a> {
                         accent,
                     );
                     let _ = self.render_blocks(inner, left + pad, inner_top, inner_w);
-                    y = card_bottom + scale_dp(10, dpi);
+                    y = card_bottom + scale_dp(14, dpi);
                 }
                 DocBlock::List { items } => {
                     let indent_step = scale_dp(18, dpi);
@@ -337,7 +344,7 @@ impl<'a> PaintCtx<'a> {
                         (left, max_w)
                     };
                     y = self.render_table(headers, alignments, rows, tbl_left, y, tbl_max_w);
-                    y += scale_dp(12, dpi);
+                    y += scale_dp(16, dpi);
                 }
                 DocBlock::ThematicBreak => {
                     self.fill_box(

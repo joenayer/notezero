@@ -8,10 +8,42 @@ use windows_sys::Win32::Graphics::Gdi::{
     DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
+use crate::win32::fluent_draw::fill_and_stroke_round_rect;
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::encoding::{Encoding, LineEnding, TextStats};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusNoticeKind {
+    Info,
+    Warning,
+    Loading,
+}
+
+pub struct StatusNotice {
+    pub text: String,
+    pub warning: bool,
+    pub created_at: std::time::Instant,
+}
+
+impl StatusNotice {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            warning: false,
+            created_at: std::time::Instant::now(),
+        }
+    }
+
+    pub fn warn(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            warning: true,
+            created_at: std::time::Instant::now(),
+        }
+    }
+}
 
 pub struct StatusInfo<'a> {
     pub line: usize,
@@ -24,7 +56,31 @@ pub struct StatusInfo<'a> {
     pub auto_save: bool,
     pub follow_tail: bool,
     pub read_only: bool,
-    pub notice: Option<(&'a str, bool)>,
+    pub notice: Option<(&'a str, StatusNoticeKind)>,
+}
+
+fn draw_vsep(hdc: HDC, x: i32, h: i32, color: u32) {
+    let y1 = (h / 4).max(4);
+    let y2 = (h - y1).max(y1 + 2);
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old = SelectObject(hdc, pen);
+        MoveToEx(hdc, x, y1, std::ptr::null_mut());
+        LineTo(hdc, x, y2);
+        SelectObject(hdc, old);
+        DeleteObject(pen);
+    }
+}
+
+fn measure_text_w(hdc: HDC, wide: &[u16]) -> i32 {
+    let mut sz = SIZE { cx: 0, cy: 0 };
+    let len = wide.len().saturating_sub(1) as i32;
+    if len > 0 {
+        unsafe {
+            GetTextExtentPoint32W(hdc, wide.as_ptr(), len, &mut sz);
+        }
+    }
+    sz.cx
 }
 
 fn format_with_commas(n: usize) -> String {
@@ -99,121 +155,180 @@ pub fn paint_status_bar(
         let char_unit = pluralize(info.stats.chars, "character", "characters");
         let word_unit = pluralize(info.stats.words, "word", "words");
 
-        let left_text = if let Some((msg, is_warn)) = info.notice {
-            if is_warn {
-                format!("! {msg}")
-            } else {
-                format!("✓ {msg}")
-            }
-        } else if w >= wide_left {
-            format!(
-                "Ln {}, Col {}   |   {} {}, {} {}, {} min read",
-                format_with_commas(info.line),
-                format_with_commas(info.col),
-                chars_str,
-                char_unit,
-                words_str,
-                word_unit,
-                info.stats.reading_minutes
-            )
-        } else {
-            format!(
-                "Ln {}, Col {}   |   {} {}",
-                format_with_commas(info.line),
-                format_with_commas(info.col),
-                chars_str,
-                char_unit
-            )
-        };
-
-        if let Some((_, is_warn)) = info.notice {
-            SetTextColor(
-                mem_dc,
-                if is_warn {
-                    palette.alert_warning
-                } else {
-                    palette.accent
-                },
-            );
-        }
-
-        let right_text = if w >= wide_right {
-            let auto_seg = if info.auto_save {
-                "   |   Auto-Save"
-            } else {
-                ""
+        let left_segments: Vec<String> = if let Some((msg, kind)) = info.notice {
+            let formatted = match kind {
+                StatusNoticeKind::Warning => format!("! {msg}"),
+                StatusNoticeKind::Info => format!("✓ {msg}"),
+                StatusNoticeKind::Loading => msg.to_owned(),
             };
-            let tail_seg = if info.follow_tail { "   |   Tail" } else { "" };
-            let ro_seg = if info.read_only { "   |   RO" } else { "" };
-            format!(
-                "[{}]{}{}{}   |   {}%   |   {}   |   {}",
-                info.badge,
-                auto_seg,
-                tail_seg,
-                ro_seg,
-                info.zoom_percent,
-                info.eol.display_name(),
-                info.encoding.display_name()
-            )
+            vec![formatted]
+        } else if w >= wide_left {
+            vec![
+                format!(
+                    "Ln {}, Col {}",
+                    format_with_commas(info.line),
+                    format_with_commas(info.col)
+                ),
+                format!(
+                    "{} {}, {} {}, {} min read",
+                    chars_str, char_unit, words_str, word_unit, info.stats.reading_minutes
+                ),
+            ]
         } else {
-            let auto_seg = if info.auto_save { " Auto-Save" } else { "" };
-            let tail_seg = if info.follow_tail { " Tail" } else { "" };
-            let ro_seg = if info.read_only { " RO" } else { "" };
-            format!(
-                "[{}]{}{}{} {}% {} {}",
-                info.badge,
-                auto_seg,
-                tail_seg,
-                ro_seg,
-                info.zoom_percent,
-                info.eol.short_name(),
-                info.encoding.display_name()
-            )
+            vec![
+                format!(
+                    "Ln {}, Col {}",
+                    format_with_commas(info.line),
+                    format_with_commas(info.col)
+                ),
+                format!("{} {}", chars_str, char_unit),
+            ]
         };
 
-        let lw = to_wide(&left_text);
-        let rw = to_wide(&right_text);
-        let mut r_sz = SIZE { cx: 0, cy: 0 };
-        let rw_len = rw.len().saturating_sub(1) as i32;
-        if rw_len > 0 {
-            GetTextExtentPoint32W(mem_dc, rw.as_ptr(), rw_len, &mut r_sz);
+        let mut right_segments: Vec<String> = Vec::with_capacity(6);
+        if info.auto_save {
+            right_segments.push("Auto-Save".to_owned());
         }
+        if info.follow_tail {
+            right_segments.push("Tail".to_owned());
+        }
+        if info.read_only {
+            right_segments.push("RO".to_owned());
+        }
+        right_segments.push(format!("{}%", info.zoom_percent));
+        right_segments.push(
+            if w >= wide_right {
+                info.eol.display_name()
+            } else {
+                info.eol.short_name()
+            }
+            .to_owned(),
+        );
+        right_segments.push(info.encoding.display_name().to_owned());
 
-        // Dynamic right allocation: never crowd left below 40% width, and ellipsize both if needed.
+        let sep_gap = scale_dp(9, dpi);
+        let badge_pad_x = scale_dp(6, dpi);
+        let badge_w_wide = to_wide(info.badge);
+        let badge_text_w = measure_text_w(mem_dc, &badge_w_wide);
+        let badge_pill_w = (badge_text_w + badge_pad_x * 2).max(scale_dp(24, dpi));
+        let badge_h = (h - scale_dp(8, dpi)).max(scale_dp(14, dpi));
+        let badge_top = (h - badge_h) / 2;
+
+        // Measure right side (badge pill + hairline-separated metadata segments)
+        let right_wides: Vec<(Vec<u16>, i32)> = right_segments
+            .iter()
+            .map(|s| {
+                let wide = to_wide(s);
+                let tw = measure_text_w(mem_dc, &wide);
+                (wide, tw)
+            })
+            .collect();
+        let total_right_needed = badge_pill_w
+            + right_wides
+                .iter()
+                .map(|(_, tw)| sep_gap * 2 + 1 + *tw)
+                .sum::<i32>();
+
         let inner_w = (w - pad_x * 2).max(1);
-        let max_right_w = ((inner_w * 55) / 100).max(scale_dp(80, dpi));
-        let right_w = r_sz.cx.min(max_right_w);
+        let max_right_w = ((inner_w * 58) / 100).max(scale_dp(80, dpi));
+        let right_w = total_right_needed.min(max_right_w);
         let right_left = (w - pad_x - right_w).max(pad_x + gap);
         let left_right = (right_left - gap).max(pad_x + scale_dp(24, dpi));
 
-        let mut left_r = RECT {
-            left: pad_x,
-            top: 1,
-            right: left_right,
-            bottom: h,
+        // Paint left side with crisp 1px vertical hairline separators
+        let left_color = match info.notice {
+            Some((_, StatusNoticeKind::Warning)) => palette.alert_warning,
+            Some((_, StatusNoticeKind::Info)) => palette.accent,
+            Some((_, StatusNoticeKind::Loading)) | None => palette.text_muted,
         };
-        let mut right_r = RECT {
-            left: right_left,
-            top: 1,
-            right: w - pad_x,
-            bottom: h,
-        };
+        SetTextColor(mem_dc, left_color);
+        let mut lx = pad_x;
+        for (idx, seg) in left_segments.iter().enumerate() {
+            if idx > 0 {
+                if lx + sep_gap * 2 + 1 >= left_right {
+                    break;
+                }
+                lx += sep_gap;
+                draw_vsep(mem_dc, lx, h, palette.border);
+                lx += 1 + sep_gap;
+            }
+            let sw = to_wide(seg);
+            let tw = measure_text_w(mem_dc, &sw);
+            let seg_right = (lx + tw + scale_dp(2, dpi)).min(left_right);
+            if seg_right <= lx {
+                break;
+            }
+            let mut seg_r = RECT {
+                left: lx,
+                top: 1,
+                right: seg_right,
+                bottom: h,
+            };
+            DrawTextW(
+                mem_dc,
+                sw.as_ptr(),
+                -1,
+                &mut seg_r,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            lx = seg_right;
+        }
 
-        DrawTextW(
-            mem_dc,
-            lw.as_ptr(),
-            -1,
-            &mut left_r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
+        // Paint right side right-to-left: encoding, EOL, zoom, flags, then subtle rounded badge pill
         SetTextColor(mem_dc, palette.text_muted);
-        DrawTextW(
-            mem_dc,
-            rw.as_ptr(),
-            -1,
-            &mut right_r,
-            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
+        let mut rx = w - pad_x;
+        for (idx, (wide, tw)) in right_wides.iter().enumerate().rev() {
+            let seg_l = (rx - *tw).max(right_left);
+            if seg_l >= rx {
+                break;
+            }
+            let mut seg_r = RECT {
+                left: seg_l,
+                top: 1,
+                right: rx,
+                bottom: h,
+            };
+            DrawTextW(
+                mem_dc,
+                wide.as_ptr(),
+                -1,
+                &mut seg_r,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+            rx = seg_l;
+            if idx > 0 || rx - sep_gap * 2 - 1 - badge_pill_w >= right_left {
+                let sep_x = rx - sep_gap - 1;
+                if sep_x > right_left {
+                    draw_vsep(mem_dc, sep_x, h, palette.border);
+                    rx = sep_x - sep_gap;
+                } else {
+                    break;
+                }
+            }
+        }
+        if rx - badge_pill_w >= right_left {
+            let pill_r = RECT {
+                left: rx - badge_pill_w,
+                top: badge_top,
+                right: rx,
+                bottom: badge_top + badge_h,
+            };
+            fill_and_stroke_round_rect(
+                mem_dc,
+                pill_r,
+                palette.window_bg,
+                palette.border,
+                scale_dp(4, dpi).max(2),
+            );
+            let mut text_r = pill_r;
+            DrawTextW(
+                mem_dc,
+                badge_w_wide.as_ptr(),
+                -1,
+                &mut text_r,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | 1, // DT_CENTER = 1
+            );
+        }
 
         SelectObject(mem_dc, old_f);
         BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);

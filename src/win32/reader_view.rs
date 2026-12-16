@@ -308,6 +308,7 @@ pub struct ReaderPaintOpts<'a> {
     pub doc_gen: u64,
     pub zoom_percent: i32,
     pub find_query: &'a str,
+    pub loading_label: Option<&'a str>,
     pub fonts: &'a ReaderFonts,
     pub metrics: &'a LayoutMetrics,
 }
@@ -360,24 +361,87 @@ pub fn paint_reader_view(
         if doc.blocks.is_empty() {
             state.anchors.clear();
             state.invalidate_layout();
-            // Break-UI #15: Muted centered empty-state message for 0-byte files
-            let mut empty_r = RECT {
-                left: col_left,
-                top: (h / 3).max(scale_dp(24, dpi)),
-                right: col_left + col_w,
-                bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
-            };
-            let old_f = SelectObject(mem_dc, opts.fonts.body);
-            SetTextColor(mem_dc, palette.text_muted);
-            let msg = to_wide("Empty document — switch to Source or Split view to start writing");
-            DrawTextW(
-                mem_dc,
-                msg.as_ptr(),
-                -1,
-                &mut empty_r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(mem_dc, old_f);
+            if let Some(loading_text) = opts.loading_label {
+                // Calm Fluent 2 loading state: never flash "Empty document" while a file is loading.
+                let skel_top = (h / 4).max(scale_dp(36, dpi));
+                let radius = scale_dp(4, dpi).max(2);
+                let title_w = (col_w * 42 / 100).max(scale_dp(120, dpi));
+                let title_h = scale_dp(18, dpi);
+                fill_round_rect(
+                    mem_dc,
+                    RECT {
+                        left: col_left,
+                        top: skel_top,
+                        right: col_left + title_w,
+                        bottom: skel_top + title_h,
+                    },
+                    palette.surface_bg,
+                    radius,
+                );
+                let line_h_sk = scale_dp(11, dpi);
+                let line_gap = scale_dp(10, dpi);
+                let widths = [88, 96, 72];
+                for (idx, pct) in widths.iter().enumerate() {
+                    let ly = skel_top
+                        + title_h
+                        + scale_dp(18, dpi)
+                        + (idx as i32) * (line_h_sk + line_gap);
+                    let lw = (col_w * pct / 100).max(scale_dp(80, dpi));
+                    fill_round_rect(
+                        mem_dc,
+                        RECT {
+                            left: col_left,
+                            top: ly,
+                            right: col_left + lw,
+                            bottom: ly + line_h_sk,
+                        },
+                        palette.surface_bg,
+                        radius,
+                    );
+                }
+                let lbl_top = skel_top
+                    + title_h
+                    + scale_dp(18, dpi)
+                    + 3 * (line_h_sk + line_gap)
+                    + scale_dp(12, dpi);
+                let mut lbl_r = RECT {
+                    left: col_left,
+                    top: lbl_top,
+                    right: col_left + col_w,
+                    bottom: lbl_top + base_line_h,
+                };
+                let old_f = SelectObject(mem_dc, opts.fonts.small);
+                SetTextColor(mem_dc, palette.text_muted);
+                let msg = to_wide(loading_text);
+                DrawTextW(
+                    mem_dc,
+                    msg.as_ptr(),
+                    -1,
+                    &mut lbl_r,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(mem_dc, old_f);
+            } else {
+                // Break-UI #15: Muted centered empty-state message for 0-byte files
+                let mut empty_r = RECT {
+                    left: col_left,
+                    top: (h / 3).max(scale_dp(24, dpi)),
+                    right: col_left + col_w,
+                    bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
+                };
+                let old_f = SelectObject(mem_dc, opts.fonts.body);
+                SetTextColor(mem_dc, palette.text_muted);
+                let msg =
+                    to_wide("Empty document — switch to Source or Split view to start writing");
+                DrawTextW(
+                    mem_dc,
+                    msg.as_ptr(),
+                    -1,
+                    &mut empty_r,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(mem_dc, old_f);
+            }
             state.content_height = h;
         } else {
             let cache_key = LayoutCacheKey {

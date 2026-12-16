@@ -68,7 +68,9 @@ impl AppState {
             Ok(data) => {
                 let total_bytes = data.text.len();
                 self.install_loaded_file(data);
-                if self.tab().editor_hydrated_bytes < total_bytes {
+                if self.loader.has_in_flight() {
+                    // Keep loading bar active until all concurrent multi-file opens finish.
+                } else if self.tab().editor_hydrated_bytes < total_bytes {
                     self.loader.notify_hydration(
                         self.hwnd,
                         self.tab().editor_hydrated_bytes,
@@ -79,7 +81,9 @@ impl AppState {
                 }
             }
             Err(err_msg) => {
-                self.loader.bar.cancel();
+                if !self.loader.has_in_flight() {
+                    self.loader.bar.cancel();
+                }
                 self.invalidate();
                 show_info(self.hwnd, "NoteZero", &err_msg);
                 let _ = res.path;

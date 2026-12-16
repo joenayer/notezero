@@ -162,15 +162,29 @@ pub(crate) fn compute_layout(
         ),
     ];
 
-    let copy_rich_rect = RECT {
-        left: (pill_left - gap - copy_w).max(outline_rect.right + scale_dp(40, dpi)),
-        top: btn_top,
-        right: (pill_left - gap).max(outline_rect.right + scale_dp(40, dpi)),
-        bottom: btn_bottom,
+    let hide_copy = width < scale_dp(560, dpi);
+    let copy_rich_rect = if hide_copy {
+        RECT {
+            left: pill_left - gap,
+            top: btn_top,
+            right: pill_left - gap,
+            bottom: btn_bottom,
+        }
+    } else {
+        RECT {
+            left: (pill_left - gap - copy_w).max(outline_rect.right + scale_dp(40, dpi)),
+            top: btn_top,
+            right: (pill_left - gap).max(outline_rect.right + scale_dp(40, dpi)),
+            bottom: btn_bottom,
+        }
     };
 
     let tabs_zone_left = outline_rect.right + gap;
-    let tabs_zone_right = (copy_rich_rect.left - gap).max(tabs_zone_left);
+    let tabs_zone_right = if hide_copy {
+        (pill_left - gap).max(tabs_zone_left)
+    } else {
+        (copy_rich_rect.left - gap).max(tabs_zone_left)
+    };
     let min_tab_w = scale_dp(96, dpi);
     let max_tab_w = scale_dp(216, dpi);
     let total_avail = (tabs_zone_right - tabs_zone_left - add_w - gap).max(0);
@@ -238,11 +252,13 @@ pub(crate) fn compute_layout(
             right,
             bottom: rect.bottom,
         };
+        let close_h = (tr.bottom - tr.top - scale_dp(6, dpi)).clamp(scale_dp(18, dpi), btn_h);
+        let close_top = tr.top + ((tr.bottom - tr.top) - close_h) / 2;
         let cr = RECT {
             left: (tr.right - close_w).max(tr.left + scale_dp(12, dpi)),
-            top: btn_top,
+            top: close_top,
             right: tr.right,
-            bottom: btn_bottom,
+            bottom: close_top + close_h,
         };
         visible_tabs.push(VisibleTabRect {
             index: idx,
