@@ -2,7 +2,7 @@
 
 NoteZero is a sub-1 MiB standalone **Rust + native Win32** replacement for Windows 11 Notepad.
 Keep every change minimal, deterministic, and verified before committing.
-Read [`CONSTRAINTS.md`](CONSTRAINTS.md) and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) before writing code; never weaken their thresholds or drift from canonical domain terms.
+Read [`ENDSTATE.md`](ENDSTATE.md), [`CONSTRAINTS.md`](CONSTRAINTS.md), and [`docs/GLOSSARY.md`](docs/GLOSSARY.md) before picking any work or writing code. Pick the highest-priority unchecked item in `ENDSTATE.md` (core features first, micro-optimizations last), never weaken threshold ratchets, and never drift from canonical domain terms.
 
 ## Commands
 
@@ -54,7 +54,8 @@ make verify
 15. **Go To Line dialog wiring**: `IDM_EDIT_GOTO` in `src/win32/commands.rs` must delegate to `show_goto_line_dialog(self)` (never a placeholder stub).
 16. **Zero `.unwrap()`/`.expect()` across all `src/`**: zero `.unwrap()` or `.expect()` calls in any `src/` production code (outside `#[cfg(test)]`), including `src/win32/`.
 17. **Win32 `GlobalAlloc` leak guard**: any `src/win32/` file calling `GlobalAlloc(` must also include `GlobalFree(` error-path cleanup.
-18. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+18. **`ENDSTATE.md` verified completion guard**: every checked-off `- [x]` item in `ENDSTATE.md` must reference at least one existing test or script path (`tests/*.rs` or `scripts/*`).
+19. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
 
 ## Workflow Hygiene
 

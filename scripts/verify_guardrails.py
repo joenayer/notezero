@@ -449,6 +449,29 @@ def check_goto_dialog_wired(errors: list[str]) -> None:
         )
 
 
+def check_endstate_verified_paths(errors: list[str]) -> None:
+    """Rule 18: Every checked-off `- [x]` item in ENDSTATE.md must cite an existing test/script path."""
+    endstate = ROOT / "ENDSTATE.md"
+    if not endstate.is_file():
+        errors.append("ENDSTATE.md: missing canonical roadmap file (Rule 18)")
+        return
+    path_re = re.compile(r"`((?:tests|scripts)/[A-Za-z0-9_./-]+)`")
+    for idx, line in enumerate(endstate.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.lstrip().startswith("- [x]"):
+            continue
+        cited = path_re.findall(line)
+        if not cited:
+            errors.append(
+                f"ENDSTATE.md:{idx}: checked-off item must cite at least one verified `tests/...` or `scripts/...` path (Rule 18)"
+            )
+            continue
+        for rel in cited:
+            if not (ROOT / rel).is_file():
+                errors.append(
+                    f"ENDSTATE.md:{idx}: cited verification path `{rel}` does not exist (Rule 18)"
+                )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -529,6 +552,7 @@ def main() -> int:
     check_win32_command_id_wiring(errors)
     check_temp_file_safety(src_files, errors)
     check_goto_dialog_wired(errors)
+    check_endstate_verified_paths(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -545,7 +569,7 @@ def main() -> int:
         f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified, "
         f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired, "
         f"Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero unwrap/expect in src/, "
-        f"Rule 17 GlobalFree cleanup)."
+        f"Rule 17 GlobalFree cleanup, Rule 18 ENDSTATE.md verified paths)."
     )
     return 0
 

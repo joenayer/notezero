@@ -135,6 +135,8 @@ pub const IDC_MATCH_CASE: usize = 6107;
 pub const IDC_WRAP_AROUND: usize = 6108;
 pub const IDC_FIND_CLOSE: usize = 6109;
 pub const IDC_FIND_COUNT: usize = 6110;
+pub const IDC_FIND_REGEX: usize = 6111;
+pub const IDC_FIND_EXTENDED: usize = 6112;
 
 /// CLI options forwarded to the Win32 GUI startup.
 #[derive(Debug, Clone, Default)]
