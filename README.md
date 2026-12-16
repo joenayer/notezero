@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-0067C0.svg)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4.svg)](#build-from-source)
 
-**An `844.5 KiB` native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
+**A sub-1 MiB native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero ships as a single standalone **`844.5 KiB`** (`864,768 bytes`) Windows x64 `.exe`. It pairs native Win32 startup speed (`74.1 ms` avg) and low memory overhead (`2.73 MB` Private Memory) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Instant Large-File Open** (`5 MB` in `98.8 ms`, `20 MB` in `177.2 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and **CVE-2026-20841** link protection.
+NoteZero `v1.0.0` ships as a single standalone **`~886 KiB`** Windows x64 `.exe`. It pairs native Win32 startup speed (`74.1 ms` avg) and low memory overhead (`2.73 MB` Private Memory) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `98.8 ms`, `20 MB` in `177.2 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and **CVE-2026-20841** link protection.
 
 ## Verified `v0.3.0` Windows 11 Benchmarks
 
@@ -20,7 +20,7 @@ Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive 
 | 5 MB `.txt` open (`5.2 MB`, 52k lines) | **98.8 ms** avg (`97.9–99.7 ms`) | Progressive hydration (`7.1×` faster than `v0.2.1`) |
 | 20 MB `.txt` open (`20.6 MB`, 208k lines) | **177.2 ms** avg (`165.2–193.9 ms`) | Progressive hydration (`12.5×` faster than `v0.2.1`) |
 | Live memory (`sample_math_mermaid.md`) | **2.73 MB** Private (`15.14 MB` WS) | Interactive Reader View (`Responding=True`) |
-| Core safety & test suite | **88/88** tests, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
+| Core safety & test suite | **103/103** tests, **13/13** guardrails, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
@@ -55,18 +55,18 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete format matri
 - **Diffs, Logs & Plain Text (`.diff`, `.patch`, `.log`, `.txt`)**: Unified diff hunk coloring, soft-wrapped `.log` severity highlighting + `.LOG` auto-timestamping, and full Notepad encoding/newline parity (UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI, CRLF/LF/CR).
 - **Workflow & Recovery**: Collapsible Document Outline (`Ctrl+Shift+O`), draggable Split View divider with bidirectional synchronized scroll, 1-click **Copy Rich Text (`CF_HTML`)** (`Ctrl+Shift+C`), LLM paste unescaper (`Ctrl+Shift+V`), 500 ms atomic `NZS1` scratchpad recovery, idle-debounced Auto-Save, `Compare with Disk`, and zero-CDN `Ctrl+P` Print / Save as PDF.
 
-## 1-Command Windows 11 Explorer Integration (Zero Admin)
+## 1-Command Windows 11 Installer & Explorer Integration (Zero Admin)
 
-Adds **"Open with NoteZero"** to the Windows 11 right-click menu and registers NoteZero in **"Open with"** for all **19 supported file types** strictly under `HKCU:\Software\Classes` (zero UAC prompt, defaulting to `D:\notezero\notezero.exe`):
+Installs `notezero.exe`, adds **"Open with NoteZero"** to the Windows 11 right-click menu, and registers NoteZero in **"Open with"** for all **19 supported file types** strictly under `HKCU:\Software\Classes` (zero UAC prompt, defaulting to `D:\notezero\notezero.exe`):
 
 ```powershell
-# Install (defaults to D:\notezero\notezero.exe; add -WhatIf for a dry run)
+# Full one-click install (binary + Explorer integration, optional -CreateStartMenuShortcut)
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install_notezero.ps1 -SourceExe .\notezero.exe
+
+# Or register Explorer context menu only (add -WhatIf for a dry run)
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install_context_menu.ps1
 
-# Custom path example
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install_context_menu.ps1 -ExePath "D:\tools\notezero\notezero.exe"
-
-# Uninstall cleanly (zero leftover keys)
+# Uninstall Explorer integration cleanly (zero leftover keys)
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 ```
 
@@ -74,14 +74,19 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 
 | Action | Shortcut |
 | --- | --- |
+| Command Palette (fuzzy commands, tabs & recent files) | `Ctrl+K` / `Ctrl+Shift+P` |
 | Settings & Themes | `Ctrl+,` |
 | Reader / Split / Source View | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
 | Toggle Reader View | `Ctrl+Shift+M` |
 | Toggle Document Outline sidebar | `Ctrl+Shift+O` |
+| Follow File (Live Tail) | `Ctrl+Shift+F` |
+| Reopen Closed Tab | `Ctrl+Shift+T` |
+| Clean AI Output / Pretty-Print JSON | `Ctrl+Shift+K` / `Ctrl+Shift+J` |
 | Print / Save as PDF (zero-CDN) | `Ctrl+P` |
 | Copy Rich Text (`CF_HTML` + plain text) | `Ctrl+Shift+C` |
 | Paste Clean (LLM JSON/newline unescape) | `Ctrl+Shift+V` |
 | Export XSS-safe standalone HTML5 | `Ctrl+E` |
+| Cycle focus between Editor & Reader panes | `F6` |
 | New tab / New window / Close tab | `Ctrl+N` (or `Ctrl+T`) / `Ctrl+Shift+N` / `Ctrl+W` |
 | Next tab / Previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Open / Save / Save As / Save All | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+Alt+S` |

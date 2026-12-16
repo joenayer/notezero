@@ -5,6 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-15
+
+### Added
+- **Native Win32 Command Palette (`Ctrl+K` / `Ctrl+Shift+P`, `src/win32/palette_dialog.rs`, PR #20)**: Fluent 2 themed modal with live `fuzzy_score` filtering over all commands, open tabs, and MRU recent files, full `Up`/`Down`/`Enter`/`Escape` keyboard navigation, and post-close dispatch.
+- **Syntax-Highlighted Fenced Code Blocks (`src/core/syntax.rs`, `src/win32/reader_blocks.rs`, PRs #18 & #19)**: Pure-Rust zero-dependency syntax tokenizer covering Rust, Python, JS/TS, JSON, SQL, Bash/PowerShell, C/C++, Go, TOML, and YAML with WCAG-compliant Light & Dark token palettes.
+- **AI-Agent & Power-User Workflows (`src/core/agent_tools.rs`, `src/win32/agent_ui.rs`, PRs #18 & #19)**:
+  - **Live File Tail / Follow Mode (`Ctrl+Shift+F`)** with auto-scroll on disk reload and `"Tail"` status bar badge.
+  - **Reopen Closed Tab (`Ctrl+Shift+T`)** with 16-tab history stack and in-memory fallback.
+  - **Clean AI Output (`Ctrl+Shift+K`)** stripping zero-width characters, trailing whitespace, excessive blank lines, escaped newlines, and chat preambles.
+  - **Pretty-Print JSON (`Ctrl+Shift+J`)** pure-Rust zero-dependency 2-space JSON formatter with undo integration.
+  - **In-Reader Find (`src/core/reader_search.rs`)** jumping directly to matching blocks in Reader View.
+- **Keyboard Navigation & One-Click Installer**: `F6` pane focus cycling (`src/win32/app_events.rs`) and zero-admin Drive D installer (`scripts/install_notezero.ps1`).
+- **Exhaustive Stress & Fuzz Test Suite (`tests/stress_fuzz_tests.rs`, 103 total tests)**: Covers 50k-line pipelines, pathological Markdown/Unicode/RTL/emoji, CVE-2026-20841 URL fuzzing, 20-language syntax highlighting, binary `NZS1` corruption resilience, and INI clamping.
+
+### Changed
+- **Modular Architecture & Strict Agentic-Era SDLC Guardrails (PRs #15–#20)**:
+  - Decomposed all core and Win32 monoliths cleanly under a ratcheted **650-line** ceiling across all 67 Rust files (`docs/ARCHITECTURE.md`, `docs/BENCHMARKS.md`).
+  - Codified **Guardrail Rule 12** (0 `.unwrap()`/`.expect()`/`panic!`/`todo!`/`unimplemented!` in `src/core/` production code) and **Guardrail Rule 13** (every `IDM_*` command in `src/win32/mod.rs` must be dispatched in `src/win32/commands.rs`).
+
 ## [0.3.0] - 2026-12-15
 
 ### Added
