@@ -4,7 +4,7 @@
 Enforces:
 1. Zero `unsafe` keyword usage anywhere inside `src/core/`.
 2. Zero `#[allow(...)]` or `#![allow(...)]` lint suppressions in `src/` or `tests/`.
-3. Every `.rs` file under `src/` and `tests/` is strictly under 650 lines.
+3. Every `.rs` file under `src/` and `tests/` is strictly under 600 lines.
 4. Zero stale brand leaks in tracked code/docs (excluding `CHANGELOG.md` historical notes).
 5. `Cargo.toml` `[package]` name equals `notezero`.
 6. Presence of CVE-2026-20841 link-guard tests in `tests/`.
@@ -37,7 +37,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAX_LINES = 650
+MAX_LINES = 600
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
@@ -543,7 +543,9 @@ def main() -> int:
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
         f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified, "
-        f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired)."
+        f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired, "
+        f"Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero unwrap/expect in src/, "
+        f"Rule 17 GlobalFree cleanup)."
     )
     return 0
 

@@ -8,6 +8,7 @@ pub mod design_tokens;
 pub mod diff_engine;
 pub mod encoding;
 pub mod file_watch;
+pub(crate) mod json_fmt;
 pub mod reader;
 pub mod reader_formats;
 pub mod reader_html;

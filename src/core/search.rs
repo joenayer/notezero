@@ -68,37 +68,80 @@ pub fn find_all(haystack: &str, needle: &str, opts: SearchOptions) -> Vec<MatchS
         return matches;
     }
 
-    // Unicode-safe case-insensitive matching preserving original byte boundaries.
-    let needle_chars: Vec<String> = needle
-        .chars()
-        .map(|c| c.to_lowercase().to_string())
-        .collect();
-    let hay_chars: Vec<(usize, usize, String)> = haystack
-        .char_indices()
-        .map(|(idx, ch)| (idx, idx + ch.len_utf8(), ch.to_lowercase().to_string()))
-        .collect();
-
-    if needle_chars.len() > hay_chars.len() {
-        return matches;
+    if haystack.is_ascii() && needle.is_ascii() {
+        return find_all_ascii_ci(haystack, needle, opts.whole_word);
     }
 
+    find_all_unicode_ci(haystack, needle, opts.whole_word)
+}
+
+/// Zero-allocation ASCII case-insensitive scan (hot path for large logs, code, and prose).
+fn find_all_ascii_ci(haystack: &str, needle: &str, whole_word: bool) -> Vec<MatchSpan> {
+    let hay = haystack.as_bytes();
+    let ndl = needle.as_bytes();
+    let nlen = ndl.len();
+    if nlen == 0 || nlen > hay.len() {
+        return Vec::new();
+    }
+
+    let first_lo = ndl[0].to_ascii_lowercase();
+    let first_hi = ndl[0].to_ascii_uppercase();
+    let mut matches = Vec::new();
     let mut i = 0;
-    let limit = hay_chars.len() - needle_chars.len();
+    let limit = hay.len() - nlen;
     while i <= limit {
-        let mut matched = true;
-        for (j, nc) in needle_chars.iter().enumerate() {
-            if hay_chars[i + j].2 != *nc {
-                matched = false;
-                break;
+        let b = hay[i];
+        if (b == first_lo || b == first_hi) && hay[i..i + nlen].eq_ignore_ascii_case(ndl) {
+            let end = i + nlen;
+            if !whole_word || satisfies_whole_word(haystack, i, end) {
+                matches.push(MatchSpan { start: i, end });
+                i = end;
+                continue;
             }
         }
-        if matched {
-            let start = hay_chars[i].0;
-            let end = hay_chars[i + needle_chars.len() - 1].1;
-            if !opts.whole_word || satisfies_whole_word(haystack, start, end) {
-                matches.push(MatchSpan { start, end });
-                i += needle_chars.len();
-                continue;
+        i += 1;
+    }
+    matches
+}
+
+/// Flat-buffer Unicode case-insensitive matching preserving original UTF-8 byte boundaries.
+fn find_all_unicode_ci(haystack: &str, needle: &str, whole_word: bool) -> Vec<MatchSpan> {
+    let needle_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    let Some(&first) = needle_lower.first() else {
+        return Vec::new();
+    };
+    let nlen = needle_lower.len();
+
+    let mut hay_lower = Vec::with_capacity(haystack.len());
+    let mut hay_spans = Vec::with_capacity(haystack.len());
+    for (idx, ch) in haystack.char_indices() {
+        let end = idx + ch.len_utf8();
+        for lc in ch.to_lowercase() {
+            hay_lower.push(lc);
+            hay_spans.push((idx, end));
+        }
+    }
+
+    if nlen > hay_lower.len() {
+        return Vec::new();
+    }
+
+    let mut matches = Vec::new();
+    let mut i = 0;
+    let limit = hay_lower.len() - nlen;
+    while i <= limit {
+        if hay_lower[i] == first && hay_lower[i..i + nlen] == needle_lower[..] {
+            let start_ok = i == 0 || hay_spans[i].0 != hay_spans[i - 1].0;
+            let end_ok =
+                i + nlen == hay_spans.len() || hay_spans[i + nlen - 1].1 != hay_spans[i + nlen].1;
+            if start_ok && end_ok {
+                let start = hay_spans[i].0;
+                let end = hay_spans[i + nlen - 1].1;
+                if !whole_word || satisfies_whole_word(haystack, start, end) {
+                    matches.push(MatchSpan { start, end });
+                    i += nlen;
+                    continue;
+                }
             }
         }
         i += 1;
