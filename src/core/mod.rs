@@ -20,6 +20,7 @@ pub mod reader_outline;
 pub mod reader_search;
 pub mod reader_structured;
 pub mod reader_xml;
+pub mod regex;
 pub mod search;
 pub mod security;
 pub mod session;

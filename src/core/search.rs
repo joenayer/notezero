@@ -1,5 +1,9 @@
 //! Unicode-safe text search & replace with Match Case, Wrap Around, Whole Word,
+//! Notepad++ Extended escapes (`\n`, `\r`, `\t`), Regex mode with capture groups,
 //! match counting, and infinite-loop-free Replace All.
+
+pub use crate::core::regex::SearchMode;
+use crate::core::regex::{expand_replacement, unescape_extended, CompiledRegex};
 
 /// Search options for Find and Replace operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +241,195 @@ pub fn replace_all(
     }
     out.push_str(&haystack[last..]);
     (out, matches.len())
+}
+
+/// Finds all matches honoring `SearchMode` (`Normal`, `Extended`, or `Regex`).
+pub fn find_all_mode(
+    haystack: &str,
+    needle: &str,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> Vec<MatchSpan> {
+    if needle.is_empty() || haystack.is_empty() {
+        return Vec::new();
+    }
+    match mode {
+        SearchMode::Normal => find_all(haystack, needle, opts),
+        SearchMode::Extended => find_all(haystack, &unescape_extended(needle), opts),
+        SearchMode::Regex => CompiledRegex::compile(needle, opts.case_sensitive)
+            .map(|re| {
+                re.find_all(haystack)
+                    .into_iter()
+                    .map(|m| MatchSpan {
+                        start: m.start,
+                        end: m.end,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Finds the next match at or after `from_byte` honoring `SearchMode`.
+pub fn find_next_mode(
+    haystack: &str,
+    needle: &str,
+    from_byte: usize,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> Option<MatchSpan> {
+    let all = find_all_mode(haystack, needle, opts, mode);
+    if all.is_empty() {
+        return None;
+    }
+    if let Some(&m) = all.iter().find(|m| m.start >= from_byte) {
+        return Some(m);
+    }
+    if opts.wrap_around {
+        all.first().copied()
+    } else {
+        None
+    }
+}
+
+/// Finds the previous match strictly before `from_byte` honoring `SearchMode`.
+pub fn find_prev_mode(
+    haystack: &str,
+    needle: &str,
+    from_byte: usize,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> Option<MatchSpan> {
+    let all = find_all_mode(haystack, needle, opts, mode);
+    if all.is_empty() {
+        return None;
+    }
+    if let Some(&m) = all.iter().rev().find(|m| m.start < from_byte) {
+        return Some(m);
+    }
+    if opts.wrap_around {
+        all.last().copied()
+    } else {
+        None
+    }
+}
+
+/// Returns `(current_1based_index, total_count)` honoring `SearchMode`.
+pub fn match_summary_mode(
+    haystack: &str,
+    needle: &str,
+    cursor_byte: usize,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> (usize, usize) {
+    let all = find_all_mode(haystack, needle, opts, mode);
+    let total = all.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    for (idx, m) in all.iter().enumerate() {
+        if cursor_byte >= m.start && cursor_byte <= m.end {
+            return (idx + 1, total);
+        }
+    }
+    for (idx, m) in all.iter().enumerate() {
+        if m.start >= cursor_byte {
+            return (idx + 1, total);
+        }
+    }
+    (total, total)
+}
+
+/// Replaces the next match at or after `from_byte` honoring `SearchMode`.
+/// Returns `(updated_text, next_cursor_byte)` or `None` if no match found.
+pub fn replace_first_mode(
+    haystack: &str,
+    needle: &str,
+    replacement: &str,
+    from_byte: usize,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> Option<(String, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    match mode {
+        SearchMode::Normal => {
+            let m = find_next(haystack, needle, from_byte, opts)?;
+            let mut out = String::with_capacity(haystack.len() + replacement.len());
+            out.push_str(&haystack[..m.start]);
+            out.push_str(replacement);
+            out.push_str(&haystack[m.end..]);
+            Some((out, m.start + replacement.len()))
+        }
+        SearchMode::Extended => {
+            let n = unescape_extended(needle);
+            let r = unescape_extended(replacement);
+            let m = find_next(haystack, &n, from_byte, opts)?;
+            let mut out = String::with_capacity(haystack.len() + r.len());
+            out.push_str(&haystack[..m.start]);
+            out.push_str(&r);
+            out.push_str(&haystack[m.end..]);
+            Some((out, m.start + r.len()))
+        }
+        SearchMode::Regex => {
+            let re = CompiledRegex::compile(needle, opts.case_sensitive)?;
+            let all = re.find_all(haystack);
+            let m = all.iter().find(|m| m.start >= from_byte).or_else(|| {
+                if opts.wrap_around {
+                    all.first()
+                } else {
+                    None
+                }
+            })?;
+            let expanded = expand_replacement(replacement, haystack, m);
+            let mut out = String::with_capacity(haystack.len() + expanded.len());
+            out.push_str(&haystack[..m.start]);
+            out.push_str(&expanded);
+            out.push_str(&haystack[m.end..]);
+            Some((out, m.start + expanded.len()))
+        }
+    }
+}
+
+/// Replaces all non-overlapping matches honoring `SearchMode`.
+pub fn replace_all_mode(
+    haystack: &str,
+    needle: &str,
+    replacement: &str,
+    opts: SearchOptions,
+    mode: SearchMode,
+) -> (String, usize) {
+    if needle.is_empty() || haystack.is_empty() {
+        return (haystack.to_owned(), 0);
+    }
+    match mode {
+        SearchMode::Normal => replace_all(haystack, needle, replacement, opts),
+        SearchMode::Extended => replace_all(
+            haystack,
+            &unescape_extended(needle),
+            &unescape_extended(replacement),
+            opts,
+        ),
+        SearchMode::Regex => {
+            let Some(re) = CompiledRegex::compile(needle, opts.case_sensitive) else {
+                return (haystack.to_owned(), 0);
+            };
+            let matches = re.find_all(haystack);
+            if matches.is_empty() {
+                return (haystack.to_owned(), 0);
+            }
+            let mut out = String::with_capacity(haystack.len());
+            let mut last = 0;
+            for m in &matches {
+                out.push_str(&haystack[last..m.start]);
+                out.push_str(&expand_replacement(replacement, haystack, m));
+                last = m.end;
+            }
+            out.push_str(&haystack[last..]);
+            (out, matches.len())
+        }
+    }
 }
 
 /// Parses a user-entered Go To Line target (`"42"` or `"42:10"`), returning a 1-based line

@@ -14,7 +14,9 @@ use notezero::core::reader::{
     clean_llm_paste, detect_format, document_plain_text, export_html_with_palette, extract_outline,
     format_cf_html_with_palette, Document,
 };
-use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
+use notezero::core::search::{
+    find_next_mode, find_prev_mode, match_summary_mode, replace_all_mode, replace_first_mode,
+};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::agent_ui::{
@@ -48,26 +50,27 @@ use crate::win32::text_actions::{
     toggle_read_only, TextAction,
 };
 use crate::win32::{
-    to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
-    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_CASE_LOWER,
-    IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER, IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE,
-    IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE,
-    IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT,
-    IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO, IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC,
-    IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
-    IDM_EDIT_READ_ONLY, IDM_EDIT_REDO, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
-    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC,
-    IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
-    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
-    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_COMPARE_DISK, IDM_FILE_COPY_PATH, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML,
-    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT,
-    IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
-    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
-    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK,
-    IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
-    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_EXTENDED, IDC_FIND_INPUT, IDC_FIND_NEXT,
+    IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT,
+    IDC_WRAP_AROUND, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER,
+    IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT,
+    IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE, IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND,
+    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
+    IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC, IDM_EDIT_MOVE_LINE_DOWN,
+    IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REDO,
+    IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
+    IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING,
+    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
+    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE,
+    IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK,
+    IDM_FILE_COPY_PATH, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW,
+    IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE,
+    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
+    IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
+    IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
+    IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
+    IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN,
+    IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 
 impl TabState {
@@ -116,6 +119,7 @@ impl AppState {
         self.sync_from_editor();
         let query = self.find_bar.query();
         let opts = self.find_bar.options();
+        let mode = self.find_bar.mode();
         if query.is_empty() {
             self.find_bar.set_match_count(0, 0, false);
             self.invalidate();
@@ -137,14 +141,14 @@ impl AppState {
             self.tab().cursor_byte
         };
         let hit = if forward {
-            find_next(&text, &query, from, opts)
+            find_next_mode(&text, &query, from, opts, mode)
         } else {
-            find_prev(&text, &query, from, opts)
+            find_prev_mode(&text, &query, from, opts, mode)
         };
         if let Some(m) = hit {
             self.tab_mut().cursor_byte = m.start;
             self.set_editor_selection(m.start, m.end);
-            let (cur, total) = match_summary(&text, &query, m.start, opts);
+            let (cur, total) = match_summary_mode(&text, &query, m.start, opts, mode);
             self.find_bar.set_match_count(cur, total, true);
         } else {
             self.find_bar.set_match_count(0, 0, true);
@@ -157,16 +161,14 @@ impl AppState {
         let query = self.find_bar.query();
         let rep = self.find_bar.replacement();
         let opts = self.find_bar.options();
+        let mode = self.find_bar.mode();
         if query.is_empty() {
             return;
         }
         let text = self.tab().text.clone();
-        if let Some(m) = find_next(&text, &query, self.tab().cursor_byte, opts) {
-            let mut updated = String::with_capacity(text.len() + rep.len());
-            updated.push_str(&text[..m.start]);
-            updated.push_str(&rep);
-            updated.push_str(&text[m.end..]);
-            let next_pos = m.start + rep.len();
+        if let Some((updated, next_pos)) =
+            replace_first_mode(&text, &query, &rep, self.tab().cursor_byte, opts, mode)
+        {
             let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
             tab.text = updated.clone();
@@ -178,7 +180,7 @@ impl AppState {
             tab.reparse(parse_now);
             self.load_active_tab_into_editor();
             self.set_editor_selection(next_pos, next_pos);
-            let (cur, total) = match_summary(&self.tab().text, &query, next_pos, opts);
+            let (cur, total) = match_summary_mode(&self.tab().text, &query, next_pos, opts, mode);
             self.find_bar.set_match_count(cur, total, true);
             self.invalidate();
         }
@@ -189,10 +191,11 @@ impl AppState {
         let query = self.find_bar.query();
         let rep = self.find_bar.replacement();
         let opts = self.find_bar.options();
+        let mode = self.find_bar.mode();
         if query.is_empty() {
             return;
         }
-        let (updated, count) = replace_all(&self.tab().text, &query, &rep, opts);
+        let (updated, count) = replace_all_mode(&self.tab().text, &query, &rep, opts, mode);
         if count > 0 {
             let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
@@ -241,7 +244,9 @@ impl AppState {
         if cmd_id == IDC_FIND_INPUT && notify == EN_CHANGE as u16 {
             let q = self.find_bar.query();
             let opts = self.find_bar.options();
-            let (cur, total) = match_summary(&self.tab().text, &q, self.tab().cursor_byte, opts);
+            let mode = self.find_bar.mode();
+            let (cur, total) =
+                match_summary_mode(&self.tab().text, &q, self.tab().cursor_byte, opts, mode);
             self.find_bar.set_match_count(cur, total, !q.is_empty());
             self.invalidate();
             return;
@@ -388,7 +393,9 @@ impl AppState {
             IDM_EDIT_FIND_PREV | IDC_FIND_PREV => self.run_find(false),
             IDC_REPLACE_NEXT => self.run_replace_next(),
             IDC_REPLACE_ALL => self.run_replace_all(),
-            IDC_MATCH_CASE | IDC_WRAP_AROUND => self.run_find(true),
+            IDC_MATCH_CASE | IDC_WRAP_AROUND | IDC_FIND_REGEX | IDC_FIND_EXTENDED => {
+                self.run_find(true)
+            }
             IDC_FIND_CLOSE => {
                 self.find_bar.close();
                 self.layout_children();

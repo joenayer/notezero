@@ -13,12 +13,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::win32::theme::apply_control_theme;
 use crate::win32::{
-    from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_INPUT, IDC_FIND_NEXT,
-    IDC_FIND_PREV, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_INPUT, IDC_REPLACE_NEXT,
-    IDC_WRAP_AROUND,
+    from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
+    IDC_FIND_NEXT, IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL,
+    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
-use notezero::core::search::SearchOptions;
+use notezero::core::search::{SearchMode, SearchOptions};
 
 const EM_SETCUEBANNER: u32 = 0x1501;
 const SS_CENTERIMAGE: u32 = 0x0200;
@@ -34,6 +34,8 @@ pub struct FindBar {
     pub btn_replace_all: HWND,
     pub chk_case: HWND,
     pub chk_wrap: HWND,
+    pub chk_regex: HWND,
+    pub chk_extended: HWND,
     pub btn_close: HWND,
     pub lbl_count: HWND,
 }
@@ -121,6 +123,18 @@ impl FindBar {
             WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             IDC_WRAP_AROUND,
         );
+        let chk_regex = make(
+            &btn_cls,
+            ".*",
+            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+            IDC_FIND_REGEX,
+        );
+        let chk_extended = make(
+            &btn_cls,
+            "\\n",
+            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+            IDC_FIND_EXTENDED,
+        );
         let btn_close = make(
             &btn_cls,
             "×",
@@ -148,12 +162,14 @@ impl FindBar {
             btn_replace_all,
             chk_case,
             chk_wrap,
+            chk_regex,
+            chk_extended,
             btn_close,
             lbl_count,
         }
     }
 
-    fn all_controls(&self) -> [HWND; 10] {
+    fn all_controls(&self) -> [HWND; 12] {
         [
             self.find_edit,
             self.replace_edit,
@@ -163,6 +179,8 @@ impl FindBar {
             self.btn_replace_all,
             self.chk_case,
             self.chk_wrap,
+            self.chk_regex,
+            self.chk_extended,
             self.btn_close,
             self.lbl_count,
         ]
@@ -225,6 +243,8 @@ impl FindBar {
                 self.btn_prev,
                 self.chk_case,
                 self.chk_wrap,
+                self.chk_regex,
+                self.chk_extended,
                 self.lbl_count,
                 self.btn_close,
             ] {
@@ -250,12 +270,21 @@ impl FindBar {
 
         let next_w = scale_dp(52, dpi);
         let prev_w = scale_dp(52, dpi);
-        let case_w = scale_dp(46, dpi);
-        let wrap_w = scale_dp(58, dpi);
+        let case_w = scale_dp(44, dpi);
+        let wrap_w = scale_dp(56, dpi);
+        let mode_w = scale_dp(42, dpi);
         let close_w = metrics.min_hit_target;
-        let count_min = scale_dp(54, dpi);
-        let fixed_w = pad_x * 2 + gap * 6 + next_w + prev_w + case_w + wrap_w + close_w + count_min;
-        let input_w = (w - fixed_w).clamp(scale_dp(110, dpi), scale_dp(280, dpi));
+        let count_min = scale_dp(50, dpi);
+        let fixed_w = pad_x * 2
+            + gap * 8
+            + next_w
+            + prev_w
+            + case_w
+            + wrap_w
+            + mode_w * 2
+            + close_w
+            + count_min;
+        let input_w = (w - fixed_w).clamp(scale_dp(100, dpi), scale_dp(260, dpi));
 
         let mut x = area.left + pad_x;
         unsafe {
@@ -269,6 +298,10 @@ impl FindBar {
             x += case_w + gap;
             MoveWindow(self.chk_wrap, x, y1, wrap_w, h, 1);
             x += wrap_w + gap;
+            MoveWindow(self.chk_regex, x, y1, mode_w, h, 1);
+            x += mode_w + gap;
+            MoveWindow(self.chk_extended, x, y1, mode_w, h, 1);
+            x += mode_w + gap;
             let close_left = (area.right - pad_x - close_w).max(x);
             let count_w = (close_left - gap - x).max(0);
             MoveWindow(self.lbl_count, x, y1, count_w, h, 1);
@@ -307,6 +340,21 @@ impl FindBar {
             case_sensitive,
             wrap_around,
             whole_word: false,
+        }
+    }
+
+    pub fn mode(&self) -> SearchMode {
+        let regex =
+            unsafe { SendMessageW(self.chk_regex, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
+        if regex {
+            return SearchMode::Regex;
+        }
+        let extended =
+            unsafe { SendMessageW(self.chk_extended, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
+        if extended {
+            SearchMode::Extended
+        } else {
+            SearchMode::Normal
         }
     }
 

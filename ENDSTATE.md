@@ -1,0 +1,43 @@
+# ENDSTATE.md — NoteZero Canonical Completion Roadmap
+
+**North Star**: NoteZero is a sub-1 MiB (`< 1,048,576` B) native Rust + Win32 Windows 11 editor targeting **110% functional parity over Notepad++, Windows Notepad, and Typora**, full CLI/MCP agent capabilities, low RAM (`< 5 MB` private memory), sub-100 ms startup, and live verification strictly on **Drive D** (`D:\notezero\notezero.exe`).
+
+**Ordering Rule**: Core editor, Markdown, and end-to-end parity features come **FIRST**. Minor cosmetic tweaks and micro-optimizations come **LAST**.
+
+**Verification Rule (Guardrail Rule 18)**: Every checked-off `- [x]` item below **must** cite at least one existing test or verification script path (`tests/*.rs` or `scripts/*`). Do not check off a feature until its end-to-end implementation and test/smoke path are verified.
+
+## P0 — Core Editor, Markdown & Universal Parity (Shipped)
+
+- [x] Native Win32 Fluent 2 tabbed editor shell, dark/light/warm Mica themes, DPI-scaled layout, crash-safe atomic save, and session recovery (`tests/agentic_features_tests.rs`, `tests/design_system_tests.rs`)
+- [x] Full encoding & line-ending engine: UTF-8, UTF-8 BOM, UTF-16 LE/BE, Windows-1252 ANSI, CRLF/LF/CR conversion, `.LOG` timestamps, and text statistics (`tests/core_tests.rs`, `tests/core_fixture_tests.rs`)
+- [x] 19-format safe Reader View (Markdown + GFM alerts, YAML frontmatter, JSON/JSONL, CSV/TSV, Log, Diff/Patch, YAML/TOML, INI/Properties, XML/HTML escaped, `.env` secret masking), math, Mermaid cards, and XSS-safe HTML5/`CF_HTML` export (`tests/format_readers_tests.rs`, `tests/markpad_parity_tests.rs`)
+- [x] Notepad++ & Typora editing parity (`v1.7.0`): Line Operations (`Ctrl+D`, `Ctrl+Shift+Up`/`Down`, Sort Asc/Desc, Dedupe, Remove Empty, Trim Trailing), Case Conversions (`UPPER`/`lower`/`Title`), smart-toggle Markdown formatting (`Ctrl+B`, `Ctrl+I`, `Ctrl+Shift+E`), Per-Tab Read-Only Mode (`EM_SETREADONLY` + `RO` badge), and Tab Right-Click Context Menu (`tests/text_ops_tests.rs`)
+- [x] Inline Find & Replace, Go To Line modal (`Ctrl+G`), Command Palette (`Ctrl+K`), in-Reader Find, and fast zero-alloc ASCII / flat-buffer Unicode case-insensitive search (`tests/core_tests.rs`, `tests/large_file_perf_tests.rs`, `tests/wave2_core_tests.rs`)
+- [x] 20-language syntax highlighting, side-by-side diff engine, synchronized scroll guard, print-to-HTML, and AI output cleanup (`tests/wave2_core_tests.rs`, `tests/markpad_parity_tests.rs`, `tests/parity_win32_tests.rs`)
+- [x] CVE-2026-20841 link sanitization, panic-free `src/core/` & `src/`, clipboard `GlobalFree` safety, and temp-file TOCTOU protection (`tests/core_tests.rs`, `tests/stress_fuzz_tests.rs`, `scripts/verify_guardrails.py`)
+- [x] Typed platform-independent CLI contract (`--version`, `--help`, `--export-html --theme`, `--`, `--benchmark-exit`) with parent console attachment (`tests/cli_contract_tests.rs`)
+- [x] Pure-Rust Regex Find & Replace (`.*`) + Extended Escape Mode (`\n`, `\r`, `\t`, `\\`) with `$1`/`\1` capture backreferences and ReDoS step-budget protection wired end-to-end into `FindBar` & `commands.rs` (`tests/regex_search_tests.rs`)
+
+## P0 — Highest-Priority Remaining Core Parity Features
+
+- [ ] **Find in Files (`Ctrl+Shift+F`)**: Recursive workspace/folder search with glob include/exclude filters, case/regex/extended toggles, and click-to-open `file:line` in a new tab.
+- [ ] **Line Bookmarks (`Ctrl+F2` / `F2` / `Shift+F2`)**: Gutter indicators, next/prev bookmark navigation, bookmark list, and cut/copy/delete bookmarked lines.
+- [ ] **Typora Focus Mode & Typewriter Mode (`F8` / `F9`)**: Dim non-active paragraphs and keep the active cursor line vertically centered.
+
+## P1 — Power-User Editing & Agentic MCP Capabilities
+
+- [ ] **Multi-Cursor & Column Block Editing (`Alt+Shift+Arrows` / `Ctrl+Alt+Click`)**: Simultaneous multi-caret editing and rectangular selection copy/paste.
+- [ ] **Macro Record & Playback (`Ctrl+Shift+R`)**: Record/replay sequences of keystrokes, text_ops, and regex replacements; save named macros.
+- [ ] **Split-View Two-Document Compare & Clone to Other View**: View two independent tabs side-by-side with live inline diff highlights and synchronized scroll.
+- [ ] **Headless MCP Server Mode (`notezero --mcp`)**: Stdio JSON-RPC server exposing safe read/search/replace/diff/export/text-ops tools for AI coding agents.
+
+## P2 — CI, Installer & Live Windows 11 Verification Hardening
+
+- [ ] **Woodpecker CI Activation**: Register `joenayer/notezero` on the local Woodpecker CI server (`v3.20.1`) so `.woodpecker.yml` runs automatically on every push/PR alongside GitHub Actions.
+- [ ] **Zero-Admin Installer Default-App Parity**: Fold Start Menu shortcut, `App Paths`, `OpenWithList` MRU default-app registration, `RegisteredApplications`, and optional user `PATH` update into `scripts/install_notezero.ps1`.
+- [ ] **Automated Drive D E2E Smoke Script**: Repeatable headless Windows 11 verification script covering CLI flags, startup/5 MB/20 MB benchmarks, live Reader View RAM & GDI handle leak checks, and default `.txt`/`.md` association checks.
+
+## P3 — Micro-Optimizations & Polish (Deferred Until P0–P2 Complete)
+
+- [ ] **Binary Size & Cold-Start Tuning**: Trim remaining binary headroom below `900 KiB` and target `< 60 ms` avg cold startup without sacrificing features or safety.
+- [ ] **Incremental Reader Parse Caching**: Cache unchanged Markdown AST blocks across single-line edits on large prose documents.

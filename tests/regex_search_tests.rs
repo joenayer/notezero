@@ -1,0 +1,112 @@
+//! Unit tests for pure-Rust Regex search, capture backreferences, Extended escapes, and ReDoS guard.
+
+use notezero::core::regex::{unescape_extended, CompiledRegex, SearchMode};
+use notezero::core::search::{
+    find_all_mode, find_next_mode, find_prev_mode, match_summary_mode, replace_all_mode,
+    replace_first_mode, SearchOptions,
+};
+
+#[test]
+fn extended_mode_unescapes_and_replaces_newlines_and_tabs() {
+    assert_eq!(unescape_extended(r"a\nb\tc\\d\r"), "a\nb\tc\\d\r");
+    let opts = SearchOptions {
+        case_sensitive: true,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let (out, count) = replace_all_mode("a, b, c", r", ", r"\n", opts, SearchMode::Extended);
+    assert_eq!(count, 2);
+    assert_eq!(out, "a\nb\nc");
+
+    let hits = find_all_mode("line1\nline2\nline3", r"\n", opts, SearchMode::Extended);
+    assert_eq!(hits.len(), 2);
+}
+
+#[test]
+fn regex_supports_classes_quantifiers_anchors_and_alternation() {
+    let opts = SearchOptions {
+        case_sensitive: true,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let hay = "ERR-104: foo\nINFO-22: bar\nWARN-9: baz";
+    let hits = find_all_mode(hay, r"^(ERR|WARN)-\d+", opts, SearchMode::Regex);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(&hay[hits[0].start..hits[0].end], "ERR-104");
+    assert_eq!(&hay[hits[1].start..hits[1].end], "WARN-9");
+
+    let ci_opts = SearchOptions {
+        case_sensitive: false,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let ci_hits = find_all_mode("Alpha beta GAMMA", r"[a-z]{5}", ci_opts, SearchMode::Regex);
+    assert_eq!(ci_hits.len(), 2);
+    assert_eq!(
+        &"Alpha beta GAMMA"[ci_hits[0].start..ci_hits[0].end],
+        "Alpha"
+    );
+    assert_eq!(
+        &"Alpha beta GAMMA"[ci_hits[1].start..ci_hits[1].end],
+        "GAMMA"
+    );
+}
+
+#[test]
+fn regex_capture_groups_expand_in_replace_first_and_replace_all() {
+    let opts = SearchOptions {
+        case_sensitive: true,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let hay = "2026-12-16 and 2027-01-05";
+    let (all, count) = replace_all_mode(
+        hay,
+        r"(\d+)-(\d+)-(\d+)",
+        r"$2/$3/$1",
+        opts,
+        SearchMode::Regex,
+    );
+    assert_eq!(count, 2);
+    assert_eq!(all, "12/16/2026 and 01/05/2027");
+
+    let (first, next_pos) = replace_first_mode(
+        hay,
+        r"(\d+)-(\d+)-(\d+)",
+        r"\3.\2.\1",
+        0,
+        opts,
+        SearchMode::Regex,
+    )
+    .unwrap();
+    assert_eq!(first, "16.12.2026 and 2027-01-05");
+    assert_eq!(next_pos, 10);
+}
+
+#[test]
+fn regex_navigation_summary_and_unicode_boundaries() {
+    let opts = SearchOptions {
+        case_sensitive: true,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let hay = "café 12, naïve 34, résumé 56";
+    let n = find_next_mode(hay, r"\d+", 0, opts, SearchMode::Regex).unwrap();
+    assert_eq!(&hay[n.start..n.end], "12");
+    let p = find_prev_mode(hay, r"\d+", n.start, opts, SearchMode::Regex).unwrap();
+    assert_eq!(&hay[p.start..p.end], "56");
+    let (cur, total) = match_summary_mode(hay, r"\d+", n.start, opts, SearchMode::Regex);
+    assert_eq!((cur, total), (1, 3));
+}
+
+#[test]
+fn regex_invalid_patterns_and_redos_terminate_safely() {
+    assert!(CompiledRegex::compile("[unclosed", true).is_none());
+    assert!(CompiledRegex::compile("(unclosed", true).is_none());
+    assert!(CompiledRegex::compile("", true).is_none());
+
+    // Classic catastrophic backtracking input must finish immediately within step budget.
+    let re = CompiledRegex::compile("(a+)+b", true).unwrap();
+    let evil = "a".repeat(40);
+    assert!(re.find_all(&evil).is_empty());
+}
