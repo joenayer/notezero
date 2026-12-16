@@ -4,7 +4,7 @@
 Enforces:
 1. Zero `unsafe` keyword usage anywhere inside `src/core/`.
 2. Zero `#[allow(...)]` or `#![allow(...)]` lint suppressions in `src/` or `tests/`.
-3. Every `.rs` file under `src/` and `tests/` is strictly under 900 lines.
+3. Every `.rs` file under `src/` and `tests/` is strictly under 650 lines.
 4. Zero stale brand leaks in tracked code/docs (excluding `CHANGELOG.md` historical notes).
 5. `Cargo.toml` `[package]` name equals `notezero`.
 6. Presence of CVE-2026-20841 link-guard tests in `tests/`.
@@ -32,7 +32,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAX_LINES = 900
+MAX_LINES = 650
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')

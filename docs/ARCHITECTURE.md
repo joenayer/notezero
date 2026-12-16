@@ -56,7 +56,7 @@ NoteZero applies an **Inverted Pyramid of Constraints**: instead of relying on p
 
 1. **Memory safety (`Rule 1`)**: `0 unsafe` keywords inside `src/core/`.
 2. **No silent lint suppression (`Rule 2`)**: `0 #[allow(...)]` or `#![allow(...)]` attributes in `src/` or `tests/`.
-3. **Module size ceiling (`Rule 3`)**: Every `.rs` file in `src/` and `tests/` must remain strictly below `MAX_LINES` (currently `900` lines; scheduled to ratchet tighter after Wave-1 monolith decomposition).
+3. **Module size ceiling (`Rule 3`)**: Every `.rs` file in `src/` and `tests/` must remain strictly below `MAX_LINES` (ratcheted to `< 650` lines across every Rust module).
 4. **Brand hygiene (`Rule 4`)**: Zero stale prototype brand names in tracked files (excluding historical `CHANGELOG.md` entries).
 5. **Package identity (`Rule 5`)**: `Cargo.toml` `[package].name == "notezero"`.
 6. **Security regression lock (`Rule 6`)**: CVE-2026-20841 `is_safe_link` tests must exist in `tests/`.

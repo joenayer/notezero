@@ -38,7 +38,7 @@ make verify
 
 1. **Zero `unsafe` in `src/core/`** — all core modules must remain 100% safe Rust.
 2. **Zero `#[allow(...)]` / `#![allow(...)]` lint suppressions** in `src/` and `tests/`.
-3. **File-size ceiling `< 900` lines** for every `.rs` file in `src/` and `tests/`.
+3. **File-size ceiling `< 650` lines** for every `.rs` file in `src/` and `tests/`.
 4. **Zero stale brand leaks** across tracked code and docs (historical notes allowed only in `CHANGELOG.md`).
 5. **Package identity**: `Cargo.toml` `[package].name` must remain `"notezero"`.
 6. **CVE-2026-20841 test coverage**: link-guard tests exercising `is_safe_link` must remain present and passing; every link surface (Reader clicks, HTML5 export, `CF_HTML` copy) must validate through `is_safe_link`.

@@ -41,7 +41,7 @@ Or run `make verify` (which executes tests, Clippy, guardrails, and the Windows 
 `scripts/verify_guardrails.py` runs in CI on every push and PR and enforces all 12 rules:
 1. Zero `unsafe` in `src/core/`.
 2. Zero `#[allow(...)]` or `#![allow(...)]` lint suppressions in `src/` and `tests/`.
-3. Every `.rs` file in `src/` and `tests/` is strictly under 900 lines.
+3. Every `.rs` file in `src/` and `tests/` is strictly under 650 lines.
 4. Zero stale brand leaks in tracked code/docs (historical notes allowed in `CHANGELOG.md`).
 5. `Cargo.toml` `[package].name` equals `"notezero"`.
 6. CVE-2026-20841 link-guard tests (`is_safe_link`) remain present and passing.
