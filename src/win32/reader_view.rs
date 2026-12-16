@@ -20,12 +20,8 @@ pub use crate::win32::reader_state::{ReaderHit, ReaderViewState};
 use crate::win32::theme::{Palette, ReaderFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
-use notezero::core::reader::{
-    AlertKind, Align, DiffLineKind, DocBlock, DocFormat, DocSpan, Document,
-};
+use notezero::core::reader::{DocFormat, DocSpan, Document};
 use notezero::core::security::is_safe_link;
-
-const GLYPH_CHECKMARK: &str = "\u{E73E}";
 
 pub(crate) struct PaintCtx<'a> {
     pub(crate) dc: HDC,
@@ -179,7 +175,7 @@ impl<'a> PaintCtx<'a> {
         fill_clipped_left_accent(self.dc, card, rad, accent_w, accent);
     }
 
-    fn push_hit(
+    pub(crate) fn push_hit(
         &mut self,
         left: i32,
         top_doc: i32,
@@ -207,7 +203,7 @@ impl<'a> PaintCtx<'a> {
     }
 
     /// Truncates `text` to fit within `max_px`, appending `…` if overflowed (Break-UI #4 & #5).
-    fn clip_with_ellipsis(&self, text: &str, font: HFONT, max_px: i32) -> String {
+    pub(crate) fn clip_with_ellipsis(&self, text: &str, font: HFONT, max_px: i32) -> String {
         let (full_w, _) = self.measure(text, font);
         if full_w <= max_px {
             return text.to_owned();
@@ -220,7 +216,7 @@ impl<'a> PaintCtx<'a> {
 
     /// Renders wrapped spans inside `[left, left + max_w]` with O(log L) char-boundary fallback
     /// and Find-in-page highlight pills. Returns the new `y_doc`.
-    fn render_spans(
+    pub(crate) fn render_spans(
         &mut self,
         spans: &[DocSpan],
         left: i32,
@@ -305,352 +301,6 @@ impl<'a> PaintCtx<'a> {
             }
         }
         y_doc + row_h + scale_dp(4, self.dpi)
-    }
-
-    fn render_blocks(&mut self, blocks: &[DocBlock], left: i32, mut y: i32, max_w: i32) -> i32 {
-        let dpi = self.dpi;
-        for block in blocks {
-            match block {
-                DocBlock::Heading {
-                    level,
-                    source_line,
-                    spans,
-                } => {
-                    let font = self.fonts.for_heading(*level);
-                    y += scale_dp(if *level <= 2 { 10 } else { 6 }, dpi);
-                    if !self.dry_run && self.record_anchors {
-                        self.anchors.push((*source_line, y));
-                    }
-                    y = self.render_spans(
-                        spans,
-                        left,
-                        y,
-                        max_w,
-                        Some(font),
-                        self.palette.text_primary,
-                    );
-                    if *level <= 2 {
-                        self.fill_box(left, y, left + max_w, y + 1, self.palette.border);
-                        y += scale_dp(8, dpi);
-                    } else {
-                        y += scale_dp(4, dpi);
-                    }
-                }
-                DocBlock::Paragraph { spans, .. } => {
-                    y = self.render_spans(spans, left, y, max_w, None, self.palette.text_primary);
-                    y += scale_dp(8, dpi);
-                }
-                DocBlock::CodeBlock { lang, code, .. } => {
-                    let top = y;
-                    let header_h = scale_dp(if lang.is_empty() { 8 } else { 24 }, dpi);
-                    let code_lines: Vec<&str> = code.lines().collect();
-                    let line_count = code_lines.len().max(1) as i32;
-                    let code_h = (self.line_h - scale_dp(1, dpi)).max(scale_dp(15, dpi));
-                    let box_h = header_h + line_count * code_h + scale_dp(14, dpi);
-                    let pad = scale_dp(12, dpi);
-                    self.draw_round_card(
-                        left,
-                        top,
-                        left + max_w,
-                        top + box_h,
-                        self.palette.code_bg,
-                        self.palette.border,
-                    );
-                    if !lang.is_empty() {
-                        self.draw_text_at(
-                            left + pad,
-                            top + scale_dp(5, dpi),
-                            lang,
-                            self.fonts.small,
-                            self.palette.text_muted,
-                        );
-                    }
-                    let mut cy = top + header_h + scale_dp(4, dpi);
-                    let code_w = (max_w - pad * 2).max(scale_dp(40, dpi));
-                    for (lidx, line) in code_lines.iter().enumerate() {
-                        if self.is_structured_config && !self.dry_run && self.record_anchors {
-                            self.anchors.push((lidx + 1, cy));
-                        }
-                        let clipped = self.clip_with_ellipsis(line, self.fonts.code, code_w);
-                        self.draw_text_at(
-                            left + pad,
-                            cy,
-                            &clipped,
-                            self.fonts.code,
-                            self.palette.text_primary,
-                        );
-                        cy += code_h;
-                    }
-                    y = top + box_h + scale_dp(10, dpi);
-                }
-                DocBlock::BlockQuote { blocks: inner, .. } => {
-                    let top = y;
-                    let indent = scale_dp(18, dpi);
-                    let end_y = self.render_blocks(
-                        inner,
-                        left + indent,
-                        y + scale_dp(2, dpi),
-                        (max_w - indent).max(scale_dp(80, dpi)),
-                    );
-                    self.fill_box(
-                        left + scale_dp(4, dpi),
-                        top,
-                        left + scale_dp(8, dpi),
-                        end_y - scale_dp(4, dpi),
-                        self.palette.border,
-                    );
-                    y = end_y + scale_dp(4, dpi);
-                }
-                DocBlock::Alert {
-                    kind,
-                    blocks: inner,
-                    ..
-                } => {
-                    let accent = match kind {
-                        AlertKind::Note => self.palette.alert_note,
-                        AlertKind::Tip => self.palette.alert_tip,
-                        AlertKind::Important => self.palette.alert_important,
-                        AlertKind::Warning => self.palette.alert_warning,
-                        AlertKind::Caution => self.palette.alert_caution,
-                    };
-                    let top = y;
-                    let pad = scale_dp(16, dpi);
-                    let inner_top = top + self.line_h + scale_dp(12, dpi);
-                    let inner_w = (max_w - scale_dp(26, dpi)).max(scale_dp(80, dpi));
-                    let was_dry = self.dry_run;
-                    self.dry_run = true;
-                    let measured_end = self.render_blocks(inner, left + pad, inner_top, inner_w);
-                    self.dry_run = was_dry;
-                    let card_bottom = (measured_end + scale_dp(6, dpi))
-                        .max(inner_top + self.line_h + scale_dp(8, dpi));
-                    self.draw_round_card(
-                        left,
-                        top,
-                        left + max_w,
-                        card_bottom,
-                        self.palette.callout_bg,
-                        self.palette.border,
-                    );
-                    self.draw_clipped_left_accent(
-                        left,
-                        top,
-                        left + max_w,
-                        card_bottom,
-                        scale_dp(4, dpi),
-                        accent,
-                    );
-                    self.draw_text_at(
-                        left + pad,
-                        top + scale_dp(8, dpi),
-                        kind.label(),
-                        self.fonts.bold,
-                        accent,
-                    );
-                    let _ = self.render_blocks(inner, left + pad, inner_top, inner_w);
-                    y = card_bottom + scale_dp(10, dpi);
-                }
-                DocBlock::List { items } => {
-                    let indent_step = scale_dp(18, dpi);
-                    let cb_vis = self.metrics.checkbox_visual;
-                    let cb_hit = self.metrics.checkbox_hit;
-                    let text_off = (cb_vis + scale_dp(8, dpi)).max(scale_dp(24, dpi));
-                    for item in items {
-                        let indent = i32::from(item.depth.min(6)) * indent_step;
-                        let ix = left + indent;
-                        if let Some(checked) = item.task {
-                            let box_top = y + ((self.line_h - cb_vis) / 2).max(1);
-                            let fill = if checked {
-                                self.palette.accent
-                            } else {
-                                self.palette.window_bg
-                            };
-                            let stroke = if checked {
-                                self.palette.accent
-                            } else {
-                                self.palette.control_stroke
-                            };
-                            self.draw_round_card(
-                                ix,
-                                box_top,
-                                ix + cb_vis,
-                                box_top + cb_vis,
-                                fill,
-                                stroke,
-                            );
-                            if checked && !self.dry_run {
-                                let sy = box_top - self.scroll_y;
-                                if sy + cb_vis >= 0 && sy <= self.view_h {
-                                    let mut cr = RECT {
-                                        left: ix,
-                                        top: sy,
-                                        right: ix + cb_vis,
-                                        bottom: sy + cb_vis,
-                                    };
-                                    let gw = to_wide(GLYPH_CHECKMARK);
-                                    unsafe {
-                                        let old_f = SelectObject(self.dc, self.fonts.icon);
-                                        SetTextColor(self.dc, self.palette.accent_fg);
-                                        DrawTextW(
-                                            self.dc,
-                                            gw.as_ptr(),
-                                            -1,
-                                            &mut cr,
-                                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                                        );
-                                        SelectObject(self.dc, old_f);
-                                    }
-                                }
-                            }
-                            let hit_pad = ((cb_hit - cb_vis) / 2).max(2);
-                            self.push_hit(
-                                ix - hit_pad,
-                                box_top - hit_pad,
-                                ix + cb_vis + hit_pad,
-                                box_top + cb_vis + hit_pad,
-                                ReaderHit::TaskCheckbox(item.source_line),
-                            );
-                        } else {
-                            let marker = if item.ordered {
-                                format!("{}.", item.index)
-                            } else {
-                                "•".to_owned()
-                            };
-                            self.draw_text_at(
-                                ix + scale_dp(2, dpi),
-                                y,
-                                &marker,
-                                self.fonts.bold,
-                                self.palette.text_muted,
-                            );
-                        }
-                        let item_color = if item.task == Some(true) {
-                            self.palette.text_muted
-                        } else {
-                            self.palette.text_primary
-                        };
-                        y = self.render_spans(
-                            &item.spans,
-                            ix + text_off,
-                            y,
-                            (max_w - indent - text_off).max(scale_dp(80, dpi)),
-                            None,
-                            item_color,
-                        );
-                    }
-                    y += scale_dp(8, dpi);
-                }
-                DocBlock::Table {
-                    headers,
-                    alignments,
-                    rows,
-                    ..
-                } => {
-                    let (tbl_left, tbl_max_w) = if headers.len() >= 5 {
-                        let side_pad = self.metrics.reader_side_pad;
-                        let wide_w = (self.view_w - side_pad * 2).max(max_w);
-                        let wide_left =
-                            ((self.view_w - wide_w) / 2).max(scale_dp(8, dpi)).min(left);
-                        (wide_left, wide_w)
-                    } else {
-                        (left, max_w)
-                    };
-                    y = self.render_table(headers, alignments, rows, tbl_left, y, tbl_max_w);
-                    y += scale_dp(12, dpi);
-                }
-                DocBlock::ThematicBreak => {
-                    self.fill_box(
-                        left,
-                        y + scale_dp(6, dpi),
-                        left + max_w,
-                        y + scale_dp(8, dpi),
-                        self.palette.border,
-                    );
-                    y += scale_dp(18, dpi);
-                }
-                DocBlock::Frontmatter { entries } => {
-                    let headers = vec![
-                        vec![DocSpan::plain("Property")],
-                        vec![DocSpan::plain("Value")],
-                    ];
-                    let aligns = vec![Align::Left, Align::Left];
-                    let rows: Vec<Vec<Vec<DocSpan>>> = entries
-                        .iter()
-                        .map(|(k, v)| vec![vec![DocSpan::plain(k)], vec![DocSpan::plain(v)]])
-                        .collect();
-                    y = self.render_table(&headers, &aligns, &rows, left, y, max_w);
-                    y += scale_dp(10, dpi);
-                }
-                DocBlock::Badge { label, ok, detail } => {
-                    let raw = format!("{label} — {detail}");
-                    let pad_x = scale_dp(10, dpi);
-                    let pad_y = scale_dp(4, dpi);
-                    let text_budget = (max_w - pad_x * 2).max(scale_dp(40, dpi));
-                    let badge_text = self.clip_with_ellipsis(&raw, self.fonts.small, text_budget);
-                    let (bw, bh) = self.measure(&badge_text, self.fonts.small);
-                    self.draw_round_card(
-                        left,
-                        y,
-                        (left + bw + pad_x * 2).min(left + max_w),
-                        y + bh + pad_y * 2,
-                        self.palette.surface_bg,
-                        self.palette.border,
-                    );
-                    let fg = if *ok {
-                        self.palette.alert_tip
-                    } else {
-                        self.palette.alert_caution
-                    };
-                    self.draw_text_at(left + pad_x, y + pad_y, &badge_text, self.fonts.small, fg);
-                    y += bh + scale_dp(16, dpi);
-                }
-                DocBlock::LogLine { level, text, .. } => {
-                    let fg = match level.as_str() {
-                        "ERROR" | "FATAL" => self.palette.alert_caution,
-                        "WARN" => self.palette.alert_warning,
-                        "INFO" => self.palette.alert_note,
-                        "DEBUG" => self.palette.text_muted,
-                        _ => self.palette.text_primary,
-                    };
-                    let spans = [DocSpan::plain(text)];
-                    y = self.render_spans(&spans, left, y, max_w, Some(self.fonts.code), fg);
-                }
-                DocBlock::DiffLine {
-                    kind,
-                    text,
-                    source_line,
-                } => {
-                    if matches!(kind, DiffLineKind::Header | DiffLineKind::Hunk)
-                        && !self.dry_run
-                        && self.record_anchors
-                    {
-                        self.anchors.push((*source_line, y));
-                    }
-                    let (bg, fg) = match kind {
-                        DiffLineKind::Added => {
-                            (Some(self.palette.diff_add_bg), self.palette.text_primary)
-                        }
-                        DiffLineKind::Removed => {
-                            (Some(self.palette.diff_del_bg), self.palette.text_primary)
-                        }
-                        DiffLineKind::Hunk => (Some(self.palette.surface_bg), self.palette.accent),
-                        DiffLineKind::Header => (None, self.palette.text_muted),
-                        DiffLineKind::Context => (None, self.palette.text_primary),
-                    };
-                    if let Some(bg_c) = bg {
-                        self.fill_box(left, y, left + max_w, y + self.line_h, bg_c);
-                    }
-                    let pad = scale_dp(4, dpi);
-                    let clipped = self.clip_with_ellipsis(
-                        text,
-                        self.fonts.code,
-                        (max_w - pad * 2).max(scale_dp(40, dpi)),
-                    );
-                    self.draw_text_at(left + pad, y, &clipped, self.fonts.code, fg);
-                    y += self.line_h;
-                }
-            }
-        }
-        y
     }
 }
 

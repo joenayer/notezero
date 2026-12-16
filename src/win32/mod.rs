@@ -2,9 +2,11 @@
 
 pub mod app;
 pub mod app_events;
+pub mod app_layout;
 pub mod app_paint;
 pub mod command_bar;
 pub mod commands;
+pub mod commands_file;
 pub mod dialogs;
 pub mod file_watch;
 pub mod find_bar;
@@ -14,12 +16,15 @@ pub mod large_file;
 pub mod menu;
 pub mod outline_bar;
 pub mod parity_features;
+pub mod reader_blocks;
 pub mod reader_state;
 pub mod reader_tables;
 pub mod reader_view;
 pub mod session_io;
 pub mod settings_dialog;
+pub mod settings_dialog_paint;
 pub mod tab_bar;
+pub mod tab_bar_paint;
 pub mod theme;
 
 use notezero::core::encoding::Encoding;
