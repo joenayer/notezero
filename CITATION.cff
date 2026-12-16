@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use NoteZero in research, benchmarks, or tooling, please cite it as below."
+title: "NoteZero: Sub-1 MiB Native Rust + Win32 Windows 11 Notepad Replacement & Universal File Reader"
+type: software
+authors:
+  - name: "NoteZero contributors"
+repository-code: "https://github.com/joenayer/notezero"
+url: "https://github.com/joenayer/notezero"
+license: "MIT"
+version: "1.7.0"
+keywords:
+  - notepad
+  - markdown
+  - windows-11
+  - win32
+  - rust
+  - text-editor
+  - universal-reader

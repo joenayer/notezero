@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Opt-in NoteZero pre-commit hook.
+# Enable with: git config core.hooksPath .githooks
+set -euo pipefail
+
+python3 scripts/verify_guardrails.py
+cargo fmt --all -- --check
