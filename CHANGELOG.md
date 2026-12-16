@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-15
+
+### Added
+- **Accessible Reader View Hover Tooltips (`src/core/agent_tools.rs`, `src/win32/app_pointer.rs`, PR #26)**: Hovering over Reader View links displays UTF-8-clamped URL previews (or `"Blocked untrusted link (CVE-2026-20841)"` before click), hovering over code block `Copy` pills displays `"Copy <lang> code block"`, and hovering over task checkboxes shows `"Toggle task checkbox"`. Clicking a blocked link now surfaces a status-bar warning.
+- **Guardrail Rule 16 (`scripts/verify_guardrails.py`, `src/win32/commands.rs`, PR #26)**: Eliminated the last `.expect()` in `src/win32/commands.rs` via `get_or_insert_with()` and codified Rule 16 enforcing zero `.unwrap()`/`.expect()` across all production Rust files in `src/`.
+
+### Performance
+- **Zero-Clone Outline Painting (`src/win32/app_paint.rs`, PR #26)**: Eliminated per-frame `tab.outline.clone()` heap allocations during `WM_PAINT` via disjoint field borrows.
+- **Dry-Run Copy Pill Skip (`src/win32/reader_blocks.rs`, PR #26)**: Gated `CodeBlock` `Copy` pill text measurement and layout behind `!self.dry_run` to skip wasted GDI `GetTextExtentPoint32W` calls on layout passes.
+
+### Fixed & Refactored
+- **Code Block Language Tag Clipping (`src/win32/reader_blocks.rs`, PR #26)**: Clipped long fenced code block language tags against the `Copy` pill left edge so narrow split panes or long fence tags never overlap the button.
+- **`app_paint.rs` Decomposition (`src/win32/app_paint.rs`, `src/win32/app_pointer.rs`, PR #26)**: Split the 642-line `app_paint.rs` into focused painting (`197` lines) and pointer interaction (`475` lines) modules, dropping the largest `.rs` file in the repository to `601` lines.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added
