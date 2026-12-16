@@ -472,3 +472,20 @@ fn markdown_line_numbers_accurate_on_large_document() {
     assert_eq!(heading_lines[1], 5);
     assert_eq!(heading_lines[199], 797);
 }
+
+#[test]
+fn goto_line_parser_handles_edge_and_worst_case_inputs() {
+    use notezero::core::search::parse_goto_line;
+
+    assert_eq!(parse_goto_line("1", 100), Some(1));
+    assert_eq!(parse_goto_line("  42 ", 100), Some(42));
+    assert_eq!(parse_goto_line("42:15", 100), Some(42));
+    assert_eq!(parse_goto_line("9999", 100), Some(100));
+    assert_eq!(parse_goto_line("1", 0), Some(1));
+    assert_eq!(parse_goto_line("0", 100), None);
+    assert_eq!(parse_goto_line("-5", 100), None);
+    assert_eq!(parse_goto_line("", 100), None);
+    assert_eq!(parse_goto_line("   ", 100), None);
+    assert_eq!(parse_goto_line("abc", 100), None);
+    assert_eq!(parse_goto_line("999999999999999999999999999999", 100), None);
+}

@@ -437,6 +437,18 @@ def check_temp_file_safety(src_files: list[pathlib.Path], errors: list[str]) -> 
                     )
 
 
+def check_goto_dialog_wired(errors: list[str]) -> None:
+    """Rule 15: IDM_EDIT_GOTO must open the real modal Go To Line dialog, never a show_info stub."""
+    cmd_path = ROOT / "src" / "win32" / "commands.rs"
+    if not cmd_path.exists():
+        return
+    text = cmd_path.read_text(encoding="utf-8")
+    if "IDM_EDIT_GOTO => show_goto_line_dialog(self)" not in text:
+        errors.append(
+            "src/win32/commands.rs: IDM_EDIT_GOTO must delegate to show_goto_line_dialog(self) (Rule 15)"
+        )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -502,6 +514,7 @@ def main() -> int:
     check_powershell_wildcard_registry_safety(errors)
     check_win32_command_id_wiring(errors)
     check_temp_file_safety(src_files, errors)
+    check_goto_dialog_wired(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:

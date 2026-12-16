@@ -195,3 +195,19 @@ pub fn replace_all(
     out.push_str(&haystack[last..]);
     (out, matches.len())
 }
+
+/// Parses a user-entered Go To Line target (`"42"` or `"42:10"`), returning a 1-based line
+/// number clamped to `1..=total_lines.max(1)`, or `None` if the input is empty or invalid.
+pub fn parse_goto_line(input: &str, total_lines: usize) -> Option<usize> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let line_part = trimmed.split(':').next()?.trim();
+    let parsed: u64 = line_part.parse().ok()?;
+    if parsed == 0 {
+        return None;
+    }
+    let max_line = total_lines.max(1);
+    Some((parsed.min(max_line as u64)) as usize)
+}

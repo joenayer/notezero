@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::Controls::{
     EM_SETSEL, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, SetFocus, VK_ESCAPE, VK_F6, VK_NEXT, VK_PRIOR,
+    GetFocus, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_F6, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::design_tokens::scale_dp;
+use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{
     AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR, TIMER_LARGE_EDIT_SYNC,
@@ -163,22 +164,57 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                     unsafe {
                         SetFocus(hwnd);
                     }
-                } else if !state.editor.is_null() {
+                } else if state.settings.reader_mode != ReaderMode::Reader
+                    && !state.editor.is_null()
+                {
                     unsafe {
                         SetFocus(state.editor);
+                    }
+                } else {
+                    unsafe {
+                        SetFocus(hwnd);
                     }
                 }
                 return 0;
             }
-            if (vk == VK_PRIOR || vk == VK_NEXT) && state.reader_rect().is_some() {
+            if state.reader_rect().is_some() {
                 if let Some(rr) = state.reader_rect() {
                     let vh = (rr.bottom - rr.top).max(1);
                     let page = (vh - scale_dp(40, state.dpi)).max(scale_dp(40, state.dpi));
-                    let step = if vk == VK_PRIOR { -page } else { page };
-                    state.tab_mut().reader.scroll_by(step, vh);
-                    sync_reader_to_editor(state);
-                    state.invalidate();
-                    return 0;
+                    let line = scale_dp(36, state.dpi);
+                    let handled = match vk {
+                        VK_PRIOR => {
+                            state.tab_mut().reader.scroll_by(-page, vh);
+                            true
+                        }
+                        VK_NEXT => {
+                            state.tab_mut().reader.scroll_by(page, vh);
+                            true
+                        }
+                        VK_UP => {
+                            state.tab_mut().reader.scroll_by(-line, vh);
+                            true
+                        }
+                        VK_DOWN => {
+                            state.tab_mut().reader.scroll_by(line, vh);
+                            true
+                        }
+                        VK_HOME => {
+                            state.tab_mut().reader.scroll_y = 0;
+                            true
+                        }
+                        VK_END => {
+                            let max_s = (state.tab().reader.content_height - vh).max(0);
+                            state.tab_mut().reader.scroll_y = max_s;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if handled {
+                        sync_reader_to_editor(state);
+                        state.invalidate();
+                        return 0;
+                    }
                 }
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }

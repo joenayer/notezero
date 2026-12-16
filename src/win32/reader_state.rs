@@ -51,6 +51,9 @@ pub struct ReaderViewState {
     pub scrollbar_drag_offset: i32,
     pub(crate) scrollbar_track: Option<RECT>,
     pub(crate) scrollbar_thumb: Option<RECT>,
+    pub(crate) pending_scroll_block: Option<usize>,
+    pub(crate) last_find_query: String,
+    pub(crate) last_find_idx: Option<usize>,
 }
 
 impl ReaderViewState {
