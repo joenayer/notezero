@@ -12,6 +12,8 @@ steps:
       - rustup component add clippy rustfmt
       - rustup target add x86_64-pc-windows-gnu
       - cargo fmt --all -- --check
+      - bash -n scripts/*.sh
+      - bash scripts/bump_version.sh --check
       - cargo clippy --all-targets -- -D warnings
       - cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
       - cargo test --all-targets

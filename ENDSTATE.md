@@ -17,6 +17,7 @@
 - [x] CVE-2026-20841 link sanitization, panic-free `src/core/` & `src/`, clipboard `GlobalFree` safety, and temp-file TOCTOU protection (`tests/core_tests.rs`, `tests/stress_fuzz_tests.rs`, `scripts/verify_guardrails.py`)
 - [x] Typed platform-independent CLI contract (`--version`, `--help`, `--export-html --theme`, `--`, `--benchmark-exit`) with parent console attachment (`tests/cli_contract_tests.rs`)
 - [x] Pure-Rust Regex Find & Replace (`.*`) + Extended Escape Mode (`\n`, `\r`, `\t`, `\\`) with `$1`/`\1` capture backreferences and ReDoS step-budget protection wired end-to-end into `FindBar` & `commands.rs` (`tests/regex_search_tests.rs`)
+- [x] Evidence-backed clean-room parity & hostile-input corpus (`fixtures/corpus/` + `PROVENANCE.md`), public OSS launch readiness (`CLAUDE.md`, `CODE_OF_CONDUCT.md`, `CITATION.cff`, `docs/PRIVACY.md`, `docs/PITFALLS.md`, `docs/adr/`, `llms.txt`), synchronized version checker, and **22/22** mechanical guardrails (`tests/parity_corpus_tests.rs`, `scripts/verify_guardrails.py`, `scripts/bump_version.sh`)
 
 ## P0 — Highest-Priority Remaining Core Parity Features
 

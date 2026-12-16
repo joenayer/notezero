@@ -6,7 +6,7 @@ All numbers in this document were measured live on Windows 11 x64 using stripped
 
 | Parameter | Value |
 | --- | --- |
-| Machine | `DESKTOP-59PPD4C` (Windows 11 x64) |
+| Machine | Windows 11 x64 (`26H2`, local SSD) |
 | Display Scaling | `144 DPI` (`150%` scale, Per-Monitor V2 DPI aware) |
 | Deployment Path | `D:\notezero\notezero.exe` (Drive D) |
 | `v0.3.0` Artifact | `864,768 bytes` (`844.5 KiB`), PE `FileVersion 0.3.0.0` |
@@ -68,7 +68,7 @@ Stop-Process -Id $proc.Id
 
 ## Verified `v0.2.1` → `v0.3.0` Benchmark Results
 
-Measured on `DESKTOP-59PPD4C` (144 DPI / 150%, Drive D):
+Measured on Windows 11 x64 (`144 DPI / 150%`, local SSD):
 
 | Workload | `v0.2.1` Baseline | `v0.3.0` Measured | Change |
 | --- | --- | --- | --- |

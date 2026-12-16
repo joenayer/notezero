@@ -1,4 +1,4 @@
-.PHONY: test clippy clippy-win fmt-check build-win guardrails verify clean
+.PHONY: test clippy clippy-win fmt-check build-win guardrails version-check verify clean
 
 test:
 	cargo test --all-targets
@@ -18,7 +18,11 @@ build-win:
 guardrails:
 	python3 scripts/verify_guardrails.py
 
-verify: fmt-check test clippy clippy-win guardrails build-win
+version-check:
+	bash -n scripts/*.sh
+	bash scripts/bump_version.sh --check
+
+verify: fmt-check version-check test clippy clippy-win guardrails build-win
 
 clean:
 	cargo clean

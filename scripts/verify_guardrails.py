@@ -472,6 +472,96 @@ def check_endstate_verified_paths(errors: list[str]) -> None:
                 )
 
 
+def check_zero_secrets_and_private_data(errors: list[str]) -> None:
+    """Rule 19: Zero personal home paths, private hostnames, or leaked secret tokens in tracked files."""
+    private_patterns = (
+        re.compile(r"/home/" + "joel" + r"[a-z0-9_-]*", re.IGNORECASE),
+        re.compile(r"C:\\Users\\" + "joel" + r"[a-z0-9_-]*", re.IGNORECASE),
+        re.compile(r"\bDESKTOP-" + "59PPD4C" + r"\b", re.IGNORECASE),
+        re.compile(r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA(?!IOSFODNN7EXAMPLE\b)[0-9A-Z]{16})\b"),
+    )
+    for path in list_tracked_files():
+        rel_posix = path.relative_to(ROOT).as_posix()
+        if rel_posix == "scripts/verify_guardrails.py" or path.suffix.lower() in BINARY_EXTENSIONS:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for idx, line in enumerate(text.splitlines(), start=1):
+            for pat in private_patterns:
+                m = pat.search(line)
+                if m:
+                    errors.append(
+                        f"{rel_posix}:{idx}: forbidden private path/hostname/secret {m.group(0)!r} (Rule 19)"
+                    )
+
+
+def check_public_oss_readiness(errors: list[str]) -> None:
+    """Rule 20: Required public OSS community, privacy, architecture, and agent-contract files must exist."""
+    required = (
+        "README.md",
+        "LICENSE",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "CODE_OF_CONDUCT.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONSTRAINTS.md",
+        "ENDSTATE.md",
+        "CHANGELOG.md",
+        "CITATION.cff",
+        "llms.txt",
+        ".gitattributes",
+        "docs/ARCHITECTURE.md",
+        "docs/PRIVACY.md",
+        "docs/PITFALLS.md",
+        "docs/GLOSSARY.md",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+    )
+    for rel in required:
+        if not (ROOT / rel).is_file():
+            errors.append(f"{rel}: missing required public OSS file (Rule 20)")
+    claude_md = ROOT / "CLAUDE.md"
+    if claude_md.is_file() and "@AGENTS.md" not in claude_md.read_text(encoding="utf-8"):
+        errors.append("CLAUDE.md: must delegate to @AGENTS.md (Rule 20)")
+
+
+def check_zero_tracked_clutter(errors: list[str]) -> None:
+    """Rule 21: Zero tracked build outputs, archives, executables, or logs."""
+    banned_prefixes = ("target/", "dist/", "logs/")
+    banned_suffixes = (".exe", ".zip", ".tar.gz", ".pyc")
+    for path in list_tracked_files():
+        rel_posix = path.relative_to(ROOT).as_posix()
+        if rel_posix.startswith(banned_prefixes) or rel_posix.lower().endswith(banned_suffixes):
+            errors.append(f"{rel_posix}: forbidden tracked build/binary artifact (Rule 21)")
+
+
+def check_citation_and_corpus_provenance(errors: list[str]) -> None:
+    """Rule 22: CITATION.cff version must match Cargo.toml and every corpus fixture must have provenance."""
+    cargo_text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', cargo_text, re.M)
+    if m:
+        ver = m.group(1)
+        cff = ROOT / "CITATION.cff"
+        if cff.is_file() and f'version: "{ver}"' not in cff.read_text(encoding="utf-8"):
+            errors.append(
+                f'CITATION.cff: version out of sync with Cargo.toml ({ver}) (Rule 22)'
+            )
+    corpus_dir = ROOT / "fixtures" / "corpus"
+    prov = corpus_dir / "PROVENANCE.md"
+    if not prov.is_file():
+        errors.append("fixtures/corpus/PROVENANCE.md: missing parity corpus provenance (Rule 22)")
+        return
+    prov_text = prov.read_text(encoding="utf-8")
+    for item in sorted(corpus_dir.iterdir()):
+        if item.is_file() and item.name != "PROVENANCE.md" and item.name not in prov_text:
+            errors.append(
+                f"fixtures/corpus/{item.name}: missing provenance entry in fixtures/corpus/PROVENANCE.md (Rule 22)"
+            )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -553,6 +643,10 @@ def main() -> int:
     check_temp_file_safety(src_files, errors)
     check_goto_dialog_wired(errors)
     check_endstate_verified_paths(errors)
+    check_zero_secrets_and_private_data(errors)
+    check_public_oss_readiness(errors)
+    check_zero_tracked_clutter(errors)
+    check_citation_and_corpus_provenance(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -562,14 +656,16 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS: {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (22/22): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
-        f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified, "
+        f"Cargo.toml/notezero.rc/CITATION.cff version synced, PowerShell wildcard registry safety verified, "
         f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired, "
         f"Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero unwrap/expect in src/, "
-        f"Rule 17 GlobalFree cleanup, Rule 18 ENDSTATE.md verified paths)."
+        f"Rule 17 GlobalFree cleanup, Rule 18 ENDSTATE.md verified paths, "
+        f"Rule 19 zero private data/secrets, Rule 20 public OSS readiness, "
+        f"Rule 21 zero tracked clutter, Rule 22 corpus provenance)."
     )
     return 0
 
