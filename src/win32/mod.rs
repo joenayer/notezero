@@ -28,6 +28,7 @@ pub mod reader_view;
 pub mod session_io;
 pub mod settings_dialog;
 pub mod settings_dialog_paint;
+pub mod single_instance;
 pub mod status_bar;
 pub mod tab_bar;
 pub mod tab_bar_paint;
@@ -146,6 +147,8 @@ pub struct LaunchOptions {
     pub force_encoding: Option<Encoding>,
     pub benchmark_exit: bool,
     pub theme_override: Option<ThemeMode>,
+    pub new_window: bool,
+    pub portable: bool,
 }
 
 /// Converts a Rust `&str` to a NUL-terminated UTF-16 vector for Win32 `*W` APIs.

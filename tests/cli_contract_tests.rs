@@ -106,6 +106,8 @@ fn cli_gui_launch_parses_notepad_flags_theme_and_double_dash_literals() {
             force_encoding: Some(Encoding::Ansi),
             benchmark_exit: true,
             theme_override: Some(ThemeMode::Dark),
+            new_window: false,
+            portable: false,
         })
     );
     assert_eq!(
@@ -115,6 +117,8 @@ fn cli_gui_launch_parses_notepad_flags_theme_and_double_dash_literals() {
             force_encoding: Some(Encoding::Utf16Le),
             benchmark_exit: false,
             theme_override: Some(ThemeMode::Paper),
+            new_window: false,
+            portable: false,
         })
     );
     assert!(matches!(

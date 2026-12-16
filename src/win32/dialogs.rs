@@ -4,7 +4,25 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+static PORTABLE_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Enables portable mode (`--portable`) so settings & sessions stay beside `notezero.exe`.
+pub fn set_portable_mode(enabled: bool) {
+    PORTABLE_MODE.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns the executable's directory if `--portable` was passed or `portable.txt` exists beside it.
+pub fn portable_data_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    if PORTABLE_MODE.load(Ordering::Relaxed) || dir.join("portable.txt").is_file() {
+        Some(dir)
+    } else {
+        None
+    }
+}
 
 use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::LOGFONTW;
@@ -231,6 +249,10 @@ pub fn format_local_timestamp() -> String {
 }
 
 fn settings_path() -> Option<PathBuf> {
+    if let Some(mut dir) = portable_data_dir() {
+        dir.push("notezero.ini");
+        return Some(dir);
+    }
     let appdata = std::env::var_os("APPDATA")?;
     let mut p = PathBuf::from(appdata);
     p.push("NoteZero");

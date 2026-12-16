@@ -13,16 +13,21 @@ use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, StatusNotice, TabState};
-use crate::win32::dialogs::atomic_write_file;
+use crate::win32::dialogs::{atomic_write_file, portable_data_dir};
 use crate::win32::large_file::{
     fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
 };
 use crate::win32::reader_view::ReaderViewState;
 
 fn session_file_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
-    let mut dir = PathBuf::from(base);
-    dir.push("NoteZero");
+    let mut dir = if let Some(p) = portable_data_dir() {
+        p
+    } else {
+        let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
+        let mut d = PathBuf::from(base);
+        d.push("NoteZero");
+        d
+    };
     dir.push("sessions");
     let _ = std::fs::create_dir_all(&dir);
     dir.push("session.nzs");

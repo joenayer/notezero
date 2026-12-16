@@ -53,20 +53,23 @@ jobs:
             exit 1
           fi
 
-      - name: Build stripped Windows x64 binary, enforce sub-1 MiB budget & checksums
+      - name: Build stripped Windows x64 + Linux x64 binaries, enforce sub-1 MiB Win64 budget & checksums
         run: |
           cargo build --release --target x86_64-pc-windows-gnu
+          cargo build --release
           BIN="target/x86_64-pc-windows-gnu/release/notezero.exe"
+          LBIN="target/release/notezero"
           BYTES=$(stat -c%s "$BIN")
-          echo "Binary size: ${BYTES} bytes (budget: < 1048576 bytes / 1 MiB)"
+          echo "Windows binary size: ${BYTES} bytes (budget: < 1048576 bytes / 1 MiB)"
           if [ "$BYTES" -ge 1048576 ]; then
             echo "ERROR: notezero.exe exceeded 1 MiB budget (${BYTES} bytes)" >&2
             exit 1
           fi
           mkdir -p dist
           cp "$BIN" dist/notezero.exe
-          (cd dist && sha256sum notezero.exe > SHA256SUMS.txt)
-          ls -lh dist/notezero.exe
+          cp "$LBIN" dist/notezero-linux-x86_64
+          (cd dist && sha256sum notezero.exe notezero-linux-x86_64 > SHA256SUMS.txt)
+          ls -lh dist/notezero.exe dist/notezero-linux-x86_64
           cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -75,4 +78,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/notezero.exe
+            dist/notezero-linux-x86_64
             dist/SHA256SUMS.txt
