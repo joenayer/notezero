@@ -2,6 +2,7 @@
 
 pub mod agent_tools;
 pub mod checkbox;
+pub mod cli;
 pub mod command_palette;
 pub mod design_tokens;
 pub mod diff_engine;
