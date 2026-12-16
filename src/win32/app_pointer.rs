@@ -383,9 +383,12 @@ impl AppState {
                     }
                 }
                 ReaderHit::CopyCode { code, lang } => {
-                    copy_text_to_clipboard(self.hwnd, &code);
-                    self.status_notice =
-                        Some(StatusNotice::info(format_copy_code_notice(&code, &lang)));
+                    if copy_text_to_clipboard(self.hwnd, &code) {
+                        self.status_notice =
+                            Some(StatusNotice::info(format_copy_code_notice(&code, &lang)));
+                    } else {
+                        self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+                    }
                     self.invalidate();
                 }
             }

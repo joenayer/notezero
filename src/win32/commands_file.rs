@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
@@ -294,66 +294,66 @@ pub(crate) fn byte_offset_of_line(lf_text: &str, line_1based: usize) -> usize {
     lf_text.len()
 }
 
+/// Allocates a `GMEM_MOVEABLE` block, copies `bytes` into it, and transfers ownership
+/// to the Win32 clipboard via `SetClipboardData`. Frees `hmem` via `GlobalFree` if
+/// `GlobalLock` or `SetClipboardData` fails (MSDN: caller retains ownership on error).
+unsafe fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> bool {
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+    if hmem.is_null() {
+        return false;
+    }
+    let ptr = GlobalLock(hmem).cast::<u8>();
+    if ptr.is_null() {
+        GlobalFree(hmem);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+    GlobalUnlock(hmem);
+    if SetClipboardData(format, hmem).is_null() {
+        GlobalFree(hmem);
+        return false;
+    }
+    true
+}
+
 pub(crate) fn copy_rich_to_clipboard(hwnd: HWND, cf_html: &str, plain_text: &str) -> bool {
     let html_fmt_name = to_wide("HTML Format");
     let cf_html_id = unsafe { RegisterClipboardFormatW(html_fmt_name.as_ptr()) };
     let wide = to_wide(&convert_line_ending(plain_text, LineEnding::Crlf));
-    let html_bytes = cf_html.as_bytes();
+    let mut html_nul = Vec::with_capacity(cf_html.len() + 1);
+    html_nul.extend_from_slice(cf_html.as_bytes());
+    html_nul.push(0);
     unsafe {
         if OpenClipboard(hwnd) == 0 {
             return false;
         }
         EmptyClipboard();
         let mut ok = false;
-        if cf_html_id != 0 {
-            let hmem_html = GlobalAlloc(GMEM_MOVEABLE, html_bytes.len() + 1);
-            if !hmem_html.is_null() {
-                let ptr = GlobalLock(hmem_html).cast::<u8>();
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(html_bytes.as_ptr(), ptr, html_bytes.len());
-                    *ptr.add(html_bytes.len()) = 0;
-                    GlobalUnlock(hmem_html);
-                    if !SetClipboardData(cf_html_id, hmem_html).is_null() {
-                        ok = true;
-                    }
-                }
-            }
+        if cf_html_id != 0 && set_clipboard_bytes(cf_html_id, &html_nul) {
+            ok = true;
         }
         let byte_len = wide.len() * std::mem::size_of::<u16>();
-        let hmem_txt = GlobalAlloc(GMEM_MOVEABLE, byte_len);
-        if !hmem_txt.is_null() {
-            let ptr = GlobalLock(hmem_txt).cast::<u16>();
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                GlobalUnlock(hmem_txt);
-                if !SetClipboardData(CF_UNICODETEXT, hmem_txt).is_null() {
-                    ok = true;
-                }
-            }
+        let wide_bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), byte_len);
+        if set_clipboard_bytes(CF_UNICODETEXT, wide_bytes) {
+            ok = true;
         }
         CloseClipboard();
         ok
     }
 }
 
-pub(crate) fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
+pub(crate) fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
     let wide = to_wide(&convert_line_ending(text, LineEnding::Crlf));
     let byte_len = wide.len() * std::mem::size_of::<u16>();
     unsafe {
         if OpenClipboard(hwnd) == 0 {
-            return;
+            return false;
         }
         EmptyClipboard();
-        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
-        if !hmem.is_null() {
-            let ptr = GlobalLock(hmem).cast::<u16>();
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                GlobalUnlock(hmem);
-                SetClipboardData(CF_UNICODETEXT, hmem);
-            }
-        }
+        let wide_bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), byte_len);
+        let ok = set_clipboard_bytes(CF_UNICODETEXT, wide_bytes);
         CloseClipboard();
+        ok
     }
 }
 

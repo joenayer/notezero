@@ -317,7 +317,10 @@ impl AppState {
             },
             IDM_EDIT_COPY => {
                 if self.settings.reader_mode == ReaderMode::Reader {
-                    copy_text_to_clipboard(self.hwnd, &self.tab().text);
+                    if !copy_text_to_clipboard(self.hwnd, &self.tab().text) {
+                        self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+                        self.invalidate();
+                    }
                 } else {
                     unsafe {
                         SendMessageW(self.editor, WM_COPY, 0, 0);
