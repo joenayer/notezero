@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
+### Fixed & Hardened
+- **Win32 Clipboard `HGLOBAL` Leak Prevention (`src/win32/commands_file.rs`, PR #28)**: Extracted `set_clipboard_bytes` so `GlobalAlloc(GMEM_MOVEABLE, ...)` handles are always freed via `GlobalFree` if `GlobalLock` or `SetClipboardData` fails (MSDN ownership semantics), eliminating duplicated unsafe allocation code across `copy_rich_to_clipboard` and `copy_text_to_clipboard`.
+- **Honest Clipboard-Busy Status Feedback (`src/win32/app_pointer.rs`, `src/win32/commands.rs`, PR #28)**: Changed `copy_text_to_clipboard` to return `bool` and surfaced `"Clipboard busy — try again"` warnings on `ReaderHit::CopyCode` and Reader View `Ctrl+C` instead of falsely confirming a copy when the Win32 clipboard is locked by another process.
+
+### Guardrails & Documentation
+- **Guardrail Rule 17 (`scripts/verify_guardrails.py`, PR #28)**: Codified static verification that any `src/win32/` module calling `GlobalAlloc(` also includes `GlobalFree(` error-path cleanup.
+- **Documentation Sync (`docs/ARCHITECTURE.md`, `CONSTRAINTS.md`, `AGENTS.md`, PR #28)**: Synchronized architecture, quality bar ratchets, and guardrail rules with `app_pointer.rs`, Rules 16–17, 110+ tests, and the verified `v1.3.0` Drive D baseline.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
