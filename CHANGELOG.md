@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
+### Added
+- **Typed Platform-Independent CLI Contract (`src/core/cli.rs`, `src/main.rs`, `tests/cli_contract_tests.rs`, PR #30)**:
+  - Added `--version` / `-V` (`notezero 1.5.0`), `--help` / `-h` / `/?`, `--` literal filename separator, and structured error reporting.
+  - Extended `--export-html <input> <output>` to accept `--theme <light|dark|paper>` in addition to `--dark` via `export_html_with_palette`.
+  - Attached parent Windows console (`AttachConsole(ATTACH_PARENT_PROCESS)`) exclusively on CLI commands so `--version`, `--help`, and `--export-html` print cleanly in PowerShell/CMD with zero console flash on GUI launches.
+  - Added 3 CLI contract test suites (`113/113` total tests).
+
+### Hardened
+- **Release Workflow Parity (`.github/workflows/release.yml`, PR #30)**: Added Win64 Clippy (`-D warnings`), `vX.Y.Z` tag-vs-`Cargo.toml` version parity check, and the hard `< 1 MiB` (`< 1,048,576` B) binary size budget gate prior to publishing any GitHub Release.
+
 ## [1.4.0] - 2026-12-16
 
 ### Fixed & Hardened
