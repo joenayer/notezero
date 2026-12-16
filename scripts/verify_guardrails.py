@@ -22,6 +22,8 @@ Enforces:
     must pass `-LiteralPath`.
 12. Panic-free core production code: zero `.unwrap()`, `.expect()`, `panic!()`, `todo!()`,
     or `unimplemented!()` in `src/core/` non-test production code (outside `#[cfg(test)]`).
+13. Win32 command ID wiring: every `pub const IDM_*` declared in `src/win32/mod.rs` must be
+    referenced in `src/win32/commands.rs` (zero dead/unwired menu commands).
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ CORE_PANIC_RE = re.compile(
     r"\.unwrap\s*\(|\.expect\s*\(|\b(?:panic|todo|unimplemented)!\s*[\(\[\{]"
 )
 CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+WIN32_IDM_DECL_RE = re.compile(r"\bpub\s+const\s+(IDM_[A-Z0-9_]+)\s*:\s*usize\b")
 
 # Constructed via concatenation so this script never triggers its own scan if inspected.
 STALE_BRANDS = (
@@ -397,6 +400,24 @@ def check_powershell_wildcard_registry_safety(errors: list[str]) -> None:
                 )
 
 
+def check_win32_command_id_wiring(errors: list[str]) -> None:
+    """Rule 13: Every `pub const IDM_*` in src/win32/mod.rs must be wired in src/win32/commands.rs."""
+    mod_rs = ROOT / "src" / "win32" / "mod.rs"
+    cmds_rs = ROOT / "src" / "win32" / "commands.rs"
+    if not mod_rs.is_file() or not cmds_rs.is_file():
+        return
+    cmds_text = strip_comments_and_strings(cmds_rs.read_text(encoding="utf-8"))
+    for idx, line in enumerate(mod_rs.read_text(encoding="utf-8").splitlines(), start=1):
+        m = WIN32_IDM_DECL_RE.search(line)
+        if not m:
+            continue
+        idm = m.group(1)
+        if not re.search(rf"\b{re.escape(idm)}\b", cmds_text):
+            errors.append(
+                f"src/win32/mod.rs:{idx}: `{idm}` is declared but never dispatched in src/win32/commands.rs (Rule 13)"
+            )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -460,6 +481,7 @@ def main() -> int:
     check_win32_fonts_and_dpi(errors)
     check_version_sync(errors)
     check_powershell_wildcard_registry_safety(errors)
+    check_win32_command_id_wiring(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -474,7 +496,7 @@ def main() -> int:
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
         f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified, "
-        f"0 panic/unwrap/todo in src/core/ production code)."
+        f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired)."
     )
     return 0
 

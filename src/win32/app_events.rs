@@ -9,7 +9,9 @@ use windows_sys::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY,
     EM_SETSEL, WM_MOUSELEAVE,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_NEXT, VK_PRIOR};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, SetFocus, VK_ESCAPE, VK_F6, VK_NEXT, VK_PRIOR,
+};
 use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
@@ -153,6 +155,19 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 state.find_bar.close();
                 state.layout_children();
                 state.invalidate();
+                return 0;
+            }
+            if vk == VK_F6 {
+                let focused = unsafe { GetFocus() };
+                if focused == state.editor && state.reader_rect().is_some() {
+                    unsafe {
+                        SetFocus(hwnd);
+                    }
+                } else if !state.editor.is_null() {
+                    unsafe {
+                        SetFocus(state.editor);
+                    }
+                }
                 return 0;
             }
             if (vk == VK_PRIOR || vk == VK_NEXT) && state.reader_rect().is_some() {
