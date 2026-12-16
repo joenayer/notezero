@@ -10,6 +10,7 @@ use crate::win32::reader_view::PaintCtx;
 use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
+use notezero::core::syntax::{tokenize_code_line, SyntaxTokenKind};
 
 const GLYPH_CHECKMARK: &str = "\u{E73E}";
 
@@ -85,13 +86,31 @@ impl<'a> PaintCtx<'a> {
                             self.anchors.push((lidx + 1, cy));
                         }
                         let clipped = self.clip_with_ellipsis(line, self.fonts.code, code_w);
-                        self.draw_text_at(
-                            left + pad,
-                            cy,
-                            &clipped,
-                            self.fonts.code,
-                            self.palette.text_primary,
-                        );
+                        if lang.is_empty() || self.dry_run {
+                            self.draw_text_at(
+                                left + pad,
+                                cy,
+                                &clipped,
+                                self.fonts.code,
+                                self.palette.text_primary,
+                            );
+                        } else {
+                            let mut sx = left + pad;
+                            for span in tokenize_code_line(lang, &clipped) {
+                                let slice = &clipped[span.start..span.end];
+                                let color = match span.kind {
+                                    SyntaxTokenKind::Keyword => self.palette.accent,
+                                    SyntaxTokenKind::StringLit => self.palette.alert_tip,
+                                    SyntaxTokenKind::Comment => self.palette.text_muted,
+                                    SyntaxTokenKind::Number => self.palette.alert_warning,
+                                    SyntaxTokenKind::TypeName => self.palette.alert_important,
+                                    SyntaxTokenKind::MacroOrAttr => self.palette.alert_note,
+                                    SyntaxTokenKind::Plain => self.palette.text_primary,
+                                };
+                                self.draw_text_at(sx, cy, slice, self.fonts.code, color);
+                                sx += self.measure(slice, self.fonts.code).0;
+                            }
+                        }
                         cy += code_h;
                     }
                     y = top + box_h + scale_dp(10, dpi);
