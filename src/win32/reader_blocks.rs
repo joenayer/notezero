@@ -81,12 +81,20 @@ impl<'a> PaintCtx<'a> {
                     }
                     let mut cy = top + header_h + scale_dp(4, dpi);
                     let code_w = (max_w - pad * 2).max(scale_dp(40, dpi));
+                    let cull_pad = scale_dp(64, dpi);
                     for (lidx, line) in code_lines.iter().enumerate() {
                         if self.is_structured_config && !self.dry_run && self.record_anchors {
                             self.anchors.push((lidx + 1, cy));
                         }
+                        if self.dry_run
+                            || cy + code_h < self.scroll_y - cull_pad
+                            || cy > self.scroll_y + self.view_h + cull_pad
+                        {
+                            cy += code_h;
+                            continue;
+                        }
                         let clipped = self.clip_with_ellipsis(line, self.fonts.code, code_w);
-                        if lang.is_empty() || self.dry_run {
+                        if lang.is_empty() {
                             self.draw_text_at(
                                 left + pad,
                                 cy,

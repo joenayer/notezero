@@ -44,6 +44,9 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
     let mut out = String::with_capacity(4096);
     out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n");
+    out.push_str(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">\n",
+    );
     out.push_str("<title>");
     out.push_str(&escape_html(title));
     out.push_str("</title>\n<style>\n");
@@ -94,6 +97,11 @@ pub fn export_print_html_with_palette(
     palette: &SemanticPalette,
 ) -> String {
     let mut html = export_html_with_palette(doc, title, palette);
+    html = html.replacen(
+        "content=\"default-src 'none'; style-src 'unsafe-inline';\"",
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';\"",
+        1,
+    );
     let bg = palette.canvas_bg.to_css_hex();
     let fg = palette.text_primary.to_css_hex();
     let border = palette.divider.to_css_hex();
