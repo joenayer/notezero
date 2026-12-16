@@ -9,13 +9,16 @@ use crate::core::reader::{
 };
 use crate::core::security::is_safe_link;
 
-fn line_number_at(text: &str, byte_offset: usize) -> usize {
-    let end = byte_offset.min(text.len());
-    text.as_bytes()[..end]
+fn build_newline_offsets(text: &str) -> Vec<usize> {
+    text.as_bytes()
         .iter()
-        .filter(|&&b| b == b'\n')
-        .count()
-        + 1
+        .enumerate()
+        .filter_map(|(idx, &b)| (b == b'\n').then_some(idx))
+        .collect()
+}
+
+fn line_number_at(newline_offsets: &[usize], byte_offset: usize) -> usize {
+    newline_offsets.partition_point(|&pos| pos < byte_offset) + 1
 }
 
 fn extract_frontmatter(text: &str) -> (Option<Vec<(String, String)>>, &str, usize) {
@@ -63,6 +66,7 @@ pub fn parse_markdown(text: &str) -> Document {
 
     let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
     let body = processed_body.as_str();
+    let newline_offsets = build_newline_offsets(body);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let parser = Parser::new_ext(body, opts).into_offset_iter();
 
@@ -94,7 +98,7 @@ pub fn parse_markdown(text: &str) -> Document {
     };
 
     for (event, range) in parser {
-        let src_line = line_number_at(body, range.start) + line_bias;
+        let src_line = line_number_at(&newline_offsets, range.start) + line_bias;
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {

@@ -51,14 +51,14 @@ impl AppState {
         }
     }
 
-    pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) {
+    pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) -> bool {
         let Ok(bytes) = std::fs::read(path) else {
             show_info(
                 self.hwnd,
                 "NoteZero",
                 &format!("Could not open file:\n{path}"),
             );
-            return;
+            return false;
         };
         let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
         let mut dirty = false;
@@ -136,6 +136,7 @@ impl AppState {
         self.load_active_tab_into_editor();
         self.layout_children();
         self.invalidate();
+        true
     }
 
     pub(crate) fn save_tab(&mut self, idx: usize, save_as: bool) -> bool {

@@ -414,3 +414,61 @@ fn reader_log_diff_yaml_toml() {
     assert_eq!(detect_format(Some("app.yaml"), "k: v"), DocFormat::Yaml);
     assert_eq!(detect_format(Some("Cargo.toml"), "[pkg]"), DocFormat::Toml);
 }
+
+#[test]
+fn cve_2026_20841_windows_trailing_dot_ads_and_extensions_blocked() {
+    use notezero::core::security::is_safe_link;
+
+    // Windows ShellExecuteW strips trailing dots and spaces from filenames.
+    assert!(!is_safe_link("payload.exe."));
+    assert!(!is_safe_link("payload.exe..."));
+    assert!(!is_safe_link("payload.bat "));
+    assert!(!is_safe_link("subdir/run.ps1 ."));
+    // NTFS Alternate Data Streams & additional dangerous Windows formats.
+    assert!(!is_safe_link("notes.txt:hidden.exe"));
+    assert!(!is_safe_link("notes.md::$DATA"));
+    assert!(!is_safe_link("help.chm"));
+    assert!(!is_safe_link("app.appref-ms"));
+    assert!(!is_safe_link("diag.diagcab"));
+    // Benign relative links remain allowed.
+    assert!(is_safe_link("docs/README.md"));
+    assert!(is_safe_link("notes/spec.txt#section-2"));
+}
+
+#[test]
+fn exported_html_includes_strict_offline_csp() {
+    use notezero::core::reader_html::{export_html, export_print_html};
+
+    let doc = parse_document("# Hello\n\nBody text.", Some("doc.md"));
+    let static_html = export_html(&doc, "Hello", false);
+    assert!(static_html.contains(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+    ));
+
+    let print_html = export_print_html(&doc, "Hello", "# Hello");
+    assert!(print_html.contains(
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';\""
+    ));
+    assert!(print_html.contains("window.print()"));
+}
+
+#[test]
+fn markdown_line_numbers_accurate_on_large_document() {
+    let mut md = String::new();
+    for i in 1..=200 {
+        md.push_str(&format!("# Heading {i}\n\nParagraph {i}\n\n"));
+    }
+    let doc = parse_document(&md, Some("big.md"));
+    let heading_lines: Vec<usize> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            DocBlock::Heading { source_line, .. } => Some(*source_line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heading_lines.len(), 200);
+    assert_eq!(heading_lines[0], 1);
+    assert_eq!(heading_lines[1], 5);
+    assert_eq!(heading_lines[199], 797);
+}

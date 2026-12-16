@@ -45,6 +45,11 @@ const BLOCKED_EXTENSIONS: &[&str] = &[
     ".vhdx",
     ".inf",
     ".scf",
+    ".chm",
+    ".appref-ms",
+    ".diagcab",
+    ".mht",
+    ".mhtml",
     ".settingcontent-ms",
     ".library-ms",
     ".search-ms",
@@ -109,16 +114,18 @@ pub fn is_safe_link(raw: &str) -> bool {
         }
     }
 
-    // Relative path: reject backslashes, parent traversal, and executable extensions
-    if trimmed.contains('\\') {
+    // Relative path: reject backslashes, colons (NTFS ADS / drive letters), parent traversal,
+    // and executable extensions (stripping Windows trailing dots/spaces).
+    if trimmed.contains('\\') || trimmed.contains(':') {
         return false;
     }
-    let path_part = lower.split(['?', '#']).next().unwrap_or("");
+    let raw_path_part = lower.split(['?', '#']).next().unwrap_or("");
+    let path_part = raw_path_part.trim_end_matches(|c: char| c == '.' || c.is_ascii_whitespace());
     if path_part.is_empty() {
         return false;
     }
-    for seg in path_part.split('/') {
-        if seg == ".." {
+    for seg in raw_path_part.split('/') {
+        if seg.trim() == ".." {
             return false;
         }
     }

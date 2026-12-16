@@ -4,8 +4,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::LOGFONTW;
 use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -64,7 +65,7 @@ pub fn show_info(hwnd: HWND, title: &str, message: &str) {
 /// Opens the native Win32 File Open dialog.
 pub fn open_file_dialog(hwnd: HWND) -> Option<String> {
     let mut file_buf = vec![0u16; 4096];
-    let filter: Vec<u16> = "All Supported\0*.txt;*.md;*.markdown;*.json;*.jsonl;*.csv;*.tsv;*.log;*.diff;*.patch;*.yaml;*.yml;*.toml\0Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md;*.markdown\0All Files (*.*)\0*.*\0\0"
+    let filter: Vec<u16> = "All Supported\0*.txt;*.md;*.markdown;*.json;*.jsonl;*.csv;*.tsv;*.log;*.diff;*.patch;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.properties;*.html;*.htm;*.svg;*.rst;*.rtf;*.sql\0Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md;*.markdown\0Config & Data (*.json;*.yaml;*.toml;*.xml;*.ini;*.csv)\0*.json;*.jsonl;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.csv;*.tsv\0All Files (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -149,17 +150,53 @@ pub fn choose_font_dialog(
     }
 }
 
-/// Crash-safe atomic file write: writes to a sibling `.notezero.tmp` file,
-/// flushes buffers with `sync_all()`, and atomically replaces the target with `MoveFileExW`.
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Crash-safe atomic file write: creates an exclusive (`create_new(true)`) PID+sequence sibling
+/// temporary file, flushes buffers with `sync_all()`, and atomically replaces the target with
+/// `MoveFileExW`. Cleans up the temporary file on any error to avoid orphaned `.tmp` files.
 pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
-    let tmp_path = format!("{path}.notezero.tmp");
-    {
-        let mut file = std::fs::File::create(&tmp_path)
-            .map_err(|e| format!("Failed to create temporary file {tmp_path}: {e}"))?;
-        file.write_all(data)
-            .map_err(|e| format!("Failed to write temporary file {tmp_path}: {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("Failed to flush temporary file {tmp_path}: {e}"))?;
+    let pid = std::process::id();
+    let mut created: Option<(String, std::fs::File)> = None;
+    let mut last_err = None;
+    for _ in 0..16 {
+        let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = format!("{path}.{pid}.{seq}.nz.tmp");
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_err = Some(e);
+            }
+            Err(e) => {
+                return Err(format!("Failed to create temporary file {candidate}: {e}"));
+            }
+        }
+    }
+    let (tmp_path, mut file) = created.ok_or_else(|| {
+        format!(
+            "Failed to allocate unique temporary file for {path}: {:?}",
+            last_err
+        )
+    })?;
+
+    let write_res = file
+        .write_all(data)
+        .map_err(|e| format!("Failed to write temporary file {tmp_path}: {e}"))
+        .and_then(|()| {
+            file.sync_all()
+                .map_err(|e| format!("Failed to flush temporary file {tmp_path}: {e}"))
+        });
+    drop(file);
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
     }
 
     let tmp_w = to_wide(&tmp_path);
@@ -172,7 +209,11 @@ pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
         )
     };
     if moved == 0 {
-        return Err(format!("Atomic rename failed for {path}"));
+        let win_err = unsafe { GetLastError() };
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Atomic rename failed for {path} (Win32 error {win_err})"
+        ));
     }
     Ok(())
 }
@@ -210,7 +251,12 @@ pub fn load_settings() -> Settings {
 
 pub fn save_settings(settings: &Settings) {
     if let Some(path) = settings_path() {
-        let _ = std::fs::write(path, settings.to_ini());
+        let content = settings.to_ini();
+        if let Some(path_str) = path.to_str() {
+            let _ = atomic_write_file(path_str, content.as_bytes());
+        } else {
+            let _ = std::fs::write(path, content);
+        }
     }
 }
 

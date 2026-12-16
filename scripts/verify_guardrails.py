@@ -24,6 +24,9 @@ Enforces:
     or `unimplemented!()` in `src/core/` non-test production code (outside `#[cfg(test)]`).
 13. Win32 command ID wiring: every `pub const IDM_*` declared in `src/win32/mod.rs` must be
     referenced in `src/win32/commands.rs` (zero dead/unwired menu commands).
+14. Temp-file TOCTOU safety: zero predictable static temp filenames (`notezero_print.html` or
+    `{path}.notezero.tmp`) in `src/` — temporary files must be uniquely named and created with
+    `create_new(true)`.
 """
 
 from __future__ import annotations
@@ -418,6 +421,22 @@ def check_win32_command_id_wiring(errors: list[str]) -> None:
             )
 
 
+def check_temp_file_safety(src_files: list[pathlib.Path], errors: list[str]) -> None:
+    """Rule 14: Ban predictable static temp filenames in src/ to prevent TOCTOU/symlink races."""
+    banned_literals = ('"notezero_print.html"', '".notezero.tmp"', '{path}.notezero.tmp')
+    for path in src_files:
+        rel = path.relative_to(ROOT).as_posix()
+        for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            for lit in banned_literals:
+                if lit in line:
+                    errors.append(
+                        f"{rel}:{idx}: predictable static temp filename {lit!r} (Rule 14: use unique create_new(true) temp files)"
+                    )
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -482,6 +501,7 @@ def main() -> int:
     check_version_sync(errors)
     check_powershell_wildcard_registry_safety(errors)
     check_win32_command_id_wiring(errors)
+    check_temp_file_safety(src_files, errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:

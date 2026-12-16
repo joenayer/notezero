@@ -43,10 +43,11 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
 
     if let Some(ref p) = snap.path {
         if std::path::Path::new(p).exists() {
-            state.open_file(p, None);
-            state.tab_mut().follow_tail = snap.follow_tail;
-            state.refresh_menus();
-            state.invalidate();
+            if state.open_file(p, Some(snap.encoding)) {
+                state.tab_mut().follow_tail = snap.follow_tail;
+                state.refresh_menus();
+                state.invalidate();
+            }
             return;
         }
     }
@@ -134,6 +135,24 @@ pub(crate) fn scroll_active_tab_to_bottom(state: &mut AppState) {
     }
 }
 
+fn apply_active_tab_transform(state: &mut AppState, updated: String, notice: String) {
+    let parse_now = state.settings.reader_mode != ReaderMode::Source;
+    {
+        let tab = state.tab_mut();
+        if !is_large_file(updated.len()) {
+            tab.undo.push(updated.clone());
+        }
+        tab.text = updated;
+        tab.dirty = true;
+        tab.reparse(parse_now);
+    }
+    state.load_active_tab_into_editor();
+    mark_content_edited(state);
+    state.status_notice = Some(StatusNotice::info(notice));
+    state.update_window_title();
+    state.invalidate();
+}
+
 /// Runs `clean_llm_paste` + `clean_ai_output` on the active tab buffer (`Ctrl+Shift+K`).
 pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
     state.sync_from_editor();
@@ -146,19 +165,7 @@ pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
         return;
     }
 
-    let parse_now = state.settings.reader_mode != ReaderMode::Source;
-    {
-        let tab = state.tab_mut();
-        if !is_large_file(report.text.len()) {
-            tab.undo.push(report.text.clone());
-        }
-        tab.text = report.text;
-        tab.dirty = true;
-        tab.reparse(parse_now);
-    }
-    state.load_active_tab_into_editor();
-    mark_content_edited(state);
-    state.status_notice = Some(StatusNotice::info(format!(
+    let notice = format!(
         "Cleaned AI output ({} ZW, {} trailing ws{})",
         report.removed_zero_width,
         report.stripped_trailing_ws,
@@ -167,9 +174,8 @@ pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
         } else {
             ""
         }
-    )));
-    state.update_window_title();
-    state.invalidate();
+    );
+    apply_active_tab_transform(state, report.text, notice);
 }
 
 /// Pretty-prints JSON in the active tab buffer (`Ctrl+Shift+J`).
@@ -189,21 +195,7 @@ pub(crate) fn pretty_print_active_json(state: &mut AppState) {
         return;
     }
 
-    let parse_now = state.settings.reader_mode != ReaderMode::Source;
-    {
-        let tab = state.tab_mut();
-        if !is_large_file(pretty.len()) {
-            tab.undo.push(pretty.clone());
-        }
-        tab.text = pretty;
-        tab.dirty = true;
-        tab.reparse(parse_now);
-    }
-    state.load_active_tab_into_editor();
-    mark_content_edited(state);
-    state.status_notice = Some(StatusNotice::info("Formatted JSON (2-space indent)"));
-    state.update_window_title();
-    state.invalidate();
+    apply_active_tab_transform(state, pretty, "Formatted JSON (2-space indent)".to_owned());
 }
 
 /// In Reader View, finds matches across rendered `DocBlock`s and scrolls to the next/prev block.
