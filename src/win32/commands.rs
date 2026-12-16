@@ -84,9 +84,10 @@ impl TabState {
             self.outline = extract_outline(&parsed);
             self.doc_gen = self.doc_gen.wrapping_add(1);
             self.reader.invalidate_layout();
-            self.doc = Some(parsed);
+            return self.doc.insert(parsed);
         }
-        self.doc.as_ref().expect("doc just populated")
+        self.doc
+            .get_or_insert_with(|| parse_reader_document(&self.text, self.path.as_deref()))
     }
 }
 
