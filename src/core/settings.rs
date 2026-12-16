@@ -276,6 +276,25 @@ impl Settings {
     }
 }
 
+/// Adjusts zoom percentage (`25..=500`) in 10% increments from a Win32 mouse-wheel delta.
+/// Handles both standard 120-unit notches and high-resolution touchpad sub-notch deltas.
+pub fn step_zoom(current: i32, wheel_delta: i16) -> i32 {
+    if wheel_delta == 0 {
+        return current.clamp(25, 500);
+    }
+    let raw_notches = (wheel_delta as i32) / 120;
+    let notches = if raw_notches == 0 {
+        if wheel_delta > 0 {
+            1
+        } else {
+            -1
+        }
+    } else {
+        raw_notches
+    };
+    (current + notches * 10).clamp(25, 500)
+}
+
 fn parse_bool(val: &str, default: bool) -> bool {
     match val.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => true,

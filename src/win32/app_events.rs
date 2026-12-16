@@ -18,16 +18,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostQuitMessage, SendMessageW, SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO,
     SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
     WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_SETCURSOR, WM_SETREDRAW, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN,
-    WM_THEMECHANGED, WM_TIMER,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETREDRAW, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
 };
 
 use notezero::core::design_tokens::scale_dp;
-use notezero::core::settings::ReaderMode;
+use notezero::core::settings::{step_zoom, ReaderMode};
 
 use crate::win32::app::{
-    AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR, TIMER_LARGE_EDIT_SYNC,
+    AppState, StatusNotice, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR,
+    TIMER_LARGE_EDIT_SYNC,
 };
 use crate::win32::command_bar::menu_for_mnemonic_vk;
 use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
@@ -140,6 +141,12 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             state.handle_mouse_up(x, y);
+            0
+        }
+        WM_MBUTTONUP => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            state.handle_middle_click(x, y);
             0
         }
         WM_CAPTURECHANGED => {
@@ -333,7 +340,19 @@ pub(crate) unsafe extern "system" fn wnd_proc(
 }
 
 fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: LPARAM) {
-    let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
+    let delta_i16 = ((wparam >> 16) & 0xFFFF) as i16;
+    const MK_CONTROL_MASK: usize = 0x0008;
+    if (wparam & MK_CONTROL_MASK) != 0 {
+        let next = step_zoom(state.settings.zoom_percent, delta_i16);
+        if next != state.settings.zoom_percent {
+            state.settings.zoom_percent = next;
+            state.rebuild_fonts_and_brushes();
+            state.status_notice = Some(StatusNotice::info(format!("Zoom: {next}%")));
+            state.invalidate();
+        }
+        return;
+    }
+    let delta = delta_i16 as i32;
     let step = -(delta / 120) * scale_dp(60, state.dpi);
     let mut pt = POINT {
         x: (lparam & 0xFFFF) as i16 as i32,

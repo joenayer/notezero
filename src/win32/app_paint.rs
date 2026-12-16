@@ -15,16 +15,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, IDC_SIZEWE, SW_SHOW,
 };
 
+use notezero::core::agent_tools::format_copy_code_notice;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::{toggle_task_line, DocFormat};
 use notezero::core::security::is_safe_link;
 use notezero::core::settings::ReaderMode;
 
-use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD};
+use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
 use crate::win32::command_bar::{
     command_bar_tooltip, hit_test_command_bar, menu_anchor_screen_point, paint_command_bar,
     CommandBarHit, CommandMenu,
 };
+use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::large_file::is_large_file;
 use crate::win32::menu::{paint_status_bar, show_popup_menu, StatusInfo};
@@ -547,7 +549,28 @@ impl AppState {
                         self.invalidate();
                     }
                 }
+                ReaderHit::CopyCode { code, lang } => {
+                    copy_text_to_clipboard(self.hwnd, &code);
+                    self.status_notice =
+                        Some(StatusNotice::info(format_copy_code_notice(&code, &lang)));
+                    self.invalidate();
+                }
             }
+        }
+    }
+
+    /// Middle-clicking any tab in the Fluent tab bar closes that tab (Windows 11 Notepad parity).
+    pub(crate) fn handle_middle_click(&mut self, x: i32, y: i32) {
+        let tab_r = self.tab_bar_rect();
+        if let TabHit::SelectTab(idx) | TabHit::CloseTab(idx) = hit_test_tab_bar(
+            tab_r,
+            self.tabs.len(),
+            self.tab_bar.scroll_offset,
+            &self.metrics,
+            x,
+            y,
+        ) {
+            self.close_tab(idx);
         }
     }
 

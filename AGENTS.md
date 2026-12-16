@@ -2,6 +2,7 @@
 
 NoteZero is a sub-1 MiB standalone **Rust + native Win32** replacement for Windows 11 Notepad.
 Keep every change minimal, deterministic, and verified before committing.
+Read [`CONSTRAINTS.md`](CONSTRAINTS.md) before writing code; never weaken its thresholds to make a change pass.
 
 ## Commands
 
