@@ -5,46 +5,59 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-0067C0.svg)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4.svg)](#build-from-source)
 
-**The 751.5 KB Windows 11 Notepad & universal file reader for the agentic era — zero bloat, zero Electron, zero WebView2, zero telemetry, zero `unsafe` in core.**
+**An `844.5 KiB` native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero is an ultra-lightweight, memory-safe **Rust + native Win32** replacement for Windows 11 Notepad. It ships as a single standalone **751.5 KB** `.exe` with a full **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper` + WCAG-clamped Windows DWM accent + Per-Monitor V2 DPI scaling), a **Universal Multi-Format Reader** (`.md`, `.csv`/`.tsv`, `.json`/`.jsonl`, `.yaml`/`.toml`, `.xml`/`.html`, `.env`/`.ini`/`.conf`, `.diff`/`.patch`, `.log`, `.txt`), a collapsible Document Outline sidebar, 1-click Copy Rich Text (`CF_HTML`), and built-in **CVE-2026-20841** link protection.
+NoteZero ships as a single standalone **`844.5 KiB`** (`864,768 bytes`) Windows x64 `.exe`. It pairs native Win32 startup speed (`74.1 ms` avg) and low memory overhead (`2.73 MB` Private Memory) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Instant Large-File Open** (`5 MB` in `98.8 ms`, `20 MB` in `177.2 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and **CVE-2026-20841** link protection.
 
-## Verified `v0.1.1` Windows 11 Benchmarks
+## Verified `v0.3.0` Windows 11 Benchmarks
 
-Measured live on Windows 11 x64 (`v0.1.1` `notezero.exe`, **769,536 bytes / 751.5 KB** stripped standalone binary, 144 DPI / 150% scale):
+Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive D, stripped `v0.3.0` `notezero.exe`). See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for full methodology and `v0.2.1` → `v0.3.0` progression.
 
-| Metric | NoteZero `v0.1.1` (Rust + Win32) | Windows 11 Notepad (MSIX/WinUI) | WebView2 / Electron Editors |
+| Metric | NoteZero `v0.3.0` | Notes |
+| --- | --- | --- |
+| Standalone binary size | **844.5 KiB** (`864,768 B`) | Single `.exe`, 0 WebView2 / Electron runtime |
+| Empty startup (`--benchmark-exit`) | **74.1 ms** avg (`65.8–78.9 ms`) | Cold-launched native Win32 process |
+| 5 MB `.txt` open (`5.2 MB`, 52k lines) | **98.8 ms** avg (`97.9–99.7 ms`) | Progressive hydration (`7.1×` faster than `v0.2.1`) |
+| 20 MB `.txt` open (`20.6 MB`, 208k lines) | **177.2 ms** avg (`165.2–193.9 ms`) | Progressive hydration (`12.5×` faster than `v0.2.1`) |
+| Live memory (`sample_math_mermaid.md`) | **2.73 MB** Private (`15.14 MB` WS) | Interactive Reader View (`Responding=True`) |
+| Core safety & test suite | **88/88** tests, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
+
+## Feature & Benchmark Comparison
+
+| Capability | NoteZero `v0.3.0` | Windows 11 Notepad | Markpad `v2.9.4` |
 | --- | --- | --- | --- |
-| Deployed footprint | **751.5 KB** single `.exe` | ~151 MB | ~150–400+ MB |
-| Warm startup (`--benchmark-exit`) | **50.3 ms** min (56.0 ms avg) | ~350–600 ms | ~800–2,500 ms |
-| Cold startup (`--benchmark-exit`) | **95.9 ms** min (109.5 ms avg) | ~600–1,200 ms | ~1,500–4,000 ms |
-| Real Markdown doc (`Q1-Plan.md`) | **2.59 MB** Private (14.37 MB WS) | ~50+ MB Private | ~150–300+ MB Private |
-| Idle / large-file memory | **2.85 MB** idle / ~44.4 MB (14.5 MB file) | ~45–60 MB idle / **~155 MB** (14.5 MB file) | ~150+ MB idle / 300+ MB |
-| Core memory safety (`src/core/`) | **100% Safe Rust (`0 unsafe`, 52 tests)** | C++ / WinRT | JS / C++ Chromium |
-| Telemetry & AI upsells | **Zero** | Built-in | Varies |
+| Runtime & binary footprint | **844.5 KiB** single `.exe` (Rust + Win32, 0 WebView2/Electron) | ~151 MB MSIX (WinUI 3) | Web/runtime-backed Markdown desktop app |
+| Instant Large-File Open (`5–20 MB`) | **Yes** (`98.8 ms` 5 MB / `177.2 ms` 20 MB; progressive hydration) | Slow on multi-MB wrap / ~155 MB RAM | Markdown-focused |
+| Synchronized Split Scroll | **Yes** (bidirectional with anti-jitter lock) | No | Yes |
+| 500 ms Scratchpad Recovery | **Yes** (continuous atomic `NZS1` journal + FNV-1a checksum) | Tab session restore | Yes |
+| Auto-Save | **Yes** (idle-debounced, conflict-guarded) | No | Yes |
+| Compare External Changes | **Yes** (`Compare with Disk` + Reload / Diff Tab / Keep Local prompt) | No | Yes |
+| Native Unicode Math & Mermaid Cards | **Yes** (`$...$`/`$$...$$` Unicode TeX + pure-Rust Mermaid cards, zero CDN) | No | Yes (Web/JS rendering) |
+| Print / Save as PDF | **Yes** (`Ctrl+P` zero-CDN `@media print` HTML export) | Yes | Yes |
+| 19 Universal Formats | **Yes** (`.md`, `.csv`/`.tsv`, `.json`/`.jsonl`, `.yaml`/`.toml`, `.xml`/`.html`, `.env`/`.ini`/`.conf`, `.diff`/`.patch`, `.log`, `.txt`) | Plain text & basic Markdown | Markdown-focused |
+| CVE-2026-20841 Link Guard & `.env` Secret Masking | **Yes** (strict link allowlist + `••••••••` masking across Reader, HTML5 & `CF_HTML`) | Patched via OS updates; no `.env` masking | N/A |
+| Telemetry & AI upsells | **Zero** | Built-in | None / varies |
 
 ## Fluent 2 Design System
 
-NoteZero pairs Win32 speed with native Windows 11 craft:
+- **4 Theme Presets (`src/core/design_tokens.rs`)**: `System` (follows Windows light/dark live via `WM_SETTINGCHANGE`/`WM_THEMECHANGED`), `Light Mica`, `Dark Mica`, and `Warm Paper` — configured via the native Settings dialog (`Ctrl+,`) or `--theme light|dark|paper|system`.
+- **Dynamic `gdiplus.dll` Vector Craft (`src/win32/fluent_draw.rs`)**: Runtime-loaded GDI+ with automatic GDI fallback for anti-aliased rounded tabs, segmented view pills, callout cards, status pills, checkboxes, and drag-scrollable overlay scrollbars.
+- **WCAG-Clamped Windows DWM Accent**: Reads `HKCU\...\DWM\AccentColor` and clamps contrast automatically (`>= 7.0:1` primary text AAA, `>= 4.5:1` accents/alerts/pills AA, `>= 3.0:1` interactive strokes).
+- **Per-Monitor V2 DPI Scaling**: Every chrome metric (`LayoutMetrics::for_dpi(dpi)`, `>= 32dp` hit targets, `WM_DPICHANGED`, `480×320dp` minimum window floor) and cached font (`Segoe UI Variable`, `Cascadia Mono`, `Segoe Fluent Icons`) scales across mixed-DPI displays.
 
-- **4 Curated Theme Presets (`src/core/design_tokens.rs`)**: `System` (follows Windows light/dark live via `WM_SETTINGCHANGE`/`WM_THEMECHANGED`), `Light Mica`, `Dark Mica`, and `Warm Paper` — selectable in-app (`Ctrl+,`) or via `--theme light|dark|paper|system`.
-- **WCAG-Clamped Windows DWM Accent**: Reads your live Windows accent color (`HKCU\...\DWM\AccentColor`) and clamps contrast automatically against every surface token for WCAG 2.1 readability.
-- **Per-Monitor V2 DPI Scaling**: Every chrome dimension (`LayoutMetrics::for_dpi(dpi)`, `>= 32dp` ergonomic hit targets, `WM_DPICHANGED`, `WM_GETMINMAXINFO` 480×320dp floor) and cached font (`Segoe UI Variable`, `Cascadia Mono`, `Segoe Fluent Icons`) scales crisply across mixed-DPI monitors.
-- **Dark-Mode-Aware Fluent 2 Command Bar**: Owner-drawn `36dp` native Command Bar (`File`, `Edit`, `View`, `Encoding`, `Help` + Settings) with dark-mode-aware native popup menus (`uxtheme.dll` + `DarkMode_Explorer`) and an embedded multi-resolution Fluent app icon.
+## Universal Multi-Format Reader (19 File Types)
 
-## Universal Multi-Format Reader
+See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete format matrix:
 
-Open any developer, data, config, or AI-agent output file and read it cleanly without launching a browser or IDE — see the full **[Universal File Formats Reference (`docs/FILE_FORMATS.md`)](docs/FILE_FORMATS.md)**:
-
-- **Markdown (`.md`, `.markdown`)**: CommonMark + GFM (`pulldown-cmark`), GFM Callout Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), YAML frontmatter tables, automatic table status pills (`DONE`, `IN PROGRESS`, `BLOCKED`, `DRAFT`), and **interactive clickable task checkboxes**.
-- **Tables & Data (`.csv`, `.tsv`, `.json`, `.jsonl`)**: RFC-4180 CSV/TSV zebra tables with proportional widths and 10+ column clamping, plus JSON/JSONL validation badges and pretty-printing.
-- **Configs & Secrets (`.yaml`, `.yml`, `.toml`, `.xml`, `.html`, `.env`, `.ini`, `.conf`)**: Structured key-value readability with secret masking for `.env`/config credentials and zero script execution.
-- **Diffs, Logs & Plain Text (`.diff`, `.patch`, `.log`, `.txt`)**: Unified diff hunk coloring, `.log` severity highlighting + `.LOG` auto-timestamping, and full Windows 11 Notepad parity (UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI, CRLF/LF/CR conversion, inline Find & Replace, drag-and-drop).
-- **Agentic Productivity**: Collapsible Document Outline (`Ctrl+Shift+O`), 1-click **Copy Rich Text (`CF_HTML`)** (`Ctrl+Shift+C`) for clean pasting into Word/Outlook/Teams/Notion/Google Docs, LLM paste unescaper (`Ctrl+Shift+V`), crash-proof FNV-1a-checksummed `NZS1` session journal, and live external auto-reload when AI agents edit files on disk.
+- **Markdown (`.md`, `.markdown`)**: CommonMark + GFM (`pulldown-cmark`), GFM Callout Alerts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), YAML frontmatter tables, status pills (`DONE`, `IN PROGRESS`, `BLOCKED`, `DRAFT`), clickable task checkboxes, native Unicode TeX math (`$...$` / `$$...$$`, currency-safe), and pure-Rust Mermaid summary cards.
+- **Tables & Data (`.csv`, `.tsv`, `.json`, `.jsonl`)**: RFC-4180 CSV/TSV zebra tables with proportional widths and wide-table clamping, plus JSON/JSONL validation badges and pretty-printing.
+- **Configs & Markup (`.yaml`, `.yml`, `.toml`, `.xml`, `.html`, `.htm`, `.env`, `.ini`, `.conf`)**: Structured key-value and literal non-executing markup views with screenshare-safe `.env`/config secret masking (`••••••••`) preserved in `Copy Rich Text` (`CF_HTML` + `CF_UNICODETEXT`) and print export.
+- **Diffs, Logs & Plain Text (`.diff`, `.patch`, `.log`, `.txt`)**: Unified diff hunk coloring, soft-wrapped `.log` severity highlighting + `.LOG` auto-timestamping, and full Notepad encoding/newline parity (UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI, CRLF/LF/CR).
+- **Workflow & Recovery**: Collapsible Document Outline (`Ctrl+Shift+O`), draggable Split View divider with bidirectional synchronized scroll, 1-click **Copy Rich Text (`CF_HTML`)** (`Ctrl+Shift+C`), LLM paste unescaper (`Ctrl+Shift+V`), 500 ms atomic `NZS1` scratchpad recovery, idle-debounced Auto-Save, `Compare with Disk`, and zero-CDN `Ctrl+P` Print / Save as PDF.
 
 ## 1-Command Windows 11 Explorer Integration (Zero Admin)
 
-Add **"Open with NoteZero"** to the Windows 11 right-click menu and register NoteZero in the **"Open with"** list for all 17 supported file types — strictly under `HKCU:\Software\Classes` (zero Administrator/UAC prompt, defaulting to Drive D at `D:\notezero\notezero.exe`):
+Adds **"Open with NoteZero"** to the Windows 11 right-click menu and registers NoteZero in **"Open with"** for all **19 supported file types** strictly under `HKCU:\Software\Classes` (zero UAC prompt, defaulting to `D:\notezero\notezero.exe`):
 
 ```powershell
 # Install (defaults to D:\notezero\notezero.exe; add -WhatIf for a dry run)
@@ -62,9 +75,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 | Action | Shortcut |
 | --- | --- |
 | Settings & Themes | `Ctrl+,` |
-| Source / Split / Reader View | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Reader / Split / Source View | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
 | Toggle Reader View | `Ctrl+Shift+M` |
 | Toggle Document Outline sidebar | `Ctrl+Shift+O` |
+| Print / Save as PDF (zero-CDN) | `Ctrl+P` |
 | Copy Rich Text (`CF_HTML` + plain text) | `Ctrl+Shift+C` |
 | Paste Clean (LLM JSON/newline unescape) | `Ctrl+Shift+V` |
 | Export XSS-safe standalone HTML5 | `Ctrl+E` |
@@ -78,13 +92,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 
 ## Security (CVE-2026-20841)
 
-NoteZero mitigates Windows 11 Notepad's Markdown link execution vulnerability (**CVE-2026-20841**) at the core parser/sanitizer layer (`src/core/security.rs`):
+NoteZero mitigates Windows 11 Notepad's Markdown link execution vulnerability (**CVE-2026-20841**) in `src/core/security.rs`:
 
 - **Strict Link Allowlist (`is_safe_link`)**: Permits only `http://`, `https://`, `mailto:`, `#anchor`, and safe relative document paths.
-- **Blocked Payloads**: Rejects `file://`, `smb://`, UNC (`\\server\share`, `//server/share`), `javascript:`, `data:`, `vbscript:`, `ms-msdt:`, `search-ms:`, local drive paths, `..` traversal, control characters, and executable extensions across Reader clicks, HTML5 export, and `CF_HTML` clipboard copy.
-- **Memory & XSS Safety**: `src/core/` is enforced at **0 `unsafe`** blocks, and all exported HTML is entity-escaped and tested against `fixtures/worst_case.md`.
+- **Blocked Payloads**: Rejects `file://`, `smb://`, UNC (`\\server\share`, `//server/share`), `javascript:`, `data:`, `vbscript:`, `ms-msdt:`, `search-ms:`, local drive paths, `..` traversal, control characters, and executable extensions across Reader clicks, HTML5 export, `Ctrl+P` print export, and `CF_HTML` clipboard copy.
+- **Memory & Panic Safety**: `src/core/` is enforced at **0 `unsafe`** blocks and **0 panics/unwraps** in production code by `scripts/verify_guardrails.py`.
 
-See [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting instructions.
+See [`SECURITY.md`](SECURITY.md) for vulnerability reporting instructions.
 
 ## CLI Usage
 
@@ -102,21 +116,29 @@ notezero.exe --benchmark-exit
 
 ## Build from Source
 
-### Cross-compile Windows x64 from Linux / WSL
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo apt-get install -y gcc-mingw-w64-x86-64
 
-# Run formatting, Clippy, unit/integration tests, guardrails, and Windows x64 release build
+# Format, Clippy (host + Windows x64), tests, guardrails, and Windows x64 release build
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
+cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
 cargo test --all-targets
 python3 scripts/verify_guardrails.py
 cargo build --release --target x86_64-pc-windows-gnu
 # Output: target/x86_64-pc-windows-gnu/release/notezero.exe
 ```
 
-Or run `make verify` to execute the full local verification pipeline. See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`DESIGN.md`](DESIGN.md) for format details, engineering invariants, and design tokens.
+Or run `make verify` to execute the full local verification gate.
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — `src/core/` vs `src/win32/` boundary, progressive large-file hydration, `NZS1` journal, design tokens, and SDLC guardrails.
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Reproducible benchmark methodology and verified `v0.2.1` → `v0.3.0` results.
+- [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) — Universal 19-format reader reference and `CF_HTML` workflow.
+- [`DESIGN.md`](DESIGN.md) — 3-layer Fluent 2 design token specification and WCAG invariants.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) & [`AGENTS.md`](AGENTS.md) — Contributor workflow and engineering invariants.
 
 ## License
 

@@ -20,6 +20,8 @@ Enforces:
 11. PowerShell wildcard registry safety: `New-Item`, `Set-ItemProperty`, `Remove-Item`,
     `Test-Path`, or `Get-Item` in `scripts/*.ps1` targeting any registry path containing `*`
     must pass `-LiteralPath`.
+12. Panic-free core production code: zero `.unwrap()`, `.expect()`, `panic!()`, `todo!()`,
+    or `unimplemented!()` in `src/core/` non-test production code (outside `#[cfg(test)]`).
 """
 
 from __future__ import annotations
@@ -55,6 +57,10 @@ WIN32_RAW_FONT_RE = re.compile(r'"Segoe UI"|"Consolas"|"Cascadia[^"]*"|\bCreateF
 WIN32_UNSCALED_CONST_RE = re.compile(
     r"\b(?:pub(?:\([^)]*\))?\s+)?const\s+(?:TAB_BAR_HEIGHT|OUTLINE_WIDTH|STATUS_BAR_HEIGHT|ROW_HEIGHT|FIND_BAR_HEIGHT_\w*)\b"
 )
+CORE_PANIC_RE = re.compile(
+    r"\.unwrap\s*\(|\.expect\s*\(|\b(?:panic|todo|unimplemented)!\s*[\(\[\{]"
+)
+CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 
 # Constructed via concatenation so this script never triggers its own scan if inspected.
 STALE_BRANDS = (
@@ -98,22 +104,64 @@ def strip_comments_and_strings(code: str) -> str:
         elif code[i : i + 2] == "/*":
             end = code.find("*/", i + 2)
             if end == -1:
+                out.append("\n" * code[i:].count("\n"))
                 break
+            out.append("\n" * code[i : end + 2].count("\n"))
             i = end + 2
         elif code[i] == '"':
             i += 1
             while i < n:
                 if code[i] == "\\":
+                    if i + 1 < n and code[i + 1] == "\n":
+                        out.append("\n")
                     i += 2
                 elif code[i] == '"':
                     i += 1
                     break
                 else:
+                    if code[i] == "\n":
+                        out.append("\n")
                     i += 1
         else:
             out.append(code[i])
             i += 1
     return "".join(out)
+
+
+def strip_cfg_test_items(cleaned: str) -> str:
+    """Blanks out #[cfg(test)] items while preserving line numbers for production-only scans."""
+    chars = list(cleaned)
+    n = len(chars)
+    pos = 0
+    while True:
+        m = CFG_TEST_RE.search(cleaned, pos)
+        if not m:
+            break
+        i = m.end()
+        # Advance to the opening brace of the annotated item, or a semicolon for `mod tests;`.
+        while i < n and chars[i] not in "{;":
+            i += 1
+        if i >= n:
+            break
+        if chars[i] == ";":
+            pos = i + 1
+            continue
+        depth = 0
+        while i < n:
+            ch = chars[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    chars[i] = " "
+                    i += 1
+                    break
+            if ch != "\n":
+                chars[i] = " "
+            i += 1
+        pos = i
+    return "".join(chars)
 
 
 def list_tracked_files() -> list[pathlib.Path]:
@@ -397,6 +445,14 @@ def main() -> int:
             cleaned = strip_comments_and_strings(text)
             if UNSAFE_RE.search(cleaned):
                 errors.append(f"{rel}: forbidden `unsafe` in src/core/")
+            prod_only = strip_cfg_test_items(cleaned)
+            for idx, line in enumerate(prod_only.splitlines(), start=1):
+                mp = CORE_PANIC_RE.search(line)
+                if mp:
+                    errors.append(
+                        f"{rel.as_posix()}:{idx}: forbidden panic/unwrap/todo {mp.group(0)!r} "
+                        "in src/core/ production code (Rule 12)"
+                    )
 
     check_cargo_package_name(errors)
     check_cve_link_guard_tests(test_files, errors)
@@ -417,7 +473,8 @@ def main() -> int:
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
-        f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified)."
+        f"Cargo.toml/notezero.rc version synced, PowerShell wildcard registry safety verified, "
+        f"0 panic/unwrap/todo in src/core/ production code)."
     )
     return 0
 
