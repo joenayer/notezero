@@ -34,17 +34,37 @@ jobs:
       - name: Run Clippy (-D warnings)
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Run Windows x64 Clippy (-D warnings)
+        run: cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+
       - name: Run unit & integration tests
         run: cargo test --all-targets
 
       - name: Verify SDLC guardrails
         run: python3 scripts/verify_guardrails.py
 
-      - name: Build stripped Windows x64 binary & checksums
+      - name: Verify release tag matches Cargo.toml version
+        run: |
+          CARGO_VER=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          EXPECTED="v${CARGO_VER}"
+          echo "Tag: ${GITHUB_REF_NAME}, Cargo.toml: ${EXPECTED}"
+          if [ "${GITHUB_REF_NAME}" != "${EXPECTED}" ]; then
+            echo "ERROR: tag ${GITHUB_REF_NAME} does not match Cargo.toml (${EXPECTED})" >&2
+            exit 1
+          fi
+
+      - name: Build stripped Windows x64 binary, enforce sub-1 MiB budget & checksums
         run: |
           cargo build --release --target x86_64-pc-windows-gnu
+          BIN="target/x86_64-pc-windows-gnu/release/notezero.exe"
+          BYTES=$(stat -c%s "$BIN")
+          echo "Binary size: ${BYTES} bytes (budget: < 1048576 bytes / 1 MiB)"
+          if [ "$BYTES" -ge 1048576 ]; then
+            echo "ERROR: notezero.exe exceeded 1 MiB budget (${BYTES} bytes)" >&2
+            exit 1
+          fi
           mkdir -p dist
-          cp target/x86_64-pc-windows-gnu/release/notezero.exe dist/notezero.exe
+          cp "$BIN" dist/notezero.exe
           (cd dist && sha256sum notezero.exe > SHA256SUMS.txt)
           ls -lh dist/notezero.exe
           cat dist/SHA256SUMS.txt
