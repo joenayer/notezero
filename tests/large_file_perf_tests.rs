@@ -13,7 +13,11 @@ use notezero::core::encoding::{
     compute_stats, decode_bytes, to_utf16_crlf_nul, Encoding, LineEnding,
 };
 use notezero::core::reader::{DocBlock, DocFormat};
+use notezero::core::search::{
+    find_all, find_next, find_prev, match_summary, replace_all, SearchOptions,
+};
 use notezero::core::settings::ReaderMode;
+use std::time::Instant;
 
 #[test]
 fn large_file_threshold_is_256_kib() {
@@ -185,4 +189,79 @@ fn merge_hydrated_prefix_preserves_unhydrated_tail_on_edit_and_save() {
         &merged[new_hydrated..],
         "🚀 unhydrated tail line\nfinal line\n"
     );
+}
+
+#[test]
+fn case_insensitive_search_on_5mb_ascii_is_fast() {
+    // 5 MB ASCII haystack with matches at start, middle, and end.
+    let line = "2026-12-16 INFO worker=42 status=ok latency_ms=1.23 payload=abcdefghij\n";
+    let mut hay = String::with_capacity(5 * 1024 * 1024 + 256);
+    hay.push_str("BEGIN NeedLe_Target here\n");
+    let repeats = (5 * 1024 * 1024) / line.len();
+    for _ in 0..repeats {
+        hay.push_str(line);
+    }
+    hay.push_str("END NEEDLE_TARGET final\n");
+
+    let opts = SearchOptions {
+        case_sensitive: false,
+        wrap_around: true,
+        whole_word: true,
+    };
+
+    let t0 = Instant::now();
+    let all = find_all(&hay, "needle_target", opts);
+    let next = find_next(&hay, "needle_target", 100, opts);
+    let prev = find_prev(&hay, "needle_target", hay.len(), opts);
+    let summary = match_summary(&hay, "needle_target", hay.len(), opts);
+    let (replaced, count) = replace_all(&hay, "needle_target", "FOUND", opts);
+    let elapsed_ms = t0.elapsed().as_millis();
+
+    assert_eq!(all.len(), 2);
+    assert_eq!(next, Some(all[1]));
+    assert_eq!(prev, Some(all[1]));
+    assert_eq!(summary, (2, 2));
+    assert_eq!(count, 2);
+    assert!(replaced.starts_with("BEGIN FOUND here\n"));
+    assert!(replaced.ends_with("END FOUND final\n"));
+    assert!(
+        elapsed_ms < 250,
+        "5 MB case-insensitive search suite took {elapsed_ms} ms (expected < 250 ms)"
+    );
+}
+
+#[test]
+fn case_insensitive_search_handles_unicode_and_whole_word_boundaries() {
+    let ci = SearchOptions {
+        case_sensitive: false,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let ci_word = SearchOptions {
+        whole_word: true,
+        ..ci
+    };
+
+    // Accented Latin & Cyrillic case folding with exact original byte spans.
+    let hay = "Café café CAFÉ — Москва москва — Über über";
+    let cafe_hits = find_all(hay, "café", ci);
+    assert_eq!(cafe_hits.len(), 3);
+    assert_eq!(&hay[cafe_hits[0].start..cafe_hits[0].end], "Café");
+    assert_eq!(&hay[cafe_hits[2].start..cafe_hits[2].end], "CAFÉ");
+
+    let moscow_hits = find_all(hay, "МОСКВА", ci_word);
+    assert_eq!(moscow_hits.len(), 2);
+    assert_eq!(&hay[moscow_hits[0].start..moscow_hits[0].end], "Москва");
+
+    let uber_hits = find_all(hay, "ÜBER", ci_word);
+    assert_eq!(uber_hits.len(), 2);
+
+    // Whole-word must not match inside a longer Unicode word.
+    assert!(find_all("Übermensch", "über", ci_word).is_empty());
+
+    // Non-overlapping left-to-right semantics.
+    let overlap = find_all("ababa", "ABA", ci);
+    assert_eq!(overlap.len(), 1);
+    assert_eq!(overlap[0].start, 0);
+    assert_eq!(overlap[0].end, 3);
 }

@@ -20,8 +20,8 @@ This file defines NoteZero's enforceable quality bar. Every rule below has a con
 | Formatting | 0 diffs | `cargo fmt --all -- --check` | Every edit, CI |
 | Host Lint | 0 warnings | `cargo clippy --all-targets -- -D warnings` | Every edit, CI |
 | Win64 Lint | 0 warnings | `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` | Task end, CI |
-| Test Suite | 100% pass (`>= 113` tests) | `cargo test --all-targets` | Task end, CI |
-| SDLC Guardrails | 17/17 rules pass (`< 650` lines/file, design tokens, version sync, CVE-2026-20841, Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero `.unwrap()`/`.expect()` in `src/`, Rule 17 `GlobalFree` cleanup) | `python3 scripts/verify_guardrails.py` | Task end, CI |
+| Test Suite | 100% pass (`>= 115` tests) | `cargo test --all-targets` | Task end, CI |
+| SDLC Guardrails | 17/17 rules pass (`< 600` lines/file, design tokens, version sync, CVE-2026-20841, Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero `.unwrap()`/`.expect()` in `src/`, Rule 17 `GlobalFree` cleanup) | `python3 scripts/verify_guardrails.py` | Task end, CI |
 | Binary Size Budget | `< 1,048,576` bytes (`< 1 MiB` stripped Win64 `.exe`) | `cargo build --release --target x86_64-pc-windows-gnu` + CI size check | Release, CI |
 | Contrast (WCAG 2.1) | Primary text `>= 7.0:1`, accents/pills `>= 4.5:1`, strokes `>= 3.0:1` | `cargo test --test design_system_tests` | Task end, CI |
 
