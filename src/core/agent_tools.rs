@@ -1,0 +1,177 @@
+//! AI-agent output cleaner and pure-Rust zero-dependency JSON pretty-printer.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanReport {
+    pub text: String,
+    pub removed_zero_width: usize,
+    pub stripped_trailing_ws: usize,
+    pub removed_preamble: bool,
+}
+
+fn is_zero_width(ch: char) -> bool {
+    matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}')
+}
+
+fn is_ai_preamble(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    let prefixes = [
+        "sure! here",
+        "sure, here",
+        "certainly! here",
+        "certainly, here",
+        "of course! here",
+        "here is the ",
+        "here's the ",
+        "below is the ",
+    ];
+    prefixes.iter().any(|p| lower.starts_with(p)) && lower.len() <= 160
+}
+
+/// Cleans common AI-agent paste artifacts: invisible zero-width characters, CRLF,
+/// trailing whitespace, excessive blank lines (>2), and single-line chat preambles
+/// immediately preceding a Markdown heading or fenced code block.
+pub fn clean_ai_output(input: &str) -> CleanReport {
+    let mut removed_zero_width = 0usize;
+    let mut normalized = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if is_zero_width(ch) {
+            removed_zero_width += 1;
+            continue;
+        }
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            normalized.push('\n');
+        } else {
+            normalized.push(ch);
+        }
+    }
+
+    let mut stripped_trailing_ws = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut blank_run = 0usize;
+    for raw_line in normalized.split('\n') {
+        let trimmed_end = raw_line.trim_end_matches([' ', '\t']);
+        stripped_trailing_ws += raw_line.len().saturating_sub(trimmed_end.len());
+        if trimmed_end.is_empty() {
+            blank_run += 1;
+            if blank_run <= 2 {
+                lines.push(String::new());
+            }
+        } else {
+            blank_run = 0;
+            lines.push(trimmed_end.to_owned());
+        }
+    }
+
+    let mut removed_preamble = false;
+    if let Some(first_non_empty) = lines.iter().position(|l| !l.trim().is_empty()) {
+        if is_ai_preamble(&lines[first_non_empty]) {
+            if let Some(next_non_empty) = lines
+                .iter()
+                .enumerate()
+                .skip(first_non_empty + 1)
+                .find(|(_, l)| !l.trim().is_empty())
+                .map(|(i, _)| i)
+            {
+                let next_trimmed = lines[next_non_empty].trim_start();
+                if next_trimmed.starts_with('#') || next_trimmed.starts_with("```") {
+                    lines.drain(0..next_non_empty);
+                    removed_preamble = true;
+                }
+            }
+        }
+    }
+
+    CleanReport {
+        text: lines.join("\n"),
+        removed_zero_width,
+        stripped_trailing_ws,
+        removed_preamble,
+    }
+}
+
+/// Pure-Rust zero-dependency JSON pretty-printer (2-space indent).
+/// Returns `None` if the input is not a balanced JSON object or array.
+pub fn format_json_pretty(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if !(trimmed.starts_with('{') && trimmed.ends_with('}')
+        || trimmed.starts_with('[') && trimmed.ends_with(']'))
+    {
+        return None;
+    }
+
+    let mut out = String::with_capacity(trimmed.len() + trimmed.len() / 4);
+    let mut stack: Vec<char> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut chars = trimmed.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push('"');
+            }
+            '{' | '[' => {
+                out.push(ch);
+                let closing = if ch == '{' { '}' } else { ']' };
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                if chars.peek() == Some(&closing) {
+                    chars.next();
+                    out.push(closing);
+                } else {
+                    stack.push(closing);
+                    out.push('\n');
+                    push_indent(&mut out, stack.len());
+                }
+            }
+            '}' | ']' => {
+                let expected = stack.pop()?;
+                if expected != ch {
+                    return None;
+                }
+                out.push('\n');
+                push_indent(&mut out, stack.len());
+                out.push(ch);
+            }
+            ',' => {
+                out.push(',');
+                out.push('\n');
+                push_indent(&mut out, stack.len());
+            }
+            ':' => {
+                out.push_str(": ");
+            }
+            c if c.is_whitespace() => {}
+            other => out.push(other),
+        }
+    }
+
+    if in_string || !stack.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+fn push_indent(out: &mut String, depth: usize) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
