@@ -1,18 +1,18 @@
 //! Pure-Rust Fluent 2 loading progress state machine.
 //!
 //! Applies Emil Kowalski's motion gates:
-//! - Frequency gate: loads finishing under `SHOW_DELAY_MS` (40 ms) never flash a progress bar.
+//! - Frequency gate: loads finishing under `SHOW_DELAY_MS` (120 ms) never flash a progress bar.
 //! - Perceived speed: fast linear indeterminate sweep (`SWEEP_PERIOD_MS = 850 ms`) transitions
-//!   smoothly into determinate hydration progress and a crisp `ease-out` finish (`160 ms`).
+//!   smoothly into determinate hydration progress and a crisp `ease-out` finish (`200 ms`).
 //! - Interruption: re-triggering a load retargets in place instead of snapping to zero.
 //! - Reduced motion: disables horizontal sweep motion and renders a calm steady indicator.
 
 /// Delay before showing the loading bar so instant small-file opens never flash.
-pub const SHOW_DELAY_MS: u64 = 40;
+pub const SHOW_DELAY_MS: u64 = 120;
 /// Fast linear sweep cycle (ms) for indeterminate disk/parse loading.
 pub const SWEEP_PERIOD_MS: u64 = 850;
-/// Crisp `ease-out` completion fade duration (ms).
-pub const FINISH_DURATION_MS: u64 = 160;
+/// Crisp `ease-out` completion sweep + fade duration (ms).
+pub const FINISH_DURATION_MS: u64 = 200;
 /// Width of the indeterminate highlight pill as a fraction of the viewport width.
 const INDETERMINATE_SPAN: f32 = 0.28;
 
@@ -261,4 +261,22 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     let clamped = t.clamp(0.0, 1.0);
     let inv = 1.0 - clamped;
     1.0 - inv * inv * inv
+}
+
+/// Linearly blends two Win32 `COLORREF` (`0x00BBGGRR`) values by `alpha` (`0.0 = bg`, `1.0 = fg`)
+/// so GDI animations fade smoothly with zero mid-fade color snaps.
+#[inline]
+pub fn blend_colorref(bg: u32, fg: u32, alpha: f32) -> u32 {
+    let a = alpha.clamp(0.0, 1.0);
+    let inv = 1.0 - a;
+    let r = (((bg & 0xFF) as f32) * inv + ((fg & 0xFF) as f32) * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let g = ((((bg >> 8) & 0xFF) as f32) * inv + (((fg >> 8) & 0xFF) as f32) * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let b = ((((bg >> 16) & 0xFF) as f32) * inv + (((fg >> 16) & 0xFF) as f32) * a)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    r | (g << 8) | (b << 16)
 }

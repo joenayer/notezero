@@ -63,26 +63,7 @@ pub(crate) const TIMER_LARGE_EDIT_SYNC: usize = 4;
 pub(crate) const TIMER_HYDRATE_EDITOR: usize = 5;
 const IDI_APP_ICON: usize = 1;
 
-pub(crate) struct StatusNotice {
-    pub(crate) text: String,
-    pub(crate) warning: bool,
-}
-
-impl StatusNotice {
-    pub(crate) fn info(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            warning: false,
-        }
-    }
-
-    pub(crate) fn warn(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            warning: true,
-        }
-    }
-}
+pub(crate) use crate::win32::status_bar::StatusNotice;
 
 pub(crate) struct TabState {
     pub(crate) path: Option<String>,
@@ -569,14 +550,16 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         SetTimer(hwnd, TIMER_FILE_WATCH, 2000, None);
         SetTimer(hwnd, TIMER_RECOVERY, RECOVERY_POLL_MS, None);
         SetTimer(hwnd, TIMER_CARET_SYNC, 150, None);
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
     }
-    if !opts.benchmark_exit {
+    if !opts.benchmark_exit && !opts.files.is_empty() {
         let state = unsafe { &mut *state_ptr };
         for path in &opts.files {
             state.open_file_async(path, opts.force_encoding);
         }
+    }
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
     }
     if opts.benchmark_exit {
         unsafe { PostQuitMessage(0) };

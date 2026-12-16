@@ -1,7 +1,8 @@
 //! Unit tests for NoteZero's Fluent 2 loading progress state machine.
 
 use notezero::core::load_progress::{
-    ease_out_cubic, LoadBarPhase, LoadBarState, FINISH_DURATION_MS, SHOW_DELAY_MS, SWEEP_PERIOD_MS,
+    blend_colorref, ease_out_cubic, LoadBarPhase, LoadBarState, FINISH_DURATION_MS, SHOW_DELAY_MS,
+    SWEEP_PERIOD_MS,
 };
 
 #[test]
@@ -74,4 +75,22 @@ fn reduced_motion_uses_steady_non_sweeping_indicator() {
     assert_eq!(f1.end_frac, 1.0);
     assert_eq!(f1, f2, "reduced motion must not sweep horizontally");
     assert!(ease_out_cubic(0.5) > 0.8);
+}
+
+#[test]
+fn colorref_blend_interpolates_smoothly_without_snaps() {
+    const {
+        assert!(
+            SHOW_DELAY_MS >= 100,
+            "frequency gate must suppress sub-100ms flashes"
+        );
+    }
+    let bg = 0x0020_2020u32;
+    let fg = 0x00E0_8040u32;
+    assert_eq!(blend_colorref(bg, fg, 0.0), bg);
+    assert_eq!(blend_colorref(bg, fg, 1.0), fg);
+    let mid = blend_colorref(bg, fg, 0.5);
+    assert_eq!(mid & 0xFF, 0x30);
+    assert_eq!((mid >> 8) & 0xFF, 0x50);
+    assert_eq!((mid >> 16) & 0xFF, 0x80);
 }

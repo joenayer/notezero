@@ -5,7 +5,7 @@
 //! `WM_APP_FILE_LOADED` back to the main window.
 
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::encoding::{compute_stats, is_dot_log, Encoding, LineEnding, TextStats};
 use notezero::core::file_watch::FileStamp;
-use notezero::core::load_progress::{LoadBarFrame, LoadBarState};
+use notezero::core::load_progress::{blend_colorref, LoadBarFrame, LoadBarState};
 use notezero::core::reader::{detect_format, extract_outline, DocFormat, Document, OutlineEntry};
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
@@ -56,24 +56,32 @@ pub(crate) struct AsyncLoadResult {
     pub(crate) outcome: Result<LoadedFileData, String>,
 }
 
+struct InFlightLoad {
+    id: usize,
+    title: String,
+}
+
 pub(crate) struct AsyncLoadManager {
     epoch: Instant,
     next_id: usize,
-    in_flight_id: Option<usize>,
-    in_flight_title: Option<String>,
-    rx: Option<Receiver<AsyncLoadResult>>,
+    in_flight: Vec<InFlightLoad>,
+    ready: Vec<AsyncLoadResult>,
+    tx: Sender<AsyncLoadResult>,
+    rx: Receiver<AsyncLoadResult>,
     pub(crate) bar: LoadBarState,
     pub(crate) reduced_motion: bool,
 }
 
 impl AsyncLoadManager {
     pub(crate) fn new() -> Self {
+        let (tx, rx) = mpsc::channel();
         Self {
             epoch: Instant::now(),
             next_id: 1,
-            in_flight_id: None,
-            in_flight_title: None,
-            rx: None,
+            in_flight: Vec::new(),
+            ready: Vec::new(),
+            tx,
+            rx,
             bar: LoadBarState::new(),
             reduced_motion: query_reduced_motion(),
         }
@@ -87,13 +95,25 @@ impl AsyncLoadManager {
         self.reduced_motion = query_reduced_motion();
     }
 
+    pub(crate) fn is_loading(&self) -> bool {
+        !self.in_flight.is_empty()
+    }
+
     pub(crate) fn loading_label(&self) -> Option<String> {
-        self.in_flight_title
-            .as_ref()
-            .map(|t| format!("Loading {t}..."))
+        let first = self.in_flight.first()?;
+        if self.in_flight.len() == 1 {
+            Some(format!("Opening {}…", first.title))
+        } else {
+            Some(format!(
+                "Opening {} (+{} more)…",
+                first.title,
+                self.in_flight.len() - 1
+            ))
+        }
     }
 
     /// Spawns a background worker to read, decode, and parse `path` off the UI thread.
+    /// Supports concurrent multi-file opens (CLI, drag-and-drop, rapid Ctrl+O) without dropping requests.
     pub(crate) fn start_open(&mut self, hwnd: HWND, path: String, force_enc: Option<Encoding>) {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -102,11 +122,9 @@ impl AsyncLoadManager {
             .and_then(|n| n.to_str())
             .unwrap_or(&path)
             .to_owned();
-        self.in_flight_id = Some(id);
-        self.in_flight_title = Some(title);
+        self.in_flight.push(InFlightLoad { id, title });
 
-        let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        let tx = self.tx.clone();
         let now = self.now_ms();
         self.bar.begin_load(now);
         arm_timer(hwnd);
@@ -123,17 +141,25 @@ impl AsyncLoadManager {
             });
     }
 
-    /// Consumes the completed background load if its `id` matches the latest in-flight request.
+    /// Consumes a completed background load by `msg_id` (draining the shared channel so
+    /// concurrent multi-file opens never drop or reorder-stall).
     pub(crate) fn take_completed(&mut self, msg_id: usize) -> Option<AsyncLoadResult> {
-        let rx = self.rx.as_ref()?;
-        let res = rx.try_recv().ok()?;
-        if self.in_flight_id != Some(msg_id) || res.id != msg_id {
-            return None;
+        while let Ok(item) = self.rx.try_recv() {
+            self.ready.push(item);
         }
-        self.in_flight_id = None;
-        self.in_flight_title = None;
-        self.rx = None;
+        let fallback = (!self.ready.is_empty()).then_some(0);
+        let pos = self
+            .ready
+            .iter()
+            .position(|r| r.id == msg_id)
+            .or(fallback)?;
+        let res = self.ready.remove(pos);
+        self.in_flight.retain(|f| f.id != res.id);
         Some(res)
+    }
+
+    pub(crate) fn has_in_flight(&self) -> bool {
+        !self.in_flight.is_empty()
     }
 
     pub(crate) fn notify_hydration(&mut self, hwnd: HWND, hydrated: usize, total: usize) {
@@ -248,7 +274,8 @@ fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFil
     })
 }
 
-/// Paints a crisp 2dp DPI-scaled Fluent 2 accent progress bar along the bottom edge of `host_rect`.
+/// Paints a crisp 3dp DPI-scaled Fluent 2 accent progress bar along the bottom edge of `host_rect`
+/// using true per-channel RGB blending so fade-out is silky smooth with zero color-snap flicker.
 pub(crate) fn paint_load_bar(
     hdc: HDC,
     host_rect: RECT,
@@ -260,7 +287,7 @@ pub(crate) fn paint_load_bar(
         return;
     }
     let width = (host_rect.right - host_rect.left).max(1);
-    let bar_h = scale_dp(2, dpi).max(2);
+    let bar_h = scale_dp(3, dpi).max(2);
     let top = (host_rect.bottom - bar_h).max(host_rect.top);
     let left = host_rect.left + ((width as f32) * frame.start_frac).round() as i32;
     let right = host_rect.left + ((width as f32) * frame.end_frac).round() as i32;
@@ -279,13 +306,15 @@ pub(crate) fn paint_load_bar(
         right: right.clamp(host_rect.left, host_rect.right),
         bottom: host_rect.bottom,
     };
-    let fill_color = if frame.reduced_motion || frame.opacity < 0.55 {
+    let base_fg = if frame.reduced_motion {
         palette.text_muted
     } else {
         palette.accent
     };
+    let track_color = blend_colorref(palette.surface_bg, palette.border, frame.opacity * 0.75);
+    let fill_color = blend_colorref(palette.surface_bg, base_fg, frame.opacity);
     unsafe {
-        let track_brush = CreateSolidBrush(palette.border);
+        let track_brush = CreateSolidBrush(track_color);
         FillRect(hdc, &track_r, track_brush);
         DeleteObject(track_brush);
 

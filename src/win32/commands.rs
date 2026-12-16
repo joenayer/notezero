@@ -220,6 +220,17 @@ impl AppState {
             if is_large_file(self.tab().text.len())
                 && self.settings.reader_mode == ReaderMode::Source
             {
+                let modified = unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                        self.editor,
+                        windows_sys::Win32::UI::Controls::EM_GETMODIFY,
+                        0,
+                        0,
+                    )
+                } != 0;
+                if !modified {
+                    return;
+                }
                 let became_dirty = !self.tab().dirty;
                 {
                     let tab = self.tab_mut();

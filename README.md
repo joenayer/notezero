@@ -15,12 +15,12 @@ Measured live on Windows 11 x64 (`144 DPI / 150%` scale, local SSD, stripped `x8
 
 | Metric | NoteZero `v1.0.0` (Measured) | Notes |
 | --- | --- | --- |
-| Standalone binary size | **885.5 KiB** (`906,752 B`) | Single `.exe`, 0 WebView2 / Electron runtime |
+| Standalone binary size | **984.5 KiB** (`1,008,128 B`, `< 1 MiB`) | Single `.exe`, 0 WebView2 / Electron runtime |
 | Empty startup (`--benchmark-exit`, 5 runs) | **115.5 ms** min / **159.5 ms** avg | Cold-launched native Win32 process |
 | 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
 | 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
 | Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
-| Core safety & test suite (`v1.7.0`) | **129/129** tests, **22/22** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
+| Core safety & test suite (`v1.7.0`) | **134/134** tests, **22/22** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 

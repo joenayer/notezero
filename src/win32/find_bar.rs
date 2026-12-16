@@ -263,7 +263,7 @@ impl FindBar {
         }
         let dpi = metrics.dpi;
         let w = (area.right - area.left).max(scale_dp(320, dpi));
-        let pad_x = scale_dp(8, dpi);
+        let pad_x = scale_dp(12, dpi);
         let gap = scale_dp(6, dpi);
         let h = scale_dp(28, dpi);
         let y1 = area.top + ((metrics.find_bar_h - h) / 2).max(scale_dp(4, dpi));

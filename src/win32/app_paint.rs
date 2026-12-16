@@ -18,7 +18,7 @@ use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::large_file::is_large_file;
 use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
 use crate::win32::reader_view::{paint_reader_view, ReaderPaintOpts};
-use crate::win32::status_bar::{paint_status_bar, StatusInfo};
+use crate::win32::status_bar::{paint_status_bar, StatusInfo, StatusNoticeKind};
 use crate::win32::tab_bar::{paint_tab_bar, TabBarPaintCtx, TabSummary};
 
 impl AppState {
@@ -78,9 +78,16 @@ impl AppState {
             };
             unsafe {
                 FillRect(hdc, &fb_r, self.surface_brush);
+                let pen = CreatePen(PS_SOLID, 1, self.palette.border);
+                let old_p = SelectObject(hdc, pen);
+                MoveToEx(hdc, fb_r.left, fb_r.bottom - 1, std::ptr::null_mut());
+                LineTo(hdc, fb_r.right, fb_r.bottom - 1);
+                SelectObject(hdc, old_p);
+                DeleteObject(pen);
             }
         }
 
+        let loading_label = self.loader.loading_label();
         if let Some(rr) = self.reader_rect() {
             let query = if self.find_bar.visible {
                 self.find_bar.query()
@@ -94,6 +101,7 @@ impl AppState {
                 doc_gen: tab.doc_gen,
                 zoom_percent: self.settings.zoom_percent,
                 find_query: &query,
+                loading_label: loading_label.as_deref(),
                 fonts: &self.reader_fonts,
                 metrics: &metrics,
             };
@@ -176,14 +184,18 @@ impl AppState {
         }
 
         if let Some(sb_r) = self.status_bar_rect() {
-            let loading_notice = self.loader.loading_label();
             let tab = self.tab();
-            let notice = if let Some(ref lbl) = loading_notice {
-                Some((lbl.as_str(), false))
+            let notice = if let Some(ref lbl) = loading_label {
+                Some((lbl.as_str(), StatusNoticeKind::Loading))
             } else {
-                self.status_notice
-                    .as_ref()
-                    .map(|n| (n.text.as_str(), n.warning))
+                self.status_notice.as_ref().map(|n| {
+                    let kind = if n.warning {
+                        StatusNoticeKind::Warning
+                    } else {
+                        StatusNoticeKind::Info
+                    };
+                    (n.text.as_str(), kind)
+                })
             };
             let info = StatusInfo {
                 line: tab.cursor_line,
