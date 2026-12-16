@@ -15,9 +15,9 @@ use crate::win32::app::AppState;
 use crate::win32::command_bar::paint_command_bar;
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::large_file::is_large_file;
-use crate::win32::menu::{paint_status_bar, StatusInfo};
 use crate::win32::outline_bar::{paint_outline_bar, OutlinePaintCtx};
 use crate::win32::reader_view::{paint_reader_view, ReaderPaintOpts};
+use crate::win32::status_bar::{paint_status_bar, StatusInfo};
 use crate::win32::tab_bar::{paint_tab_bar, TabBarPaintCtx, TabSummary};
 
 impl AppState {
@@ -182,6 +182,7 @@ impl AppState {
                 badge: tab.format.badge(),
                 auto_save: self.settings.auto_save,
                 follow_tail: tab.follow_tail,
+                read_only: tab.read_only,
                 notice: self
                     .status_notice
                     .as_ref()

@@ -7,7 +7,7 @@ use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, HBRUSH, HF
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
     EM_GETMODIFY, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETLIMITTEXT, EM_SETMODIFY,
-    EM_SETSEL,
+    EM_SETREADONLY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -43,7 +43,7 @@ use crate::win32::large_file::{
     fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
     utf16_crlf_offset_in_lf, INITIAL_EDIT_CHUNK_BYTES,
 };
-use crate::win32::menu::{build_accelerators, PopupMenus};
+use crate::win32::menu::{build_accelerators, MenuTabState, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
 use crate::win32::parity_features::{
     mark_content_edited, ParityState, RECOVERY_POLL_MS, TIMER_RECOVERY,
@@ -103,6 +103,7 @@ pub(crate) struct TabState {
     pub(crate) conflict_notified_stamp: Option<FileStamp>,
     pub(crate) missing_notified: bool,
     pub(crate) follow_tail: bool,
+    pub(crate) read_only: bool,
     pub(crate) cursor_byte: usize,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_col: usize,
@@ -130,6 +131,7 @@ impl TabState {
             conflict_notified_stamp: None,
             missing_notified: false,
             follow_tail: false,
+            read_only: false,
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -370,6 +372,12 @@ impl AppState {
             drop(wide);
             SendMessageW(self.editor, EM_SETSEL, 0, 0);
             SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
+            SendMessageW(
+                self.editor,
+                EM_SETREADONLY,
+                usize::from(self.tab().read_only),
+                0,
+            );
             SendMessageW(self.editor, WM_SETREDRAW, 1, 0);
             InvalidateRect(self.editor, std::ptr::null(), 1);
             if initial_end < total_len {
@@ -402,11 +410,14 @@ impl AppState {
         let t = self.tab();
         self.popup_menus.sync_checks(
             &self.settings,
-            t.encoding,
-            t.line_ending,
-            t.path.is_some(),
-            t.follow_tail,
-            !self.closed_tabs.is_empty(),
+            MenuTabState {
+                enc: t.encoding,
+                eol: t.line_ending,
+                has_path: t.path.is_some(),
+                follow_tail: t.follow_tail,
+                read_only: t.read_only,
+                has_closed_tabs: !self.closed_tabs.is_empty(),
+            },
         );
     }
 }

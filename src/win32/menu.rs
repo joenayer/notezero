@@ -1,15 +1,8 @@
-//! Popup menus for the Fluent 2 Command Bar, keyboard accelerators, and DPI-scaled
-//! dark-mode owner-drawn responsive status bar.
+//! Popup menus for the Fluent 2 Command Bar and keyboard accelerators.
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
-    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
-};
+use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_F3, VK_F5, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
+    VK_DOWN, VK_F3, VK_F5, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
@@ -19,12 +12,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::win32::command_bar::CommandMenu;
-use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::{
-    to_wide, IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH,
-    IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV,
-    IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
-    IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE,
+    to_wide, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER, IDM_EDIT_CLEAN_AI,
+    IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT,
+    IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE, IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND,
+    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
+    IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC, IDM_EDIT_MOVE_LINE_DOWN,
+    IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REDO,
+    IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
+    IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING,
     IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
     IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB,
     IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
@@ -36,8 +32,7 @@ use crate::win32::{
     IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN,
     IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
-use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
-use notezero::core::encoding::{Encoding, LineEnding, TextStats};
+use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
 
 fn add_item(menu: HMENU, id: usize, label: &str) {
@@ -60,6 +55,16 @@ pub struct PopupMenus {
     pub view: HMENU,
     pub encoding: HMENU,
     pub help: HMENU,
+}
+
+/// Active-tab flags synchronized into popup menu checkmarks & enabled states.
+pub struct MenuTabState {
+    pub enc: Encoding,
+    pub eol: LineEnding,
+    pub has_path: bool,
+    pub follow_tail: bool,
+    pub read_only: bool,
+    pub has_closed_tabs: bool,
 }
 
 impl PopupMenus {
@@ -115,6 +120,50 @@ impl PopupMenus {
             add_sep(edit);
             add_item(edit, IDM_EDIT_SELECT_ALL, "Select &all\tCtrl+A");
             add_item(edit, IDM_EDIT_TIME_DATE, "Time/&Date\tF5");
+            add_sep(edit);
+            let add_sub = |title: &str, items: &[(usize, &str)]| {
+                let sub = CreatePopupMenu();
+                for &(id, lbl) in items {
+                    if id == 0 {
+                        add_sep(sub);
+                    } else {
+                        add_item(sub, id, lbl);
+                    }
+                }
+                let w = to_wide(title);
+                AppendMenuW(edit, MF_POPUP, sub as usize, w.as_ptr());
+            };
+            add_sub(
+                "&Line Operations",
+                &[
+                    (IDM_EDIT_DUPLICATE_LINE, "Duplicate Line\tCtrl+D"),
+                    (IDM_EDIT_MOVE_LINE_UP, "Move Line Up\tCtrl+Shift+Up"),
+                    (IDM_EDIT_MOVE_LINE_DOWN, "Move Line Down\tCtrl+Shift+Down"),
+                    (0, ""),
+                    (IDM_EDIT_SORT_ASC, "Sort Lines Ascending"),
+                    (IDM_EDIT_SORT_DESC, "Sort Lines Descending"),
+                    (IDM_EDIT_DEDUPE_LINES, "Remove Duplicate Lines"),
+                    (IDM_EDIT_REMOVE_EMPTY, "Remove Empty Lines"),
+                    (IDM_EDIT_TRIM_TRAILING, "Trim Trailing Whitespace"),
+                ],
+            );
+            add_sub(
+                "Convert &Case",
+                &[
+                    (IDM_EDIT_CASE_UPPER, "UPPERCASE\tCtrl+Shift+U"),
+                    (IDM_EDIT_CASE_LOWER, "lowercase\tCtrl+Shift+L"),
+                    (IDM_EDIT_CASE_TITLE, "Title Case"),
+                ],
+            );
+            add_sub(
+                "&Markdown Format",
+                &[
+                    (IDM_EDIT_MD_BOLD, "Bold\tCtrl+B"),
+                    (IDM_EDIT_MD_ITALIC, "Italic\tCtrl+I"),
+                    (IDM_EDIT_MD_CODE, "Inline Code\tCtrl+Shift+E"),
+                ],
+            );
+            add_item(edit, IDM_EDIT_READ_ONLY, "Read-&Only");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
             add_item(edit, IDM_EDIT_SETTINGS, "Setti&ngs...\tCtrl+,");
@@ -192,15 +241,7 @@ impl PopupMenus {
     }
 
     /// Synchronizes checkmarks across popup menus with current settings and active tab state.
-    pub fn sync_checks(
-        &self,
-        settings: &Settings,
-        enc: Encoding,
-        eol: LineEnding,
-        has_path: bool,
-        follow_tail: bool,
-        has_closed_tabs: bool,
-    ) {
+    pub fn sync_checks(&self, settings: &Settings, tab: MenuTabState) {
         let set = |menu: HMENU, id: usize, checked: bool| unsafe {
             CheckMenuItem(
                 menu,
@@ -209,17 +250,18 @@ impl PopupMenus {
             );
         };
         set(self.file, IDM_FILE_AUTO_SAVE, settings.auto_save);
+        set(self.edit, IDM_EDIT_READ_ONLY, tab.read_only);
         unsafe {
             EnableMenuItem(
                 self.file,
                 IDM_FILE_COMPARE_DISK as u32,
-                MF_BYCOMMAND | if has_path { MF_ENABLED } else { MF_GRAYED },
+                MF_BYCOMMAND | if tab.has_path { MF_ENABLED } else { MF_GRAYED },
             );
             EnableMenuItem(
                 self.file,
                 IDM_FILE_REOPEN_CLOSED as u32,
                 MF_BYCOMMAND
-                    | if has_closed_tabs {
+                    | if tab.has_closed_tabs {
                         MF_ENABLED
                     } else {
                         MF_GRAYED
@@ -230,7 +272,7 @@ impl PopupMenus {
         set(self.view, IDM_VIEW_OUTLINE, settings.show_outline);
         set(self.view, IDM_VIEW_WORD_WRAP, settings.word_wrap);
         set(self.view, IDM_VIEW_SYNC_SCROLL, settings.sync_scroll);
-        set(self.view, IDM_VIEW_FOLLOW_TAIL, follow_tail);
+        set(self.view, IDM_VIEW_FOLLOW_TAIL, tab.follow_tail);
         set(
             self.view,
             IDM_VIEW_MODE_READER,
@@ -276,14 +318,26 @@ impl PopupMenus {
             IDM_VIEW_ACCENT_PRESET,
             settings.accent_mode == AccentMode::Preset,
         );
-        set(self.encoding, IDM_ENC_UTF8, enc == Encoding::Utf8);
-        set(self.encoding, IDM_ENC_UTF8_BOM, enc == Encoding::Utf8Bom);
-        set(self.encoding, IDM_ENC_UTF16_LE, enc == Encoding::Utf16Le);
-        set(self.encoding, IDM_ENC_UTF16_BE, enc == Encoding::Utf16Be);
-        set(self.encoding, IDM_ENC_ANSI, enc == Encoding::Ansi);
-        set(self.encoding, IDM_EOL_CRLF, eol == LineEnding::Crlf);
-        set(self.encoding, IDM_EOL_LF, eol == LineEnding::Lf);
-        set(self.encoding, IDM_EOL_CR, eol == LineEnding::Cr);
+        set(self.encoding, IDM_ENC_UTF8, tab.enc == Encoding::Utf8);
+        set(
+            self.encoding,
+            IDM_ENC_UTF8_BOM,
+            tab.enc == Encoding::Utf8Bom,
+        );
+        set(
+            self.encoding,
+            IDM_ENC_UTF16_LE,
+            tab.enc == Encoding::Utf16Le,
+        );
+        set(
+            self.encoding,
+            IDM_ENC_UTF16_BE,
+            tab.enc == Encoding::Utf16Be,
+        );
+        set(self.encoding, IDM_ENC_ANSI, tab.enc == Encoding::Ansi);
+        set(self.encoding, IDM_EOL_CRLF, tab.eol == LineEnding::Crlf);
+        set(self.encoding, IDM_EOL_LF, tab.eol == LineEnding::Lf);
+        set(self.encoding, IDM_EOL_CR, tab.eol == LineEnding::Cr);
     }
 }
 
@@ -338,6 +392,14 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL | FSHIFT, b'V' as u16, IDM_EDIT_PASTE_CLEAN),
         mk(FCONTROL | FSHIFT, b'K' as u16, IDM_EDIT_CLEAN_AI),
         mk(FCONTROL | FSHIFT, b'J' as u16, IDM_EDIT_FORMAT_JSON),
+        mk(FCONTROL, b'D' as u16, IDM_EDIT_DUPLICATE_LINE),
+        mk(FCONTROL | FSHIFT, VK_UP, IDM_EDIT_MOVE_LINE_UP),
+        mk(FCONTROL | FSHIFT, VK_DOWN, IDM_EDIT_MOVE_LINE_DOWN),
+        mk(FCONTROL | FSHIFT, b'U' as u16, IDM_EDIT_CASE_UPPER),
+        mk(FCONTROL | FSHIFT, b'L' as u16, IDM_EDIT_CASE_LOWER),
+        mk(FCONTROL, b'B' as u16, IDM_EDIT_MD_BOLD),
+        mk(FCONTROL, b'I' as u16, IDM_EDIT_MD_ITALIC),
+        mk(FCONTROL | FSHIFT, b'E' as u16, IDM_EDIT_MD_CODE),
         mk(FCONTROL, b'K' as u16, IDM_EDIT_COMMAND_PALETTE),
         mk(FCONTROL | FSHIFT, b'P' as u16, IDM_EDIT_COMMAND_PALETTE),
         mk(FCONTROL | FSHIFT, b'F' as u16, IDM_VIEW_FOLLOW_TAIL),
@@ -362,209 +424,4 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL | FSHIFT, VK_TAB, IDM_VIEW_PREV_TAB),
     ];
     unsafe { CreateAcceleratorTableW(table.as_ptr(), table.len() as i32) }
-}
-
-pub struct StatusInfo<'a> {
-    pub line: usize,
-    pub col: usize,
-    pub stats: TextStats,
-    pub zoom_percent: i32,
-    pub eol: LineEnding,
-    pub encoding: Encoding,
-    pub badge: &'a str,
-    pub auto_save: bool,
-    pub follow_tail: bool,
-    pub notice: Option<(&'a str, bool)>,
-}
-
-fn format_with_commas(n: usize) -> String {
-    let digits = n.to_string();
-    let len = digits.len();
-    if len <= 3 {
-        return digits;
-    }
-    let mut out = String::with_capacity(len + (len - 1) / 3);
-    for (idx, ch) in digits.chars().enumerate() {
-        if idx > 0 && (len - idx).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn pluralize<'a>(n: usize, singular: &'a str, plural: &'a str) -> &'a str {
-    if n == 1 {
-        singular
-    } else {
-        plural
-    }
-}
-
-/// Paints the DPI-scaled dark-mode-aware owner-drawn responsive status bar.
-pub fn paint_status_bar(
-    hdc: HDC,
-    rect: RECT,
-    palette: &Palette,
-    fonts: &UiFonts,
-    metrics: &LayoutMetrics,
-    info: &StatusInfo<'_>,
-) {
-    let w = (rect.right - rect.left).max(1);
-    let h = (rect.bottom - rect.top).max(1);
-    let dpi = metrics.dpi;
-    let pad_x = scale_dp(12, dpi);
-    let gap = scale_dp(10, dpi);
-    let wide_left = scale_dp(640, dpi);
-    let wide_right = scale_dp(520, dpi);
-    let local = RECT {
-        left: 0,
-        top: 0,
-        right: w,
-        bottom: h,
-    };
-
-    unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
-
-        let bg = CreateSolidBrush(palette.surface_bg);
-        FillRect(mem_dc, &local, bg);
-        DeleteObject(bg);
-
-        let pen = CreatePen(PS_SOLID, 1, palette.border);
-        let old_p = SelectObject(mem_dc, pen);
-        MoveToEx(mem_dc, 0, 0, std::ptr::null_mut());
-        LineTo(mem_dc, w, 0);
-        SelectObject(mem_dc, old_p);
-        DeleteObject(pen);
-
-        let old_f = SelectObject(mem_dc, fonts.small);
-        SetBkMode(mem_dc, TRANSPARENT as i32);
-        SetTextColor(mem_dc, palette.text_muted);
-
-        let chars_str = format_with_commas(info.stats.chars);
-        let words_str = format_with_commas(info.stats.words);
-        let char_unit = pluralize(info.stats.chars, "character", "characters");
-        let word_unit = pluralize(info.stats.words, "word", "words");
-
-        let left_text = if let Some((msg, is_warn)) = info.notice {
-            if is_warn {
-                format!("! {msg}")
-            } else {
-                format!("✓ {msg}")
-            }
-        } else if w >= wide_left {
-            format!(
-                "Ln {}, Col {}   |   {} {}, {} {}, {} min read",
-                format_with_commas(info.line),
-                format_with_commas(info.col),
-                chars_str,
-                char_unit,
-                words_str,
-                word_unit,
-                info.stats.reading_minutes
-            )
-        } else {
-            format!(
-                "Ln {}, Col {}   |   {} {}",
-                format_with_commas(info.line),
-                format_with_commas(info.col),
-                chars_str,
-                char_unit
-            )
-        };
-
-        if let Some((_, is_warn)) = info.notice {
-            SetTextColor(
-                mem_dc,
-                if is_warn {
-                    palette.alert_warning
-                } else {
-                    palette.accent
-                },
-            );
-        }
-
-        let right_text = if w >= wide_right {
-            let auto_seg = if info.auto_save {
-                "   |   Auto-Save"
-            } else {
-                ""
-            };
-            let tail_seg = if info.follow_tail { "   |   Tail" } else { "" };
-            format!(
-                "[{}]{}{}   |   {}%   |   {}   |   {}",
-                info.badge,
-                auto_seg,
-                tail_seg,
-                info.zoom_percent,
-                info.eol.display_name(),
-                info.encoding.display_name()
-            )
-        } else {
-            let auto_seg = if info.auto_save { " Auto-Save" } else { "" };
-            let tail_seg = if info.follow_tail { " Tail" } else { "" };
-            format!(
-                "[{}]{}{} {}% {} {}",
-                info.badge,
-                auto_seg,
-                tail_seg,
-                info.zoom_percent,
-                info.eol.short_name(),
-                info.encoding.display_name()
-            )
-        };
-
-        let lw = to_wide(&left_text);
-        let rw = to_wide(&right_text);
-        let mut r_sz = SIZE { cx: 0, cy: 0 };
-        let rw_len = rw.len().saturating_sub(1) as i32;
-        if rw_len > 0 {
-            GetTextExtentPoint32W(mem_dc, rw.as_ptr(), rw_len, &mut r_sz);
-        }
-
-        // Dynamic right allocation: never crowd left below 40% width, and ellipsize both if needed.
-        let inner_w = (w - pad_x * 2).max(1);
-        let max_right_w = ((inner_w * 55) / 100).max(scale_dp(80, dpi));
-        let right_w = r_sz.cx.min(max_right_w);
-        let right_left = (w - pad_x - right_w).max(pad_x + gap);
-        let left_right = (right_left - gap).max(pad_x + scale_dp(24, dpi));
-
-        let mut left_r = RECT {
-            left: pad_x,
-            top: 1,
-            right: left_right,
-            bottom: h,
-        };
-        let mut right_r = RECT {
-            left: right_left,
-            top: 1,
-            right: w - pad_x,
-            bottom: h,
-        };
-
-        DrawTextW(
-            mem_dc,
-            lw.as_ptr(),
-            -1,
-            &mut left_r,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-        SetTextColor(mem_dc, palette.text_muted);
-        DrawTextW(
-            mem_dc,
-            rw.as_ptr(),
-            -1,
-            &mut right_r,
-            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-
-        SelectObject(mem_dc, old_f);
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
-    }
 }
