@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-15
+
+### Added
+- **1-Click Code Block `Copy` Pill in Reader View (`src/win32/reader_blocks.rs`, `src/win32/reader_state.rs`, `src/win32/app_paint.rs`, `src/core/agent_tools.rs`, PR #24)**: Every fenced code block card now renders a Fluent 2 `Copy` pill in its top-right header with hand-cursor hover, 1-click clipboard copy, and line-count status feedback (`format_copy_code_notice`).
+- **`Ctrl + Mouse Wheel` Zoom (`src/core/settings.rs`, `src/win32/app_events.rs`, PR #24)**: Added pure core `step_zoom()` (10% increments, precision touchpad sub-notch support, clamped `25%–500%`) wired to `WM_MOUSEWHEEL` + `MK_CONTROL` with live font/brush rebuild and status feedback.
+- **Middle-Click Tab Close (`src/win32/app_paint.rs`, `src/win32/app_events.rs`, PR #24)**: Wired `WM_MBUTTONUP` on the Fluent tab bar to close any middle-clicked tab with dirty-tab save prompts preserved (Windows 11 Notepad parity).
+- **CI Sub-1 MiB Binary Budget Gate & Quality Bar Contract (`.github/workflows/ci.yml`, `CONSTRAINTS.md`, `AGENTS.md`, PR #24)**: Enforced a hard `< 1,048,576` byte (`1 MiB`) Win64 release binary budget gate in GitHub Actions CI and codified all engineering thresholds in `CONSTRAINTS.md`.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added

@@ -7,7 +7,7 @@
 
 **A sub-1 MiB native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero `v1.1.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
+NoteZero `v1.2.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
 
 ## Verified Windows 11 Benchmarks (`v1.0.0` Baseline on Drive D)
 
@@ -20,11 +20,11 @@ Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive 
 | 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
 | 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
 | Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
-| Core safety & test suite (`v1.1.0`) | **107/107** tests, **15/15** guardrails, **0 `unsafe`**, **0 panics** | Enforced in CI via `scripts/verify_guardrails.py` |
+| Core safety & test suite (`v1.2.0`) | **109/109** tests, **15/15** guardrails, **0 `unsafe`**, **0 panics** | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
-| Capability | NoteZero `v1.1.0` | Windows 11 Notepad | Markpad `v2.9.4` |
+| Capability | NoteZero `v1.2.0` | Windows 11 Notepad | Markpad `v2.9.4` |
 | --- | --- | --- | --- |
 | Runtime & binary footprint | **Sub-1 MiB** single `.exe` (Rust + Win32, 0 WebView2/Electron) | ~151 MB MSIX (WinUI 3) | Web/runtime-backed Markdown desktop app |
 | Instant Large-File Open (`5–20 MB`) | **Yes** (`~127 ms` 5 MB / `~166 ms` 20 MB; progressive hydration) | Slow on multi-MB wrap / ~155 MB RAM | Markdown-focused |
@@ -53,7 +53,7 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete format matri
 - **Tables & Data (`.csv`, `.tsv`, `.json`, `.jsonl`)**: RFC-4180 CSV/TSV zebra tables with proportional widths and wide-table clamping, plus JSON/JSONL validation badges and pretty-printing.
 - **Configs & Markup (`.yaml`, `.yml`, `.toml`, `.xml`, `.html`, `.htm`, `.env`, `.ini`, `.conf`)**: Structured key-value and literal non-executing markup views with screenshare-safe `.env`/config secret masking (`••••••••`) preserved in `Copy Rich Text` (`CF_HTML` + `CF_UNICODETEXT`) and print export.
 - **Diffs, Logs & Plain Text (`.diff`, `.patch`, `.log`, `.txt`)**: Unified diff hunk coloring, soft-wrapped `.log` severity highlighting + `.LOG` auto-timestamping, and full Notepad encoding/newline parity (UTF-8 / UTF-8 BOM / UTF-16 LE & BE / Windows-1252 ANSI, CRLF/LF/CR).
-- **Workflow & Recovery**: Collapsible Document Outline (`Ctrl+Shift+O`), draggable Split View divider with bidirectional synchronized scroll, 1-click **Copy Rich Text (`CF_HTML`)** (`Ctrl+Shift+C`), LLM paste unescaper (`Ctrl+Shift+V`), 500 ms atomic `NZS1` scratchpad recovery, idle-debounced Auto-Save, `Compare with Disk`, and zero-CDN `Ctrl+P` Print / Save as PDF.
+- **Workflow & Recovery**: Collapsible Document Outline (`Ctrl+Shift+O`), draggable Split View divider with bidirectional synchronized scroll, 1-click **Copy** pill on every Reader View code block, 1-click **Copy Rich Text (`CF_HTML`)** (`Ctrl+Shift+C`), middle-click tab close, `Ctrl+Mouse Wheel` zoom, LLM paste unescaper (`Ctrl+Shift+V`), 500 ms atomic `NZS1` scratchpad recovery, idle-debounced Auto-Save, `Compare with Disk`, and zero-CDN `Ctrl+P` Print / Save as PDF.
 
 ## 1-Command Windows 11 Installer & Explorer Integration (Zero Admin)
 
@@ -87,12 +87,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_context_menu.ps1
 | Paste Clean (LLM JSON/newline unescape) | `Ctrl+Shift+V` |
 | Export XSS-safe standalone HTML5 | `Ctrl+E` |
 | Cycle focus between Editor & Reader panes | `F6` |
-| New tab / New window / Close tab | `Ctrl+N` (or `Ctrl+T`) / `Ctrl+Shift+N` / `Ctrl+W` |
+| New tab / New window / Close tab | `Ctrl+N` (or `Ctrl+T`) / `Ctrl+Shift+N` / `Ctrl+W` (or Middle-Click tab) |
 | Next tab / Previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Open / Save / Save As / Save All | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+Alt+S` |
 | Find / Replace / Find Next / Find Previous | `Ctrl+F` / `Ctrl+H` / `F3` / `Shift+F3` |
 | Go to Line / Insert Time & Date | `Ctrl+G` / `F5` |
-| Zoom In / Zoom Out / Reset Zoom | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
+| Zoom In / Zoom Out / Reset Zoom | `Ctrl++` / `Ctrl+-` / `Ctrl+0` (or `Ctrl+Mouse Wheel`) |
 | Toggle Word Wrap / Undo / Redo | `Alt+Z` / `Ctrl+Z` / `Ctrl+Y` |
 
 ## Security (CVE-2026-20841)
