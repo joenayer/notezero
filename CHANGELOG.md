@@ -5,6 +5,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Added
+- **Native Fluent 2 Go To Line Modal (`Ctrl+G`, `src/win32/goto_dialog.rs`, `src/core/search.rs`, PR #22)**: Replaced the placeholder `MessageBox` stub with a DPI-aware, dark-mode modal dialog supporting `line` and `line:col` input, range clamping (`1..=total_lines`), inline validation, `Enter`/`Escape`/`Tab` navigation, and synchronized Source + Reader View jumping.
+- **Full Reader Mode Keyboard Navigation (`src/win32/app_events.rs`, PR #22)**: Added `Up`, `Down`, `Home`, `End`, `PageUp`, and `PageDown` scrolling in Reader Mode synced to the editor position, plus `PageUp`/`PageDown` jump navigation and a non-actionable empty-state row in the Command Palette (`Ctrl+K`).
+- **SDLC Guardrails Rules 14 & 15 (`scripts/verify_guardrails.py`, PRs #21 & #22)**:
+  - **Rule 14**: Bans predictable static temp filenames (`.notezero.tmp`, `notezero_print.html`) in `src/`, enforcing unique `create_new(true)` temp files.
+  - **Rule 15**: Ensures `IDM_EDIT_GOTO` delegates to `show_goto_line_dialog(self)` and never regresses to a placeholder stub.
+
+### Security
+- **Hardened CVE-2026-20841 Link Guard (`src/core/security.rs`, PR #21)**: Blocked Windows `ShellExecuteW` trailing-dot/space extension bypasses (`payload.exe.`, `payload.bat `), NTFS Alternate Data Streams (`:`), and `.chm`/`.appref-ms`/`.diagcab`/`.mht`/`.mhtml`.
+- **Offline Content-Security-Policy on Exported HTML (`src/core/reader_html.rs`, PR #21)**: Emitted strict offline CSP (`default-src 'none'; style-src 'unsafe-inline';`) on standalone HTML5 exports and print-scoped CSP on `Ctrl+P` print exports.
+- **TOCTOU-Safe Exclusive Temp Files (`src/win32/dialogs.rs`, `src/win32/parity_features.rs`, PR #21)**: Replaced predictable temp paths with exclusive `create_new(true)` PID+sequence temp files, atomic `save_settings`, private `%LOCALAPPDATA%\NoteZero\print_tmp` with automatic stale-file cleanup, and `GetLastError()` failure diagnostics.
+
+### Performance
+- **$O(\log L)$ Markdown Line Lookup (`src/core/reader_markdown.rs`, PR #21)**: Precomputed newline byte offsets with `partition_point` binary search, eliminating $O(N^2)$ line-number rescans on large Markdown documents.
+- **Viewport-Culled Fenced Code Blocks (`src/win32/reader_blocks.rs`, PR #21)**: Skipped off-screen code lines before clipping, syntax tokenizing, and text measurement during `WM_PAINT`.
+
+### Fixed
+- **Keyboard Focus Integrity (`src/win32/app_events.rs`, `src/win32/commands.rs`, PR #22)**: Stopped `F6` and closing the Find bar (`IDC_FIND_CLOSE`) from moving keyboard focus to the hidden `Edit` control in pure Reader Mode.
+- **Reader View Find Cycling (`src/win32/agent_ui.rs`, `src/win32/reader_state.rs`, `src/win32/reader_view.rs`, PR #22)**: Tracked `last_find_query` and `last_find_idx` so `F3` / `Shift+F3` cycles cleanly through every match (including multiple matches in one block) and honors pre-first-paint `pending_scroll_block`.
+- **Reopen Closed Tab & File Open Filter (`src/win32/commands_file.rs`, `src/win32/dialogs.rs`, PR #21)**: Preserved encoding and only restored `follow_tail` when `open_file` succeeds; expanded `Ctrl+O` "All Supported" filter to all 19+ supported formats.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added
