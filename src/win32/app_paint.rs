@@ -196,6 +196,7 @@ impl AppState {
                 encoding: tab.encoding,
                 badge: tab.format.badge(),
                 auto_save: self.settings.auto_save,
+                follow_tail: tab.follow_tail,
                 notice: self
                     .status_notice
                     .as_ref()

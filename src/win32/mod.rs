@@ -1,5 +1,6 @@
 //! Native Win32 GUI layer for NoteZero (thin `unsafe` FFI wrapper over `windows-sys`).
 
+pub mod agent_ui;
 pub mod app;
 pub mod app_events;
 pub mod app_layout;
@@ -43,6 +44,7 @@ pub const IDM_FILE_EXIT: usize = 1009;
 pub const IDM_FILE_AUTO_SAVE: usize = 1010;
 pub const IDM_FILE_COMPARE_DISK: usize = 1011;
 pub const IDM_FILE_PRINT: usize = 1012;
+pub const IDM_FILE_REOPEN_CLOSED: usize = 1013;
 
 pub const IDM_EDIT_UNDO: usize = 2001;
 pub const IDM_EDIT_REDO: usize = 2002;
@@ -61,6 +63,8 @@ pub const IDM_EDIT_TIME_DATE: usize = 2014;
 pub const IDM_EDIT_FONT: usize = 2015;
 pub const IDM_EDIT_SETTINGS: usize = 2016;
 pub const IDM_EDIT_COPY_RICH: usize = 2017;
+pub const IDM_EDIT_CLEAN_AI: usize = 2018;
+pub const IDM_EDIT_FORMAT_JSON: usize = 2019;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;
@@ -80,6 +84,7 @@ pub const IDM_VIEW_THEME_PAPER: usize = 3015;
 pub const IDM_VIEW_ACCENT_SYSTEM: usize = 3016;
 pub const IDM_VIEW_ACCENT_PRESET: usize = 3017;
 pub const IDM_VIEW_SYNC_SCROLL: usize = 3018;
+pub const IDM_VIEW_FOLLOW_TAIL: usize = 3019;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;

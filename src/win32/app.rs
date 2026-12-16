@@ -32,6 +32,7 @@ use notezero::core::reader::{DocFormat, Document, OutlineEntry};
 use notezero::core::settings::{ReaderMode, Settings};
 use notezero::core::undo::UndoStack;
 
+use crate::win32::agent_ui::ClosedTab;
 use crate::win32::app_events::wnd_proc;
 use crate::win32::command_bar::CommandBarState;
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
@@ -101,6 +102,7 @@ pub(crate) struct TabState {
     pub(crate) file_stamp: Option<FileStamp>,
     pub(crate) conflict_notified_stamp: Option<FileStamp>,
     pub(crate) missing_notified: bool,
+    pub(crate) follow_tail: bool,
     pub(crate) cursor_byte: usize,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_col: usize,
@@ -127,6 +129,7 @@ impl TabState {
             file_stamp: None,
             conflict_notified_stamp: None,
             missing_notified: false,
+            follow_tail: false,
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -165,6 +168,7 @@ pub(crate) struct AppState {
     pub(crate) split_hover: bool,
     pub(crate) split_dragging: bool,
     pub(crate) parity: ParityState,
+    pub(crate) closed_tabs: Vec<ClosedTab>,
 }
 
 impl AppState {
@@ -396,8 +400,14 @@ impl AppState {
 
     pub(crate) fn refresh_menus(&self) {
         let t = self.tab();
-        self.popup_menus
-            .sync_checks(&self.settings, t.encoding, t.line_ending, t.path.is_some());
+        self.popup_menus.sync_checks(
+            &self.settings,
+            t.encoding,
+            t.line_ending,
+            t.path.is_some(),
+            t.follow_tail,
+            !self.closed_tabs.is_empty(),
+        );
     }
 }
 
@@ -514,6 +524,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         split_hover: false,
         split_dragging: false,
         parity: ParityState::default(),
+        closed_tabs: Vec::new(),
     });
     if opts.files.iter().any(|p| {
         std::fs::metadata(p)

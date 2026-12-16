@@ -308,7 +308,12 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
         let vh = (rr.bottom - rr.top).max(1);
         state.tab_mut().reader.clamp_scroll(vh);
     }
-    state.status_notice = Some(StatusNotice::info("Reloaded external changes"));
+    if state.tab().follow_tail {
+        crate::win32::agent_ui::scroll_active_tab_to_bottom(state);
+        state.status_notice = Some(StatusNotice::info("Tailed external changes"));
+    } else {
+        state.status_notice = Some(StatusNotice::info("Reloaded external changes"));
+    }
     state.invalidate();
 }
 
@@ -370,6 +375,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         file_stamp: None,
         conflict_notified_stamp: None,
         missing_notified: false,
+        follow_tail: false,
         cursor_byte: 0,
         cursor_line: 1,
         cursor_col: 1,

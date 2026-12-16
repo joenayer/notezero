@@ -17,6 +17,10 @@ use notezero::core::reader::{
 use notezero::core::search::{find_next, find_prev, match_summary, replace_all};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
+use crate::win32::agent_ui::{
+    clean_active_tab_ai_output, pretty_print_active_json, reopen_closed_tab,
+    scroll_reader_to_find_match, toggle_follow_tail,
+};
 use crate::win32::app::{
     AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC,
 };
@@ -39,19 +43,20 @@ use crate::win32::parity_features::{
 use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::{
     to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_INPUT, IDC_FIND_NEXT, IDC_FIND_PREV,
-    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_COPY,
-    IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND, IDM_EDIT_FIND_NEXT,
-    IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_GOTO, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
-    IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE,
-    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
-    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
-    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
-    IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM,
-    IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
-    IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
-    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
-    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT, IDC_WRAP_AROUND, IDM_EDIT_CLEAN_AI,
+    IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT, IDM_EDIT_DELETE, IDM_EDIT_FIND,
+    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
+    IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_REDO, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL,
+    IDM_EDIT_SETTINGS, IDM_EDIT_TIME_DATE, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
+    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
+    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
+    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
+    IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
+    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER,
+    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
+    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK,
+    IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
+    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 
 impl TabState {
@@ -103,6 +108,15 @@ impl AppState {
             self.find_bar.set_match_count(0, 0, false);
             self.invalidate();
             return;
+        }
+        if self.settings.reader_mode == ReaderMode::Reader {
+            if let Some((cur, total)) =
+                scroll_reader_to_find_match(self, &query, opts.case_sensitive, forward)
+            {
+                self.find_bar.set_match_count(cur, total, true);
+                self.invalidate();
+                return;
+            }
         }
         let text = self.tab().text.clone();
         let from = if forward {
@@ -249,6 +263,7 @@ impl AppState {
             IDM_FILE_AUTO_SAVE => toggle_auto_save(self),
             IDM_FILE_COMPARE_DISK => compare_active_tab_with_disk(self),
             IDM_FILE_PRINT => print_active_tab(self),
+            IDM_FILE_REOPEN_CLOSED => reopen_closed_tab(self),
             IDM_FILE_EXPORT_HTML => {
                 self.sync_from_editor();
                 let default_name = format!("{}.html", self.tab().title);
@@ -310,6 +325,8 @@ impl AppState {
             IDM_EDIT_PASTE => unsafe {
                 SendMessageW(self.editor, WM_PASTE, 0, 0);
             },
+            IDM_EDIT_CLEAN_AI => clean_active_tab_ai_output(self),
+            IDM_EDIT_FORMAT_JSON => pretty_print_active_json(self),
             IDM_EDIT_PASTE_CLEAN => {
                 if let Some(clip) = read_text_from_clipboard(self.hwnd) {
                     let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);
@@ -413,6 +430,7 @@ impl AppState {
             }
             IDM_VIEW_WORD_WRAP => self.toggle_word_wrap(),
             IDM_VIEW_SYNC_SCROLL => toggle_sync_scroll(self),
+            IDM_VIEW_FOLLOW_TAIL => toggle_follow_tail(self),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),

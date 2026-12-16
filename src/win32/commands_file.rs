@@ -110,6 +110,7 @@ impl AppState {
             file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
+            follow_tail: false,
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -199,6 +200,20 @@ impl AppState {
                 }
                 SaveChoice::Cancel => return false,
                 SaveChoice::DontSave => {}
+            }
+        }
+        if self.tabs[idx].path.is_some() || !self.tabs[idx].text.trim().is_empty() {
+            let snap = crate::win32::agent_ui::ClosedTab {
+                path: self.tabs[idx].path.clone(),
+                title: self.tabs[idx].title.clone(),
+                text: self.tabs[idx].text.clone(),
+                encoding: self.tabs[idx].encoding,
+                line_ending: self.tabs[idx].line_ending,
+                follow_tail: self.tabs[idx].follow_tail,
+            };
+            self.closed_tabs.push(snap);
+            if self.closed_tabs.len() > 16 {
+                self.closed_tabs.remove(0);
             }
         }
         if self.tabs.len() == 1 {

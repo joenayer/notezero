@@ -168,6 +168,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
+            follow_tail: false,
             cursor_byte,
             cursor_line: 1,
             cursor_col: 1,
