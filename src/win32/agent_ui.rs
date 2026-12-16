@@ -210,30 +210,62 @@ pub(crate) fn scroll_reader_to_find_match(
         find_in_document(doc, query, case_sensitive)
     };
     if matches.is_empty() {
+        let r = &mut state.tab_mut().reader;
+        r.last_find_query = query.to_owned();
+        r.last_find_idx = None;
         return Some((0, 0));
     }
     let total = matches.len();
-    let cur_scroll = state.tab().reader.scroll_y;
-    let tops = state.tab().reader.block_tops.clone();
-
-    let chosen_idx = if forward {
-        matches
-            .iter()
-            .position(|m| tops.get(m.block_index).copied().unwrap_or(0) > cur_scroll + 8)
-            .unwrap_or(0)
+    let same_query = state.tab().reader.last_find_query == query;
+    let prev_idx = if same_query {
+        state.tab().reader.last_find_idx
     } else {
-        matches
-            .iter()
-            .rposition(|m| tops.get(m.block_index).copied().unwrap_or(0) + 8 < cur_scroll)
-            .unwrap_or(total - 1)
+        None
+    };
+
+    let chosen_idx = match prev_idx {
+        Some(idx) if idx < total => {
+            if forward {
+                (idx + 1) % total
+            } else if idx == 0 {
+                total - 1
+            } else {
+                idx - 1
+            }
+        }
+        _ => {
+            let cur_scroll = state.tab().reader.scroll_y;
+            let tops = &state.tab().reader.block_tops;
+            if forward {
+                matches
+                    .iter()
+                    .position(|m| tops.get(m.block_index).copied().unwrap_or(0) >= cur_scroll)
+                    .unwrap_or(0)
+            } else {
+                matches
+                    .iter()
+                    .rposition(|m| tops.get(m.block_index).copied().unwrap_or(0) <= cur_scroll)
+                    .unwrap_or(total - 1)
+            }
+        }
     };
 
     let target_block = matches[chosen_idx].block_index;
-    if let Some(&y) = tops.get(target_block) {
-        if let Some(rr) = state.reader_rect() {
-            let vh = (rr.bottom - rr.top).max(1);
-            state.tab_mut().reader.scroll_y = (y - 24).max(0);
-            state.tab_mut().reader.clamp_scroll(vh);
+    let top_opt = state.tab().reader.block_tops.get(target_block).copied();
+    let rr_opt = state.reader_rect();
+    {
+        let r = &mut state.tab_mut().reader;
+        r.last_find_query = query.to_owned();
+        r.last_find_idx = Some(chosen_idx);
+        if let Some(y) = top_opt {
+            if let Some(rr) = rr_opt {
+                let vh = (rr.bottom - rr.top).max(1);
+                r.scroll_y = (y - 24).max(0);
+                r.clamp_scroll(vh);
+                r.pending_scroll_block = None;
+            }
+        } else {
+            r.pending_scroll_block = Some(target_block);
         }
     }
     Some((chosen_idx + 1, total))

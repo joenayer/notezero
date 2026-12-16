@@ -10,7 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
@@ -104,7 +104,12 @@ impl PaletteDlgState {
                 SendMessageW(self.list_hwnd, LB_ADDSTRING, 0, w.as_ptr() as LPARAM);
             }
         }
-        if !self.filtered.is_empty() {
+        if self.filtered.is_empty() {
+            let empty = to_wide("No matching commands, tabs, or recent files");
+            unsafe {
+                SendMessageW(self.list_hwnd, LB_ADDSTRING, 0, empty.as_ptr() as LPARAM);
+            }
+        } else {
             unsafe {
                 SendMessageW(self.list_hwnd, LB_SETCURSEL, 0, 0);
             }
@@ -128,6 +133,9 @@ impl PaletteDlgState {
     }
 
     fn accept_selection(&mut self) {
+        if self.filtered.is_empty() {
+            return;
+        }
         let cur = unsafe { SendMessageW(self.list_hwnd, LB_GETCURSEL, 0, 0) };
         if cur >= 0 {
             if let Some(&entry_idx) = self.filtered.get(cur as usize) {
@@ -395,6 +403,14 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
                 }
                 if vk == VK_UP {
                     dlg.move_selection(-1);
+                    continue;
+                }
+                if vk == VK_PRIOR {
+                    dlg.move_selection(-8);
+                    continue;
+                }
+                if vk == VK_NEXT {
+                    dlg.move_selection(8);
                     continue;
                 }
                 if vk == VK_RETURN {

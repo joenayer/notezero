@@ -35,6 +35,7 @@ use crate::win32::dialogs::{
     atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
     save_file_dialog, show_info,
 };
+use crate::win32::goto_dialog::show_goto_line_dialog;
 use crate::win32::large_file::{is_large_file, parse_reader_document};
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
@@ -359,30 +360,18 @@ impl AppState {
             IDC_FIND_CLOSE => {
                 self.find_bar.close();
                 self.layout_children();
+                let target =
+                    if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
+                        self.editor
+                    } else {
+                        self.hwnd
+                    };
                 unsafe {
-                    SetFocus(self.editor);
+                    SetFocus(target);
                 }
                 self.invalidate();
             }
-            IDM_EDIT_GOTO => {
-                ensure_editor_hydrated(self);
-                let _ = self.poll_editor_caret();
-                let cur_ln = self.tab().cursor_line.max(1);
-                let total_ln = self.tab().stats.lines;
-                let next_ln = if cur_ln >= total_ln { 1 } else { cur_ln + 1 };
-                let idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, next_ln - 1, 0) };
-                if idx >= 0 {
-                    unsafe {
-                        SendMessageW(self.editor, EM_SETSEL, idx as WPARAM, idx as LPARAM);
-                        SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
-                    }
-                }
-                show_info(
-                    self.hwnd,
-                    "Go To Line",
-                    &format!("Current line: {cur_ln} of {total_ln}."),
-                );
-            }
+            IDM_EDIT_GOTO => show_goto_line_dialog(self),
             IDM_EDIT_SELECT_ALL => {
                 ensure_editor_hydrated(self);
                 unsafe {

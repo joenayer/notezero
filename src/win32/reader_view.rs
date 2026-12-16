@@ -445,6 +445,35 @@ pub fn paint_reader_view(
                 }
                 state.content_height = y + scale_dp(32, dpi);
                 state.layout_key = cache_key;
+                if let Some(blk) = state.pending_scroll_block.take() {
+                    if let Some(&top_y) = state.block_tops.get(blk) {
+                        let new_scroll = (top_y - 24).clamp(0, (state.content_height - h).max(0));
+                        if new_scroll != state.scroll_y {
+                            state.scroll_y = new_scroll;
+                            ctx.scroll_y = new_scroll;
+                            ctx.hits.clear();
+                            ctx.record_anchors = false;
+                            let bg2 = CreateSolidBrush(palette.window_bg);
+                            FillRect(mem_dc, &local_rect, bg2);
+                            DeleteObject(bg2);
+                            let range = visible_block_range(
+                                &state.block_tops,
+                                &state.block_bottoms,
+                                state.scroll_y,
+                                h,
+                                scale_dp(VIEWPORT_CULL_MARGIN_DP, dpi),
+                            );
+                            for idx in range {
+                                let _ = ctx.render_blocks(
+                                    &doc.blocks[idx..idx + 1],
+                                    col_left,
+                                    state.block_tops[idx],
+                                    col_w,
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
 
