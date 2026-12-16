@@ -185,6 +185,42 @@ pub fn format_copy_code_notice(code: &str, lang: &str) -> String {
     }
 }
 
+/// Formats an accessible hover tooltip for a Reader View link, flagging CVE-2026-20841 blocks
+/// before click and clamping long URLs safely on UTF-8 character boundaries.
+pub fn format_reader_link_tooltip(url: &str) -> String {
+    let trimmed = url.trim();
+    if !crate::core::security::is_safe_link(trimmed) {
+        return "Blocked untrusted link (CVE-2026-20841)".to_owned();
+    }
+    let prefix = if trimmed.starts_with('#') {
+        "Jump to heading: "
+    } else {
+        "Open link: "
+    };
+    let max_url_chars = 110;
+    if trimmed.chars().count() <= max_url_chars {
+        format!("{prefix}{trimmed}")
+    } else {
+        let truncated: String = trimmed.chars().take(max_url_chars).collect();
+        format!("{prefix}{truncated}…")
+    }
+}
+
+/// Formats a hover tooltip for the Reader View fenced code block Copy pill.
+pub fn format_copy_code_tooltip(lang: &str) -> String {
+    let trimmed = lang.trim();
+    if trimmed.is_empty() {
+        return "Copy code block".to_owned();
+    }
+    let max_lang_chars = 24;
+    if trimmed.chars().count() <= max_lang_chars {
+        format!("Copy {trimmed} code block")
+    } else {
+        let truncated: String = trimmed.chars().take(max_lang_chars).collect();
+        format!("Copy {truncated}… code block")
+    }
+}
+
 fn push_indent(out: &mut String, depth: usize) {
     for _ in 0..depth {
         out.push_str("  ");

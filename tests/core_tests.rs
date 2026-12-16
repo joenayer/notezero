@@ -527,3 +527,38 @@ fn format_copy_code_notice_handles_lang_and_pluralization() {
         "Copied code block (1 line)"
     );
 }
+
+#[test]
+fn reader_tooltips_handle_safe_blocked_long_urls_and_code_langs() {
+    use notezero::core::agent_tools::{format_copy_code_tooltip, format_reader_link_tooltip};
+
+    assert_eq!(
+        format_reader_link_tooltip("https://github.com/joenayer/notezero"),
+        "Open link: https://github.com/joenayer/notezero"
+    );
+    assert_eq!(
+        format_reader_link_tooltip("#section-1"),
+        "Jump to heading: #section-1"
+    );
+    assert_eq!(
+        format_reader_link_tooltip("file:///C:/Windows/System32/cmd.exe"),
+        "Blocked untrusted link (CVE-2026-20841)"
+    );
+    assert_eq!(
+        format_reader_link_tooltip("payload.exe."),
+        "Blocked untrusted link (CVE-2026-20841)"
+    );
+    let long_url = format!("https://example.com/{}", "a".repeat(200));
+    let tip = format_reader_link_tooltip(&long_url);
+    assert!(tip.starts_with("Open link: https://example.com/"));
+    assert!(tip.ends_with('…'));
+    assert!(tip.chars().count() <= 132);
+
+    assert_eq!(format_copy_code_tooltip("rust"), "Copy rust code block");
+    assert_eq!(format_copy_code_tooltip("  "), "Copy code block");
+    let long_lang = "typescript-react-component-example-very-long-tag";
+    let lang_tip = format_copy_code_tooltip(long_lang);
+    assert!(lang_tip.starts_with("Copy "));
+    assert!(lang_tip.ends_with(" code block"));
+    assert!(lang_tip.chars().count() <= 52);
+}

@@ -505,6 +505,16 @@ def main() -> int:
                         f"{rel.as_posix()}:{idx}: forbidden panic/unwrap/todo {mp.group(0)!r} "
                         "in src/core/ production code (Rule 12)"
                     )
+        elif rel.parts[:1] == ("src",):
+            cleaned = strip_comments_and_strings(text)
+            prod_only = strip_cfg_test_items(cleaned)
+            for idx, line in enumerate(prod_only.splitlines(), start=1):
+                mu = re.search(r"\.(?:unwrap|expect)\s*\(", line)
+                if mu:
+                    errors.append(
+                        f"{rel.as_posix()}:{idx}: forbidden {mu.group(0)!r} "
+                        "in src/ production code (Rule 16)"
+                    )
 
     check_cargo_package_name(errors)
     check_cve_link_guard_tests(test_files, errors)
