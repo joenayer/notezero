@@ -489,3 +489,41 @@ fn goto_line_parser_handles_edge_and_worst_case_inputs() {
     assert_eq!(parse_goto_line("abc", 100), None);
     assert_eq!(parse_goto_line("999999999999999999999999999999", 100), None);
 }
+
+#[test]
+fn step_zoom_handles_wheel_notches_touchpad_and_clamps() {
+    use notezero::core::settings::step_zoom;
+
+    assert_eq!(step_zoom(100, 120), 110);
+    assert_eq!(step_zoom(100, -120), 90);
+    assert_eq!(step_zoom(100, 240), 120);
+    assert_eq!(step_zoom(100, 60), 110);
+    assert_eq!(step_zoom(100, -30), 90);
+    assert_eq!(step_zoom(100, 0), 100);
+    assert_eq!(step_zoom(495, 120), 500);
+    assert_eq!(step_zoom(30, -120), 25);
+    assert_eq!(step_zoom(25, -120), 25);
+    assert_eq!(step_zoom(500, 120), 500);
+}
+
+#[test]
+fn format_copy_code_notice_handles_lang_and_pluralization() {
+    use notezero::core::agent_tools::format_copy_code_notice;
+
+    assert_eq!(
+        format_copy_code_notice("fn main() {}", "rust"),
+        "Copied rust code block (1 line)"
+    );
+    assert_eq!(
+        format_copy_code_notice("a\nb\nc\n", ""),
+        "Copied code block (3 lines)"
+    );
+    assert_eq!(
+        format_copy_code_notice("", "json"),
+        "Copied empty code block"
+    );
+    assert_eq!(
+        format_copy_code_notice("   \n", ""),
+        "Copied code block (1 line)"
+    );
+}

@@ -170,6 +170,21 @@ pub fn format_json_pretty(input: &str) -> Option<String> {
     Some(out)
 }
 
+/// Formats a concise status-bar confirmation after copying a fenced code block in Reader View.
+pub fn format_copy_code_notice(code: &str, lang: &str) -> String {
+    if code.is_empty() {
+        return "Copied empty code block".to_owned();
+    }
+    let lines = code.lines().count().max(1);
+    let unit = if lines == 1 { "line" } else { "lines" };
+    let trimmed_lang = lang.trim();
+    if trimmed_lang.is_empty() {
+        format!("Copied code block ({lines} {unit})")
+    } else {
+        format!("Copied {trimmed_lang} code block ({lines} {unit})")
+    }
+}
+
 fn push_indent(out: &mut String, depth: usize) {
     for _ in 0..depth {
         out.push_str("  ");

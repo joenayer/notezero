@@ -20,6 +20,7 @@ pub enum ScrollbarHit {
 pub enum ReaderHit {
     Link(String),
     TaskCheckbox(usize),
+    CopyCode { code: String, lang: String },
 }
 
 #[derive(Clone)]

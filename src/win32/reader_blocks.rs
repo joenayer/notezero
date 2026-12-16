@@ -56,7 +56,7 @@ impl<'a> PaintCtx<'a> {
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
                     let top = y;
-                    let header_h = scale_dp(if lang.is_empty() { 8 } else { 24 }, dpi);
+                    let header_h = scale_dp(26, dpi);
                     let code_lines: Vec<&str> = code.lines().collect();
                     let line_count = code_lines.len().max(1) as i32;
                     let code_h = (self.line_h - scale_dp(1, dpi)).max(scale_dp(15, dpi));
@@ -78,6 +78,43 @@ impl<'a> PaintCtx<'a> {
                             self.fonts.small,
                             self.palette.text_muted,
                         );
+                    }
+                    // 1-click Fluent 2 "Copy" pill in the top-right corner of every code block
+                    let (copy_tw, _) = self.measure("Copy", self.fonts.small);
+                    let pill_w = copy_tw + scale_dp(16, dpi);
+                    let pill_h = scale_dp(20, dpi);
+                    let pill_r = left + max_w - scale_dp(8, dpi);
+                    let pill_l = (pill_r - pill_w).max(left + pad);
+                    let pill_t = top + scale_dp(4, dpi);
+                    let pill_b = pill_t + pill_h;
+                    if pill_r - pill_l >= scale_dp(32, dpi) {
+                        self.draw_round_card(
+                            pill_l,
+                            pill_t,
+                            pill_r,
+                            pill_b,
+                            self.palette.surface_bg,
+                            self.palette.border,
+                        );
+                        self.draw_text_at(
+                            pill_l + scale_dp(8, dpi),
+                            pill_t + scale_dp(2, dpi),
+                            "Copy",
+                            self.fonts.small,
+                            self.palette.text_muted,
+                        );
+                        if !self.dry_run {
+                            self.push_hit(
+                                pill_l,
+                                pill_t,
+                                pill_r,
+                                pill_b,
+                                ReaderHit::CopyCode {
+                                    code: code.clone(),
+                                    lang: lang.clone(),
+                                },
+                            );
+                        }
                     }
                     let mut cy = top + header_h + scale_dp(4, dpi);
                     let code_w = (max_w - pad * 2).max(scale_dp(40, dpi));
