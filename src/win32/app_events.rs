@@ -30,6 +30,7 @@ use crate::win32::app::{
     AppState, StatusNotice, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR,
     TIMER_LARGE_EDIT_SYNC,
 };
+use crate::win32::async_load::{TIMER_LOAD_ANIM, WM_APP_FILE_LOADED};
 use crate::win32::command_bar::menu_for_mnemonic_vk;
 use crate::win32::dialogs::{prompt_save_changes, save_settings, SaveChoice};
 use crate::win32::file_watch::check_active_tab_external_change;
@@ -87,6 +88,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             if reload {
                 state.refresh_theme_from_settings();
             }
+            state.loader.refresh_reduced_motion();
             0
         }
         WM_THEMECHANGED => {
@@ -303,7 +305,17 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 }
             } else if wparam == TIMER_HYDRATE_EDITOR {
                 hydrate_editor_step(state);
+            } else if wparam == TIMER_LOAD_ANIM {
+                let _ = state.loader.tick_frame(hwnd);
+                let cmd_r = state.command_bar_rect();
+                unsafe {
+                    InvalidateRect(hwnd, &cmd_r, 0);
+                }
             }
+            0
+        }
+        WM_APP_FILE_LOADED => {
+            state.handle_async_file_loaded(wparam);
             0
         }
         WM_ACTIVATEAPP => {
@@ -326,6 +338,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 KillTimer(hwnd, TIMER_CARET_SYNC);
                 KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
                 KillTimer(hwnd, TIMER_HYDRATE_EDITOR);
+                KillTimer(hwnd, TIMER_LOAD_ANIM);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let boxed = Box::from_raw(ptr);
                 if !boxed.editor_font.is_null() {
@@ -493,6 +506,7 @@ pub(crate) fn hydrate_editor_step(state: &mut AppState) {
     }
     state.suppress_change = false;
     state.tab_mut().editor_hydrated_bytes = end;
+    state.loader.notify_hydration(state.hwnd, end, total);
     if end >= total {
         unsafe {
             KillTimer(state.hwnd, TIMER_HYDRATE_EDITOR);

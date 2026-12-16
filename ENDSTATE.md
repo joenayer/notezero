@@ -18,6 +18,7 @@
 - [x] Typed platform-independent CLI contract (`--version`, `--help`, `--export-html --theme`, `--`, `--benchmark-exit`) with parent console attachment (`tests/cli_contract_tests.rs`)
 - [x] Pure-Rust Regex Find & Replace (`.*`) + Extended Escape Mode (`\n`, `\r`, `\t`, `\\`) with `$1`/`\1` capture backreferences and ReDoS step-budget protection wired end-to-end into `FindBar` & `commands.rs` (`tests/regex_search_tests.rs`)
 - [x] Evidence-backed clean-room parity & hostile-input corpus (`fixtures/corpus/` + `PROVENANCE.md`), public OSS launch readiness (`CLAUDE.md`, `CODE_OF_CONDUCT.md`, `CITATION.cff`, `docs/PRIVACY.md`, `docs/PITFALLS.md`, `docs/adr/`, `llms.txt`), synchronized version checker, and **22/22** mechanical guardrails (`tests/parity_corpus_tests.rs`, `scripts/verify_guardrails.py`, `scripts/bump_version.sh`)
+- [x] Off-UI-thread async file open (`std::thread` + `WM_APP_FILE_LOADED`) with delayed 2dp Fluent 2 accent loading & hydration progress bar (`SHOW_DELAY_MS = 40 ms` no-flash gate, 60 fps sweep, `160 ms` `ease-out` finish, `SPI_GETCLIENTAREAANIMATION` reduced-motion support) (`tests/load_progress_tests.rs`)
 
 ## P0 — Highest-Priority Remaining Core Parity Features
 

@@ -261,7 +261,7 @@ impl AppState {
             }
             IDM_FILE_OPEN => {
                 if let Some(p) = open_file_dialog(self.hwnd) {
-                    self.open_file(&p, None);
+                    self.open_file_async(&p, None);
                 }
             }
             IDM_FILE_SAVE => {

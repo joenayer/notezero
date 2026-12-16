@@ -1,0 +1,264 @@
+//! Pure-Rust Fluent 2 loading progress state machine.
+//!
+//! Applies Emil Kowalski's motion gates:
+//! - Frequency gate: loads finishing under `SHOW_DELAY_MS` (40 ms) never flash a progress bar.
+//! - Perceived speed: fast linear indeterminate sweep (`SWEEP_PERIOD_MS = 850 ms`) transitions
+//!   smoothly into determinate hydration progress and a crisp `ease-out` finish (`160 ms`).
+//! - Interruption: re-triggering a load retargets in place instead of snapping to zero.
+//! - Reduced motion: disables horizontal sweep motion and renders a calm steady indicator.
+
+/// Delay before showing the loading bar so instant small-file opens never flash.
+pub const SHOW_DELAY_MS: u64 = 40;
+/// Fast linear sweep cycle (ms) for indeterminate disk/parse loading.
+pub const SWEEP_PERIOD_MS: u64 = 850;
+/// Crisp `ease-out` completion fade duration (ms).
+pub const FINISH_DURATION_MS: u64 = 160;
+/// Width of the indeterminate highlight pill as a fraction of the viewport width.
+const INDETERMINATE_SPAN: f32 = 0.28;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LoadBarPhase {
+    Idle,
+    /// Load started; waiting `SHOW_DELAY_MS` before becoming visible.
+    PendingDelay {
+        started_ms: u64,
+    },
+    /// Active indeterminate sweep (disk I/O + decode/parse off the UI thread).
+    Indeterminate {
+        started_ms: u64,
+    },
+    /// Active determinate progress (e.g., streaming large-file hydration chunks).
+    Determinate {
+        started_ms: u64,
+        fraction: f32,
+    },
+    /// Completing smoothly to 100% with `ease-out` fade.
+    Finishing {
+        started_ms: u64,
+        from_fraction: f32,
+    },
+}
+
+/// Pure geometry snapshot for one animation frame (0.0..=1.0 along the bar width).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoadBarFrame {
+    pub visible: bool,
+    pub active: bool,
+    pub start_frac: f32,
+    pub end_frac: f32,
+    pub opacity: f32,
+    pub reduced_motion: bool,
+}
+
+impl LoadBarFrame {
+    pub const HIDDEN: Self = Self {
+        visible: false,
+        active: false,
+        start_frac: 0.0,
+        end_frac: 0.0,
+        opacity: 0.0,
+        reduced_motion: false,
+    };
+}
+
+/// Stateful, interruptible loading progress controller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoadBarState {
+    phase: LoadBarPhase,
+}
+
+impl Default for LoadBarState {
+    fn default() -> Self {
+        Self {
+            phase: LoadBarPhase::Idle,
+        }
+    }
+}
+
+impl LoadBarState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn phase(&self) -> LoadBarPhase {
+        self.phase
+    }
+
+    /// Returns `true` when the animation timer should remain armed.
+    pub fn is_active(&self) -> bool {
+        !matches!(self.phase, LoadBarPhase::Idle)
+    }
+
+    /// Starts (or smoothly retargets) a file-open load cycle.
+    pub fn begin_load(&mut self, now_ms: u64) {
+        match self.phase {
+            // If already visible, keep it visible without flashing back to zero.
+            LoadBarPhase::Indeterminate { .. } => {}
+            LoadBarPhase::Determinate { .. } | LoadBarPhase::Finishing { .. } => {
+                self.phase = LoadBarPhase::Indeterminate { started_ms: now_ms };
+            }
+            LoadBarPhase::Idle | LoadBarPhase::PendingDelay { .. } => {
+                self.phase = LoadBarPhase::PendingDelay { started_ms: now_ms };
+            }
+        }
+    }
+
+    /// Reports determinate progress (e.g., progressive large-file `EDIT` hydration).
+    pub fn set_hydration(&mut self, hydrated: usize, total: usize, now_ms: u64) {
+        if total == 0 || hydrated >= total {
+            self.complete(now_ms);
+            return;
+        }
+        let frac = (hydrated as f32 / total as f32).clamp(0.05, 0.99);
+        match self.phase {
+            LoadBarPhase::Idle => {
+                // Large-file hydration always spans multiple frames; show after short delay
+                // or immediately if already past threshold.
+                self.phase = LoadBarPhase::Determinate {
+                    started_ms: now_ms,
+                    fraction: frac,
+                };
+            }
+            LoadBarPhase::PendingDelay { started_ms } => {
+                if now_ms.saturating_sub(started_ms) >= SHOW_DELAY_MS {
+                    self.phase = LoadBarPhase::Determinate {
+                        started_ms,
+                        fraction: frac,
+                    };
+                }
+            }
+            LoadBarPhase::Indeterminate { started_ms }
+            | LoadBarPhase::Determinate { started_ms, .. }
+            | LoadBarPhase::Finishing { started_ms, .. } => {
+                self.phase = LoadBarPhase::Determinate {
+                    started_ms,
+                    fraction: frac,
+                };
+            }
+        }
+    }
+
+    /// Marks the active load as finished.
+    ///
+    /// If the load completed inside `SHOW_DELAY_MS`, transitions straight to `Idle`
+    /// with zero visual flash. Otherwise runs a crisp `160 ms` `ease-out` finish.
+    pub fn complete(&mut self, now_ms: u64) {
+        match self.phase {
+            LoadBarPhase::Idle | LoadBarPhase::PendingDelay { .. } => {
+                self.phase = LoadBarPhase::Idle;
+            }
+            LoadBarPhase::Indeterminate { .. } => {
+                self.phase = LoadBarPhase::Finishing {
+                    started_ms: now_ms,
+                    from_fraction: 0.72,
+                };
+            }
+            LoadBarPhase::Determinate { fraction, .. } => {
+                self.phase = LoadBarPhase::Finishing {
+                    started_ms: now_ms,
+                    from_fraction: fraction.clamp(0.0, 1.0),
+                };
+            }
+            LoadBarPhase::Finishing { .. } => {}
+        }
+    }
+
+    /// Immediately cancels any active animation (e.g., error or window close).
+    pub fn cancel(&mut self) {
+        self.phase = LoadBarPhase::Idle;
+    }
+
+    /// Advances the state machine to `now_ms` and computes the exact bar geometry.
+    pub fn tick(&mut self, now_ms: u64, reduced_motion: bool) -> LoadBarFrame {
+        match self.phase {
+            LoadBarPhase::Idle => LoadBarFrame::HIDDEN,
+            LoadBarPhase::PendingDelay { started_ms } => {
+                if now_ms.saturating_sub(started_ms) < SHOW_DELAY_MS {
+                    return LoadBarFrame {
+                        visible: false,
+                        active: true,
+                        start_frac: 0.0,
+                        end_frac: 0.0,
+                        opacity: 0.0,
+                        reduced_motion,
+                    };
+                }
+                self.phase = LoadBarPhase::Indeterminate { started_ms: now_ms };
+                self.frame_indeterminate(now_ms, now_ms, reduced_motion)
+            }
+            LoadBarPhase::Indeterminate { started_ms } => {
+                self.frame_indeterminate(started_ms, now_ms, reduced_motion)
+            }
+            LoadBarPhase::Determinate { fraction, .. } => LoadBarFrame {
+                visible: true,
+                active: true,
+                start_frac: 0.0,
+                end_frac: fraction.clamp(0.05, 1.0),
+                opacity: 1.0,
+                reduced_motion,
+            },
+            LoadBarPhase::Finishing {
+                started_ms,
+                from_fraction,
+            } => {
+                let elapsed = now_ms.saturating_sub(started_ms);
+                if elapsed >= FINISH_DURATION_MS {
+                    self.phase = LoadBarPhase::Idle;
+                    return LoadBarFrame::HIDDEN;
+                }
+                let t = elapsed as f32 / FINISH_DURATION_MS as f32;
+                let eased = ease_out_cubic(t);
+                let end_frac = from_fraction + (1.0 - from_fraction) * eased;
+                let opacity = (1.0 - t * t).clamp(0.0, 1.0);
+                LoadBarFrame {
+                    visible: true,
+                    active: true,
+                    start_frac: 0.0,
+                    end_frac: end_frac.clamp(0.0, 1.0),
+                    opacity,
+                    reduced_motion,
+                }
+            }
+        }
+    }
+
+    fn frame_indeterminate(
+        &self,
+        started_ms: u64,
+        now_ms: u64,
+        reduced_motion: bool,
+    ) -> LoadBarFrame {
+        if reduced_motion {
+            return LoadBarFrame {
+                visible: true,
+                active: true,
+                start_frac: 0.0,
+                end_frac: 1.0,
+                opacity: 0.65,
+                reduced_motion: true,
+            };
+        }
+        let elapsed = now_ms.saturating_sub(started_ms);
+        let cycle = (elapsed % SWEEP_PERIOD_MS) as f32 / SWEEP_PERIOD_MS as f32;
+        // Linear sweep from -span to 1.0, clamped to [0.0, 1.0] for crisp entry/exit.
+        let head = cycle * (1.0 + INDETERMINATE_SPAN);
+        let start_frac = (head - INDETERMINATE_SPAN).clamp(0.0, 1.0);
+        let end_frac = head.clamp(0.0, 1.0);
+        LoadBarFrame {
+            visible: true,
+            active: true,
+            start_frac,
+            end_frac,
+            opacity: 1.0,
+            reduced_motion: false,
+        }
+    }
+}
+
+/// Strong cubic ease-out (`1 - (1 - t)^3`) matching Emil Kowalski's crisp UI exit curve.
+#[inline]
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let clamped = t.clamp(0.0, 1.0);
+    let inv = 1.0 - clamped;
+    1.0 - inv * inv * inv
+}

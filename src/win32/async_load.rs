@@ -1,0 +1,296 @@
+//! Off-UI-thread file loading and Fluent 2 2dp loading progress bar renderer.
+//!
+//! Keeps the Win32 message loop 100% responsive during disk I/O, encoding decode, and
+//! Markdown/format parsing by running them on a background worker thread and posting
+//! `WM_APP_FILE_LOADED` back to the main window.
+
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::time::Instant;
+
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PostMessageW, SetTimer, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, WM_APP,
+};
+
+use notezero::core::design_tokens::scale_dp;
+use notezero::core::encoding::{compute_stats, is_dot_log, Encoding, LineEnding, TextStats};
+use notezero::core::file_watch::FileStamp;
+use notezero::core::load_progress::{LoadBarFrame, LoadBarState};
+use notezero::core::reader::{detect_format, extract_outline, DocFormat, Document, OutlineEntry};
+use notezero::core::settings::ReaderMode;
+use notezero::core::undo::UndoStack;
+
+use crate::win32::dialogs::format_local_timestamp;
+use crate::win32::large_file::{
+    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
+};
+use crate::win32::theme::Palette;
+
+/// Custom Win32 message posted by the background loader thread when a file finishes reading.
+pub(crate) const WM_APP_FILE_LOADED: u32 = WM_APP + 42;
+/// 60 fps (`16 ms`) animation timer for the Fluent 2 loading/hydration bar.
+pub(crate) const TIMER_LOAD_ANIM: usize = 109;
+const LOAD_ANIM_INTERVAL_MS: u32 = 16;
+
+pub(crate) struct LoadedFileData {
+    pub(crate) path: String,
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) encoding: Encoding,
+    pub(crate) line_ending: LineEnding,
+    pub(crate) stats: TextStats,
+    pub(crate) dirty: bool,
+    pub(crate) format: DocFormat,
+    pub(crate) target_mode: ReaderMode,
+    pub(crate) doc: Option<Document>,
+    pub(crate) outline: Vec<OutlineEntry>,
+    pub(crate) undo: UndoStack,
+    pub(crate) file_stamp: Option<FileStamp>,
+}
+
+pub(crate) struct AsyncLoadResult {
+    pub(crate) id: usize,
+    pub(crate) path: String,
+    pub(crate) outcome: Result<LoadedFileData, String>,
+}
+
+pub(crate) struct AsyncLoadManager {
+    epoch: Instant,
+    next_id: usize,
+    in_flight_id: Option<usize>,
+    in_flight_title: Option<String>,
+    rx: Option<Receiver<AsyncLoadResult>>,
+    pub(crate) bar: LoadBarState,
+    pub(crate) reduced_motion: bool,
+}
+
+impl AsyncLoadManager {
+    pub(crate) fn new() -> Self {
+        Self {
+            epoch: Instant::now(),
+            next_id: 1,
+            in_flight_id: None,
+            in_flight_title: None,
+            rx: None,
+            bar: LoadBarState::new(),
+            reduced_motion: query_reduced_motion(),
+        }
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    pub(crate) fn refresh_reduced_motion(&mut self) {
+        self.reduced_motion = query_reduced_motion();
+    }
+
+    pub(crate) fn loading_label(&self) -> Option<String> {
+        self.in_flight_title
+            .as_ref()
+            .map(|t| format!("Loading {t}..."))
+    }
+
+    /// Spawns a background worker to read, decode, and parse `path` off the UI thread.
+    pub(crate) fn start_open(&mut self, hwnd: HWND, path: String, force_enc: Option<Encoding>) {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let title = Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path)
+            .to_owned();
+        self.in_flight_id = Some(id);
+        self.in_flight_title = Some(title);
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        let now = self.now_ms();
+        self.bar.begin_load(now);
+        arm_timer(hwnd);
+
+        let hwnd_raw = hwnd as usize;
+        let _ = std::thread::Builder::new()
+            .name("nz-file-load".to_owned())
+            .spawn(move || {
+                let outcome = load_file_worker(&path, force_enc);
+                let _ = tx.send(AsyncLoadResult { id, path, outcome });
+                unsafe {
+                    PostMessageW(hwnd_raw as HWND, WM_APP_FILE_LOADED, id, 0);
+                }
+            });
+    }
+
+    /// Consumes the completed background load if its `id` matches the latest in-flight request.
+    pub(crate) fn take_completed(&mut self, msg_id: usize) -> Option<AsyncLoadResult> {
+        let rx = self.rx.as_ref()?;
+        let res = rx.try_recv().ok()?;
+        if self.in_flight_id != Some(msg_id) || res.id != msg_id {
+            return None;
+        }
+        self.in_flight_id = None;
+        self.in_flight_title = None;
+        self.rx = None;
+        Some(res)
+    }
+
+    pub(crate) fn notify_hydration(&mut self, hwnd: HWND, hydrated: usize, total: usize) {
+        let now = self.now_ms();
+        self.bar.set_hydration(hydrated, total, now);
+        if self.bar.is_active() {
+            arm_timer(hwnd);
+        }
+    }
+
+    pub(crate) fn complete_bar(&mut self, hwnd: HWND) {
+        let now = self.now_ms();
+        self.bar.complete(now);
+        if self.bar.is_active() {
+            arm_timer(hwnd);
+        } else {
+            disarm_timer(hwnd);
+        }
+    }
+
+    pub(crate) fn tick_frame(&mut self, hwnd: HWND) -> LoadBarFrame {
+        let now = self.now_ms();
+        let frame = self.bar.tick(now, self.reduced_motion);
+        if !frame.active {
+            disarm_timer(hwnd);
+        }
+        frame
+    }
+
+    pub(crate) fn current_frame(&mut self) -> LoadBarFrame {
+        let now = self.now_ms();
+        self.bar.tick(now, self.reduced_motion)
+    }
+}
+
+fn arm_timer(hwnd: HWND) {
+    if !hwnd.is_null() {
+        unsafe {
+            SetTimer(hwnd, TIMER_LOAD_ANIM, LOAD_ANIM_INTERVAL_MS, None);
+        }
+    }
+}
+
+fn disarm_timer(hwnd: HWND) {
+    if !hwnd.is_null() {
+        unsafe {
+            KillTimer(hwnd, TIMER_LOAD_ANIM);
+        }
+    }
+}
+
+fn query_reduced_motion() -> bool {
+    let mut anim_enabled: i32 = 1;
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut anim_enabled as *mut i32).cast(),
+            0,
+        )
+    };
+    ok != 0 && anim_enabled == 0
+}
+
+fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFileData, String> {
+    let bytes = std::fs::read(path).map_err(|_| format!("Could not open file:\n{path}"))?;
+    let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
+    let mut dirty = false;
+    if is_dot_log(&text) {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format_local_timestamp());
+        text.push('\n');
+        stats = compute_stats(&text);
+        dirty = true;
+    }
+    let title = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+        .to_owned();
+    let format = detect_format(Some(path), &text);
+    let target_mode = initial_view_mode(format, text.len());
+    let (doc, outline) = if target_mode != ReaderMode::Source {
+        let parsed = parse_reader_document(&text, Some(path));
+        let ol = extract_outline(&parsed);
+        (Some(parsed), ol)
+    } else {
+        (None, Vec::new())
+    };
+    let undo = if is_large_file(text.len()) {
+        UndoStack::new_empty()
+    } else {
+        UndoStack::new(text.clone())
+    };
+    let file_stamp = FileStamp::read_from_path(path);
+    Ok(LoadedFileData {
+        path: path.to_owned(),
+        title,
+        text,
+        encoding,
+        line_ending,
+        stats,
+        dirty,
+        format,
+        target_mode,
+        doc,
+        outline,
+        undo,
+        file_stamp,
+    })
+}
+
+/// Paints a crisp 2dp DPI-scaled Fluent 2 accent progress bar along the bottom edge of `host_rect`.
+pub(crate) fn paint_load_bar(
+    hdc: HDC,
+    host_rect: RECT,
+    frame: LoadBarFrame,
+    palette: &Palette,
+    dpi: u32,
+) {
+    if !frame.visible || frame.opacity <= 0.02 {
+        return;
+    }
+    let width = (host_rect.right - host_rect.left).max(1);
+    let bar_h = scale_dp(2, dpi).max(2);
+    let top = (host_rect.bottom - bar_h).max(host_rect.top);
+    let left = host_rect.left + ((width as f32) * frame.start_frac).round() as i32;
+    let right = host_rect.left + ((width as f32) * frame.end_frac).round() as i32;
+    if right <= left {
+        return;
+    }
+    let track_r = RECT {
+        left: host_rect.left,
+        top,
+        right: host_rect.right,
+        bottom: host_rect.bottom,
+    };
+    let fill_r = RECT {
+        left: left.clamp(host_rect.left, host_rect.right),
+        top,
+        right: right.clamp(host_rect.left, host_rect.right),
+        bottom: host_rect.bottom,
+    };
+    let fill_color = if frame.reduced_motion || frame.opacity < 0.55 {
+        palette.text_muted
+    } else {
+        palette.accent
+    };
+    unsafe {
+        let track_brush = CreateSolidBrush(palette.border);
+        FillRect(hdc, &track_r, track_brush);
+        DeleteObject(track_brush);
+
+        let fill_brush = CreateSolidBrush(fill_color);
+        FillRect(hdc, &fill_r, fill_brush);
+        DeleteObject(fill_brush);
+    }
+}

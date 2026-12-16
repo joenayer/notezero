@@ -20,6 +20,7 @@ use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, TabState};
+use crate::win32::async_load::LoadedFileData;
 use crate::win32::dialogs::{
     atomic_write_file, format_local_timestamp, prompt_save_changes, save_file_dialog, show_info,
     SaveChoice,
@@ -43,12 +44,96 @@ impl AppState {
                     DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
                 }
                 let path = from_wide(&buf);
-                self.open_file(&path, None);
+                self.open_file_async(&path, None);
             }
         }
         unsafe {
             DragFinish(hdrop);
         }
+    }
+
+    /// Starts non-blocking background file load + delayed Fluent 2 loading bar.
+    pub(crate) fn open_file_async(&mut self, path: &str, force_enc: Option<Encoding>) {
+        self.loader
+            .start_open(self.hwnd, path.to_owned(), force_enc);
+        self.invalidate();
+    }
+
+    /// Completes an off-UI-thread file open posted via `WM_APP_FILE_LOADED`.
+    pub(crate) fn handle_async_file_loaded(&mut self, load_id: usize) {
+        let Some(res) = self.loader.take_completed(load_id) else {
+            return;
+        };
+        match res.outcome {
+            Ok(data) => {
+                let total_bytes = data.text.len();
+                self.install_loaded_file(data);
+                if self.tab().editor_hydrated_bytes < total_bytes {
+                    self.loader.notify_hydration(
+                        self.hwnd,
+                        self.tab().editor_hydrated_bytes,
+                        total_bytes,
+                    );
+                } else {
+                    self.loader.complete_bar(self.hwnd);
+                }
+            }
+            Err(err_msg) => {
+                self.loader.bar.cancel();
+                self.invalidate();
+                show_info(self.hwnd, "NoteZero", &err_msg);
+                let _ = res.path;
+            }
+        }
+    }
+
+    fn install_loaded_file(&mut self, data: LoadedFileData) {
+        let path = data.path;
+        let target_mode = data.target_mode;
+        let new_tab = TabState {
+            path: Some(path.clone()),
+            title: data.title,
+            text: data.text,
+            encoding: data.encoding,
+            line_ending: data.line_ending,
+            dirty: data.dirty,
+            editor_dirty: false,
+            editor_hydrated_bytes: 0,
+            undo: data.undo,
+            format: data.format,
+            doc: data.doc,
+            doc_gen: 1,
+            outline: data.outline,
+            stats: data.stats,
+            reader: ReaderViewState::default(),
+            file_stamp: data.file_stamp,
+            conflict_notified_stamp: None,
+            missing_notified: false,
+            follow_tail: false,
+            read_only: false,
+            cursor_byte: 0,
+            cursor_line: 1,
+            cursor_col: 1,
+        };
+        let reuse = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && !self.tabs[0].dirty
+            && self.tabs[0].text.is_empty();
+        if reuse {
+            self.tabs[0] = new_tab;
+            self.active = 0;
+        } else {
+            self.sync_from_editor();
+            self.tabs.push(new_tab);
+            self.active = self.tabs.len() - 1;
+        }
+        self.settings.reader_mode = target_mode;
+        self.settings.add_recent(&path);
+        self.parity.sync_guard.reset();
+        self.session_dirty = true;
+        self.load_active_tab_into_editor();
+        self.layout_children();
+        self.invalidate();
     }
 
     pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) -> bool {
