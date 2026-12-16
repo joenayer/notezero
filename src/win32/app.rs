@@ -34,6 +34,7 @@ use notezero::core::undo::UndoStack;
 
 use crate::win32::agent_ui::ClosedTab;
 use crate::win32::app_events::wnd_proc;
+use crate::win32::async_load::AsyncLoadManager;
 use crate::win32::command_bar::CommandBarState;
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
 use crate::win32::dialogs::{create_tooltip_window, load_settings, update_tooltip_text};
@@ -171,6 +172,7 @@ pub(crate) struct AppState {
     pub(crate) split_dragging: bool,
     pub(crate) parity: ParityState,
     pub(crate) closed_tabs: Vec<ClosedTab>,
+    pub(crate) loader: AsyncLoadManager,
 }
 
 impl AppState {
@@ -536,6 +538,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         split_dragging: false,
         parity: ParityState::default(),
         closed_tabs: Vec::new(),
+        loader: AsyncLoadManager::new(),
     });
     if opts.files.iter().any(|p| {
         std::fs::metadata(p)
@@ -551,13 +554,14 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         if !opts.benchmark_exit {
             restore_session_tabs(&mut state);
         }
-    } else {
+    } else if opts.benchmark_exit {
         for path in &opts.files {
             state.open_file(path, opts.force_encoding);
         }
+    } else {
+        state.load_active_tab_into_editor();
     }
     state.layout_children();
-
     let state_ptr = Box::into_raw(state);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
@@ -568,11 +572,14 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
     }
-
-    if opts.benchmark_exit {
-        unsafe {
-            PostQuitMessage(0);
+    if !opts.benchmark_exit {
+        let state = unsafe { &mut *state_ptr };
+        for path in &opts.files {
+            state.open_file_async(path, opts.force_encoding);
         }
+    }
+    if opts.benchmark_exit {
+        unsafe { PostQuitMessage(0) };
     }
 
     let haccel = build_accelerators();

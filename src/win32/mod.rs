@@ -6,6 +6,7 @@ pub mod app_events;
 pub mod app_layout;
 pub mod app_paint;
 pub mod app_pointer;
+pub mod async_load;
 pub mod command_bar;
 pub mod commands;
 pub mod commands_file;

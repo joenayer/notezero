@@ -477,7 +477,7 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
                 }
             }
             PaletteAction::OpenRecent(path) => {
-                app.open_file(&path, None);
+                app.open_file_async(&path, None);
             }
         }
     }

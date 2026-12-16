@@ -12,6 +12,7 @@ use notezero::core::reader::DocFormat;
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::AppState;
+use crate::win32::async_load::paint_load_bar;
 use crate::win32::command_bar::paint_command_bar;
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::large_file::is_large_file;
@@ -62,6 +63,10 @@ impl AppState {
             &self.ui_fonts,
             &metrics,
         );
+        let load_frame = self.loader.current_frame();
+        if load_frame.visible {
+            paint_load_bar(hdc, cmd_r, load_frame, &self.palette, self.dpi);
+        }
 
         if self.find_bar.visible {
             let fb_top = cmd_r.bottom;
@@ -171,7 +176,15 @@ impl AppState {
         }
 
         if let Some(sb_r) = self.status_bar_rect() {
+            let loading_notice = self.loader.loading_label();
             let tab = self.tab();
+            let notice = if let Some(ref lbl) = loading_notice {
+                Some((lbl.as_str(), false))
+            } else {
+                self.status_notice
+                    .as_ref()
+                    .map(|n| (n.text.as_str(), n.warning))
+            };
             let info = StatusInfo {
                 line: tab.cursor_line,
                 col: tab.cursor_col,
@@ -183,10 +196,7 @@ impl AppState {
                 auto_save: self.settings.auto_save,
                 follow_tail: tab.follow_tail,
                 read_only: tab.read_only,
-                notice: self
-                    .status_notice
-                    .as_ref()
-                    .map(|n| (n.text.as_str(), n.warning)),
+                notice,
             };
             paint_status_bar(hdc, sb_r, &self.palette, &self.ui_fonts, &metrics, &info);
         }
