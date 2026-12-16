@@ -1,0 +1,325 @@
+//! Zero-dependency dynamic FFI loader for GTK 3 (`libgtk-3.so.0`) on Linux (X11 & Wayland).
+//!
+//! Uses POSIX `dlopen`/`dlsym` so NoteZero compiles with zero extra Rust crates and zero
+//! `libgtk-3-dev` build dependencies while delivering a native Linux desktop GUI.
+
+use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void, CStr, CString};
+
+pub type GPointer = *mut c_void;
+pub type GtkWidget = *mut c_void;
+pub type GtkTextBuffer = *mut c_void;
+pub type GCallback = extern "C" fn();
+
+pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
+pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
+pub const GTK_ORIENTATION_VERTICAL: c_int = 1;
+pub const GTK_WRAP_WORD: c_int = 2;
+pub const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: c_uint = 600;
+pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
+pub const GTK_FILE_CHOOSER_ACTION_SAVE: c_int = 1;
+pub const GTK_RESPONSE_ACCEPT: c_int = -3;
+pub const GTK_RESPONSE_CANCEL: c_int = -6;
+
+const RTLD_LAZY: c_int = 1;
+const RTLD_LOCAL: c_int = 0;
+
+#[repr(C)]
+pub struct GtkTextIter {
+    _opaque: [u8; 80],
+}
+
+impl GtkTextIter {
+    pub fn zeroed() -> Self {
+        Self { _opaque: [0u8; 80] }
+    }
+}
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+unsafe fn load_sym<T>(handle: *mut c_void, name: &[u8]) -> Option<T> {
+    let ptr = dlsym(handle, name.as_ptr().cast());
+    if ptr.is_null() {
+        return None;
+    }
+    Some(std::mem::transmute_copy(&ptr))
+}
+
+pub struct GtkLib {
+    pub gtk_init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char) -> c_int,
+    pub gtk_main: unsafe extern "C" fn(),
+    pub gtk_main_quit: unsafe extern "C" fn(),
+    pub gtk_window_new: unsafe extern "C" fn(c_int) -> GtkWidget,
+    pub gtk_window_set_title: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_window_set_default_size: unsafe extern "C" fn(GtkWidget, c_int, c_int),
+    pub gtk_window_set_titlebar: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_window_present: unsafe extern "C" fn(GtkWidget),
+    pub gtk_header_bar_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_header_bar_set_title: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_header_bar_set_subtitle: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_header_bar_set_show_close_button: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_header_bar_pack_start: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_header_bar_pack_end: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_box_new: unsafe extern "C" fn(c_int, c_int) -> GtkWidget,
+    pub gtk_box_pack_start: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int, c_uint),
+    pub gtk_box_pack_end: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int, c_uint),
+    pub gtk_container_add: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_widget_show_all: unsafe extern "C" fn(GtkWidget),
+    pub gtk_widget_set_visible: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_widget_destroy: unsafe extern "C" fn(GtkWidget),
+    pub gtk_widget_set_tooltip_text: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_widget_set_size_request: unsafe extern "C" fn(GtkWidget, c_int, c_int),
+    pub gtk_button_new_with_label: unsafe extern "C" fn(*const c_char) -> GtkWidget,
+    pub gtk_button_set_label: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_notebook_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_notebook_append_page: unsafe extern "C" fn(GtkWidget, GtkWidget, GtkWidget) -> c_int,
+    pub gtk_notebook_get_current_page: unsafe extern "C" fn(GtkWidget) -> c_int,
+    pub gtk_notebook_set_current_page: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_notebook_set_tab_label_text: unsafe extern "C" fn(GtkWidget, GtkWidget, *const c_char),
+    pub gtk_notebook_set_scrollable: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_notebook_remove_page: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_paned_new: unsafe extern "C" fn(c_int) -> GtkWidget,
+    pub gtk_paned_pack1: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int),
+    pub gtk_paned_pack2: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int),
+    pub gtk_paned_set_position: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_scrolled_window_new: unsafe extern "C" fn(GPointer, GPointer) -> GtkWidget,
+    pub gtk_text_view_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_text_view_get_buffer: unsafe extern "C" fn(GtkWidget) -> GtkTextBuffer,
+    pub gtk_text_view_set_editable: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_wrap_mode: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_monospace: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_left_margin: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_right_margin: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_top_margin: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_view_set_bottom_margin: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_text_buffer_set_text: unsafe extern "C" fn(GtkTextBuffer, *const c_char, c_int),
+    pub gtk_text_buffer_get_start_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
+    pub gtk_text_buffer_get_end_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
+    pub gtk_text_buffer_get_text: unsafe extern "C" fn(
+        GtkTextBuffer,
+        *const GtkTextIter,
+        *const GtkTextIter,
+        c_int,
+    ) -> *mut c_char,
+    pub gtk_label_new: unsafe extern "C" fn(*const c_char) -> GtkWidget,
+    pub gtk_label_set_text: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_label_set_xalign: unsafe extern "C" fn(GtkWidget, f32),
+    pub gtk_entry_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_entry_get_text: unsafe extern "C" fn(GtkWidget) -> *const c_char,
+    pub gtk_entry_set_placeholder_text: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_file_chooser_dialog_new: unsafe extern "C" fn(
+        *const c_char,
+        GtkWidget,
+        c_int,
+        *const c_char,
+        c_int,
+        *const c_char,
+        c_int,
+        *const c_char,
+    ) -> GtkWidget,
+    pub gtk_dialog_run: unsafe extern "C" fn(GtkWidget) -> c_int,
+    pub gtk_file_chooser_get_filename: unsafe extern "C" fn(GtkWidget) -> *mut c_char,
+    pub gtk_css_provider_new: unsafe extern "C" fn() -> GPointer,
+    pub gtk_css_provider_load_from_data:
+        unsafe extern "C" fn(GPointer, *const c_char, isize, *mut GPointer) -> c_int,
+    pub gtk_style_context_add_provider_for_screen: unsafe extern "C" fn(GPointer, GPointer, c_uint),
+    pub gdk_screen_get_default: unsafe extern "C" fn() -> GPointer,
+    pub g_signal_connect_data: unsafe extern "C" fn(
+        GPointer,
+        *const c_char,
+        GCallback,
+        GPointer,
+        GPointer,
+        c_int,
+    ) -> c_ulong,
+    pub g_free: unsafe extern "C" fn(GPointer),
+    pub g_timeout_add:
+        unsafe extern "C" fn(c_uint, unsafe extern "C" fn(GPointer) -> c_int, GPointer) -> c_uint,
+}
+
+impl GtkLib {
+    pub fn load() -> Result<Self, String> {
+        let lib_name = CString::new("libgtk-3.so.0").map_err(|e| e.to_string())?;
+        let handle = unsafe { dlopen(lib_name.as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
+        if handle.is_null() {
+            return Err("libgtk-3.so.0 not found; install GTK 3 (e.g. libgtk-3-0)".to_owned());
+        }
+        unsafe {
+            Ok(Self {
+                gtk_init_check: load_sym(handle, b"gtk_init_check\0").ok_or("gtk_init_check")?,
+                gtk_main: load_sym(handle, b"gtk_main\0").ok_or("gtk_main")?,
+                gtk_main_quit: load_sym(handle, b"gtk_main_quit\0").ok_or("gtk_main_quit")?,
+                gtk_window_new: load_sym(handle, b"gtk_window_new\0").ok_or("gtk_window_new")?,
+                gtk_window_set_title: load_sym(handle, b"gtk_window_set_title\0")
+                    .ok_or("gtk_window_set_title")?,
+                gtk_window_set_default_size: load_sym(handle, b"gtk_window_set_default_size\0")
+                    .ok_or("gtk_window_set_default_size")?,
+                gtk_window_set_titlebar: load_sym(handle, b"gtk_window_set_titlebar\0")
+                    .ok_or("gtk_window_set_titlebar")?,
+                gtk_window_present: load_sym(handle, b"gtk_window_present\0")
+                    .ok_or("gtk_window_present")?,
+                gtk_header_bar_new: load_sym(handle, b"gtk_header_bar_new\0")
+                    .ok_or("gtk_header_bar_new")?,
+                gtk_header_bar_set_title: load_sym(handle, b"gtk_header_bar_set_title\0")
+                    .ok_or("gtk_header_bar_set_title")?,
+                gtk_header_bar_set_subtitle: load_sym(handle, b"gtk_header_bar_set_subtitle\0")
+                    .ok_or("gtk_header_bar_set_subtitle")?,
+                gtk_header_bar_set_show_close_button: load_sym(
+                    handle,
+                    b"gtk_header_bar_set_show_close_button\0",
+                )
+                .ok_or("gtk_header_bar_set_show_close_button")?,
+                gtk_header_bar_pack_start: load_sym(handle, b"gtk_header_bar_pack_start\0")
+                    .ok_or("gtk_header_bar_pack_start")?,
+                gtk_header_bar_pack_end: load_sym(handle, b"gtk_header_bar_pack_end\0")
+                    .ok_or("gtk_header_bar_pack_end")?,
+                gtk_box_new: load_sym(handle, b"gtk_box_new\0").ok_or("gtk_box_new")?,
+                gtk_box_pack_start: load_sym(handle, b"gtk_box_pack_start\0")
+                    .ok_or("gtk_box_pack_start")?,
+                gtk_box_pack_end: load_sym(handle, b"gtk_box_pack_end\0")
+                    .ok_or("gtk_box_pack_end")?,
+                gtk_container_add: load_sym(handle, b"gtk_container_add\0")
+                    .ok_or("gtk_container_add")?,
+                gtk_widget_show_all: load_sym(handle, b"gtk_widget_show_all\0")
+                    .ok_or("gtk_widget_show_all")?,
+                gtk_widget_set_visible: load_sym(handle, b"gtk_widget_set_visible\0")
+                    .ok_or("gtk_widget_set_visible")?,
+                gtk_widget_destroy: load_sym(handle, b"gtk_widget_destroy\0")
+                    .ok_or("gtk_widget_destroy")?,
+                gtk_widget_set_tooltip_text: load_sym(handle, b"gtk_widget_set_tooltip_text\0")
+                    .ok_or("gtk_widget_set_tooltip_text")?,
+                gtk_widget_set_size_request: load_sym(handle, b"gtk_widget_set_size_request\0")
+                    .ok_or("gtk_widget_set_size_request")?,
+                gtk_button_new_with_label: load_sym(handle, b"gtk_button_new_with_label\0")
+                    .ok_or("gtk_button_new_with_label")?,
+                gtk_button_set_label: load_sym(handle, b"gtk_button_set_label\0")
+                    .ok_or("gtk_button_set_label")?,
+                gtk_notebook_new: load_sym(handle, b"gtk_notebook_new\0")
+                    .ok_or("gtk_notebook_new")?,
+                gtk_notebook_append_page: load_sym(handle, b"gtk_notebook_append_page\0")
+                    .ok_or("gtk_notebook_append_page")?,
+                gtk_notebook_get_current_page: load_sym(handle, b"gtk_notebook_get_current_page\0")
+                    .ok_or("gtk_notebook_get_current_page")?,
+                gtk_notebook_set_current_page: load_sym(handle, b"gtk_notebook_set_current_page\0")
+                    .ok_or("gtk_notebook_set_current_page")?,
+                gtk_notebook_set_tab_label_text: load_sym(
+                    handle,
+                    b"gtk_notebook_set_tab_label_text\0",
+                )
+                .ok_or("gtk_notebook_set_tab_label_text")?,
+                gtk_notebook_set_scrollable: load_sym(handle, b"gtk_notebook_set_scrollable\0")
+                    .ok_or("gtk_notebook_set_scrollable")?,
+                gtk_notebook_remove_page: load_sym(handle, b"gtk_notebook_remove_page\0")
+                    .ok_or("gtk_notebook_remove_page")?,
+                gtk_paned_new: load_sym(handle, b"gtk_paned_new\0").ok_or("gtk_paned_new")?,
+                gtk_paned_pack1: load_sym(handle, b"gtk_paned_pack1\0").ok_or("gtk_paned_pack1")?,
+                gtk_paned_pack2: load_sym(handle, b"gtk_paned_pack2\0").ok_or("gtk_paned_pack2")?,
+                gtk_paned_set_position: load_sym(handle, b"gtk_paned_set_position\0")
+                    .ok_or("gtk_paned_set_position")?,
+                gtk_scrolled_window_new: load_sym(handle, b"gtk_scrolled_window_new\0")
+                    .ok_or("gtk_scrolled_window_new")?,
+                gtk_text_view_new: load_sym(handle, b"gtk_text_view_new\0")
+                    .ok_or("gtk_text_view_new")?,
+                gtk_text_view_get_buffer: load_sym(handle, b"gtk_text_view_get_buffer\0")
+                    .ok_or("gtk_text_view_get_buffer")?,
+                gtk_text_view_set_editable: load_sym(handle, b"gtk_text_view_set_editable\0")
+                    .ok_or("gtk_text_view_set_editable")?,
+                gtk_text_view_set_wrap_mode: load_sym(handle, b"gtk_text_view_set_wrap_mode\0")
+                    .ok_or("gtk_text_view_set_wrap_mode")?,
+                gtk_text_view_set_monospace: load_sym(handle, b"gtk_text_view_set_monospace\0")
+                    .ok_or("gtk_text_view_set_monospace")?,
+                gtk_text_view_set_left_margin: load_sym(handle, b"gtk_text_view_set_left_margin\0")
+                    .ok_or("gtk_text_view_set_left_margin")?,
+                gtk_text_view_set_right_margin: load_sym(
+                    handle,
+                    b"gtk_text_view_set_right_margin\0",
+                )
+                .ok_or("gtk_text_view_set_right_margin")?,
+                gtk_text_view_set_top_margin: load_sym(handle, b"gtk_text_view_set_top_margin\0")
+                    .ok_or("gtk_text_view_set_top_margin")?,
+                gtk_text_view_set_bottom_margin: load_sym(
+                    handle,
+                    b"gtk_text_view_set_bottom_margin\0",
+                )
+                .ok_or("gtk_text_view_set_bottom_margin")?,
+                gtk_text_buffer_set_text: load_sym(handle, b"gtk_text_buffer_set_text\0")
+                    .ok_or("gtk_text_buffer_set_text")?,
+                gtk_text_buffer_get_start_iter: load_sym(
+                    handle,
+                    b"gtk_text_buffer_get_start_iter\0",
+                )
+                .ok_or("gtk_text_buffer_get_start_iter")?,
+                gtk_text_buffer_get_end_iter: load_sym(handle, b"gtk_text_buffer_get_end_iter\0")
+                    .ok_or("gtk_text_buffer_get_end_iter")?,
+                gtk_text_buffer_get_text: load_sym(handle, b"gtk_text_buffer_get_text\0")
+                    .ok_or("gtk_text_buffer_get_text")?,
+                gtk_label_new: load_sym(handle, b"gtk_label_new\0").ok_or("gtk_label_new")?,
+                gtk_label_set_text: load_sym(handle, b"gtk_label_set_text\0")
+                    .ok_or("gtk_label_set_text")?,
+                gtk_label_set_xalign: load_sym(handle, b"gtk_label_set_xalign\0")
+                    .ok_or("gtk_label_set_xalign")?,
+                gtk_entry_new: load_sym(handle, b"gtk_entry_new\0").ok_or("gtk_entry_new")?,
+                gtk_entry_get_text: load_sym(handle, b"gtk_entry_get_text\0")
+                    .ok_or("gtk_entry_get_text")?,
+                gtk_entry_set_placeholder_text: load_sym(
+                    handle,
+                    b"gtk_entry_set_placeholder_text\0",
+                )
+                .ok_or("gtk_entry_set_placeholder_text")?,
+                gtk_file_chooser_dialog_new: load_sym(handle, b"gtk_file_chooser_dialog_new\0")
+                    .ok_or("gtk_file_chooser_dialog_new")?,
+                gtk_dialog_run: load_sym(handle, b"gtk_dialog_run\0").ok_or("gtk_dialog_run")?,
+                gtk_file_chooser_get_filename: load_sym(handle, b"gtk_file_chooser_get_filename\0")
+                    .ok_or("gtk_file_chooser_get_filename")?,
+                gtk_css_provider_new: load_sym(handle, b"gtk_css_provider_new\0")
+                    .ok_or("gtk_css_provider_new")?,
+                gtk_css_provider_load_from_data: load_sym(
+                    handle,
+                    b"gtk_css_provider_load_from_data\0",
+                )
+                .ok_or("gtk_css_provider_load_from_data")?,
+                gtk_style_context_add_provider_for_screen: load_sym(
+                    handle,
+                    b"gtk_style_context_add_provider_for_screen\0",
+                )
+                .ok_or("gtk_style_context_add_provider_for_screen")?,
+                gdk_screen_get_default: load_sym(handle, b"gdk_screen_get_default\0")
+                    .ok_or("gdk_screen_get_default")?,
+                g_signal_connect_data: load_sym(handle, b"g_signal_connect_data\0")
+                    .ok_or("g_signal_connect_data")?,
+                g_free: load_sym(handle, b"g_free\0").ok_or("g_free")?,
+                g_timeout_add: load_sym(handle, b"g_timeout_add\0").ok_or("g_timeout_add")?,
+            })
+        }
+    }
+
+    pub unsafe fn connect(&self, instance: GPointer, signal: &str, cb: GCallback, data: GPointer) {
+        if let Ok(sig) = CString::new(signal) {
+            (self.g_signal_connect_data)(instance, sig.as_ptr(), cb, data, std::ptr::null_mut(), 0);
+        }
+    }
+
+    pub unsafe fn read_buffer(&self, buf: GtkTextBuffer) -> String {
+        let mut start = GtkTextIter::zeroed();
+        let mut end = GtkTextIter::zeroed();
+        (self.gtk_text_buffer_get_start_iter)(buf, &mut start);
+        (self.gtk_text_buffer_get_end_iter)(buf, &mut end);
+        let raw = (self.gtk_text_buffer_get_text)(buf, &start, &end, 1);
+        if raw.is_null() {
+            return String::new();
+        }
+        let s = CStr::from_ptr(raw).to_string_lossy().into_owned();
+        (self.g_free)(raw.cast());
+        s
+    }
+
+    pub unsafe fn write_buffer(&self, buf: GtkTextBuffer, text: &str) {
+        (self.gtk_text_buffer_set_text)(buf, text.as_ptr().cast(), text.len() as c_int);
+    }
+}
+
+pub fn cstr(s: &str) -> CString {
+    CString::new(s).unwrap_or_else(|_| CString::new("").unwrap_or_default())
+}

@@ -267,7 +267,7 @@ impl AppState {
             IDM_FILE_NEW_TAB => self.new_tab(),
             IDM_FILE_NEW_WINDOW => {
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).spawn();
+                    let _ = std::process::Command::new(exe).arg("--new-window").spawn();
                 }
             }
             IDM_FILE_OPEN => {

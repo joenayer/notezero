@@ -1,6 +1,8 @@
-//! NoteZero entry point: native Win32 GUI on Windows + cross-platform CLI (`--version`, `--help`, `--export-html`).
+//! NoteZero entry point: native Win32 GUI on Windows, native GTK 3 GUI on Linux, + cross-platform CLI.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod win32;
 
@@ -58,6 +60,8 @@ fn main() -> ExitCode {
                     force_encoding: gui_args.force_encoding,
                     benchmark_exit: gui_args.benchmark_exit,
                     theme_override: gui_args.theme_override,
+                    new_window: gui_args.new_window,
+                    portable: gui_args.portable,
                 };
                 if win32::run(opts) == 0 {
                     ExitCode::SUCCESS
@@ -65,7 +69,15 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            {
+                if linux::run(gui_args) == 0 {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 let _ = gui_args;
                 eprintln!("{}", help_text());

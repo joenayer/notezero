@@ -3,11 +3,11 @@
 [![CI](https://github.com/joenayer/notezero/actions/workflows/ci.yml/badge.svg)](https://github.com/joenayer/notezero/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/joenayer/notezero?include_prereleases&label=release)](https://github.com/joenayer/notezero/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0067C0.svg)](LICENSE)
-[![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4.svg)](#build-from-source)
+[![Platform: Windows & Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0078D4.svg)](#build-from-source)
 
-**A sub-1 MiB native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
+**A sub-1 MiB native Windows 10/11 & Linux Notepad replacement and universal file reader — written in Rust (Win32 + GTK 3) with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero `v1.7.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
+NoteZero `v1.7.0` ships as a single standalone **sub-1 MiB** native executable on both **Windows x64 (`989.0 KiB`)** and **Linux x64 (`763.4 KiB`, zero-crate GTK 3 on X11 & Wayland)**. Opening multiple files from Explorer or the shell automatically forwards them into tabs in **one single process** (`2.8 MB` Private Memory for 5 open files vs. `40.5 MB` for Windows 11 Notepad — or pass `--new-window` / `-n` for separate windows). It pairs native startup speed and low memory overhead with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Portable Mode** (`--portable` or `portable.txt`), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
 
 ## Verified Windows 11 Benchmarks (`v1.0.0` Baseline on Drive D)
 
@@ -15,12 +15,13 @@ Measured live on Windows 11 x64 (`144 DPI / 150%` scale, local SSD, stripped `x8
 
 | Metric | NoteZero `v1.0.0` (Measured) | Notes |
 | --- | --- | --- |
-| Standalone binary size | **984.5 KiB** (`1,008,128 B`, `< 1 MiB`) | Single `.exe`, 0 WebView2 / Electron runtime |
+| Standalone binary size | **989.0 KiB** Win64 (`1,012,736 B`) / **763.4 KiB** Linux x64 (`781,728 B`) | Single native binary, 0 WebView2 / Electron runtime |
+| Single-instance 5-file RAM (Windows 11) | **1 process, 2.8 MB** Private (`15.41 MB` WS) | vs. Windows 11 Notepad **40.5 MB** (`39.4 MB` + `1.1 MB` COM Surrogate) |
 | Empty startup (`--benchmark-exit`, 5 runs) | **115.5 ms** min / **159.5 ms** avg | Cold-launched native Win32 process |
 | 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
 | 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
 | Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
-| Core safety & test suite (`v1.7.0`) | **134/134** tests, **22/22** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
+| Core safety & test suite (`v1.7.0`) | **135/135** tests, **22/22** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
@@ -60,7 +61,10 @@ See [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) for the complete format matri
 Installs `notezero.exe`, adds **"Open with NoteZero"** to the Windows 11 right-click menu, and registers NoteZero in **"Open with"** for all **19 supported file types** strictly under `HKCU:\Software\Classes` (zero UAC prompt, defaulting to `D:\notezero\notezero.exe`):
 
 ```powershell
-# Full one-click install (binary + Explorer integration, optional -CreateStartMenuShortcut)
+# One-line SHA-256 verified Windows install from GitHub Releases (optional -InstallDir "D:\notezero" -Portable)
+irm https://raw.githubusercontent.com/joenayer/notezero/main/scripts/install.ps1 | iex
+
+# Full local install (binary + Explorer integration, optional -CreateStartMenuShortcut)
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\install_notezero.ps1 -SourceExe .\notezero.exe
 
 # Or register Explorer context menu only (add -WhatIf for a dry run)
@@ -112,12 +116,14 @@ See [`SECURITY.md`](SECURITY.md) for vulnerability reporting instructions.
 # Export any supported document to XSS-safe standalone HTML5 (Linux or Windows)
 notezero --export-html fixtures/demo.md demo.html --dark
 
-# Windows GUI launch flags
-notezero.exe Q1-Plan.md notes.json
-notezero.exe --theme paper Q1-Plan.md
-notezero.exe /A legacy_ansi.txt
-notezero.exe /W unicode_utf16.txt
-notezero.exe --benchmark-exit
+# GUI launch flags (Windows 10/11 & Linux GTK 3)
+notezero Q1-Plan.md notes.json         # Opens in tabs inside the single running instance
+notezero --new-window Q1-Plan.md       # Explicitly open a separate window (-n)
+notezero --portable Q1-Plan.md         # Zero-registry portable mode (or place portable.txt beside binary)
+notezero --theme paper Q1-Plan.md
+notezero /A legacy_ansi.txt
+notezero /W unicode_utf16.txt
+notezero --benchmark-exit
 ```
 
 ## Build from Source

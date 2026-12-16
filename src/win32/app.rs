@@ -37,7 +37,9 @@ use crate::win32::app_events::wnd_proc;
 use crate::win32::async_load::AsyncLoadManager;
 use crate::win32::command_bar::CommandBarState;
 use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
-use crate::win32::dialogs::{create_tooltip_window, load_settings, update_tooltip_text};
+use crate::win32::dialogs::{
+    create_tooltip_window, load_settings, set_portable_mode, update_tooltip_text,
+};
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
 use crate::win32::large_file::{
@@ -51,6 +53,7 @@ use crate::win32::parity_features::{
 };
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::session_io::restore_session_tabs;
+use crate::win32::single_instance::{try_forward_to_existing, MAIN_WINDOW_CLASS};
 use crate::win32::tab_bar::TabBarState;
 use crate::win32::theme::{
     apply_control_theme, apply_dark_titlebar, enable_dark_mode_menus, Palette, ReaderFonts, UiFonts,
@@ -406,11 +409,15 @@ impl AppState {
 }
 
 pub fn run_app(opts: LaunchOptions) -> i32 {
+    if !opts.new_window && !opts.benchmark_exit && try_forward_to_existing(&opts.files) {
+        return 0;
+    }
+    set_portable_mode(opts.portable);
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
-    let class_name = to_wide("NoteZeroMainWindow");
+    let class_name = to_wide(MAIN_WINDOW_CLASS);
     let h_icon = unsafe {
         LoadImageW(
             hinst,

@@ -7,13 +7,15 @@ use crate::core::design_tokens::SemanticPalette;
 use crate::core::encoding::Encoding;
 use crate::core::settings::ThemeMode;
 
-/// Parsed GUI launch options passed to the native Win32 shell.
+/// Parsed GUI launch options passed to the native GUI shell (Windows or Linux).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GuiLaunchArgs {
     pub files: Vec<String>,
     pub force_encoding: Option<Encoding>,
     pub benchmark_exit: bool,
     pub theme_override: Option<ThemeMode>,
+    pub new_window: bool,
+    pub portable: bool,
 }
 
 /// Top-level CLI command resolved from `std::env::args().skip(1)`.
@@ -38,7 +40,7 @@ pub fn version_line() -> String {
 /// Formats concise `--help` usage covering both native Windows GUI and headless CLI modes.
 pub fn help_text() -> String {
     format!(
-        "{ver} — Native Windows 11 Notepad & 19-Format Universal File Reader\n\
+        "{ver} — Native Windows 11 & Linux Notepad + 19-Format Universal File Reader\n\
          \n\
          USAGE:\n\
            notezero [OPTIONS] [FILES...]\n\
@@ -47,6 +49,8 @@ pub fn help_text() -> String {
          OPTIONS:\n\
            -V, --version                 Print version and exit\n\
            -h, --help, /?                Print this help message and exit\n\
+           -n, --new-window              Open a separate window instead of reusing the running instance\n\
+           --portable                    Store settings & session next to the executable (zero registry)\n\
            --export-html <IN> <OUT>      Export any supported file to standalone offline HTML5\n\
            --dark                        Use Dark Mica palette with --export-html\n\
            --theme <system|light|dark|paper>\n\
@@ -142,6 +146,10 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             opts.force_encoding = Some(Encoding::Utf16Le);
         } else if arg == "--benchmark-exit" {
             opts.benchmark_exit = true;
+        } else if arg == "--new-window" || arg == "-n" {
+            opts.new_window = true;
+        } else if arg == "--portable" {
+            opts.portable = true;
         } else if arg == "--theme" {
             let Some(val) = args.get(i + 1) else {
                 return CliCommand::Error("Missing value for --theme".to_string());
@@ -157,4 +165,35 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
     }
 
     CliCommand::LaunchGui(opts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_new_window_and_portable_flags() {
+        let args: Vec<String> = vec![
+            "--new-window".into(),
+            "--portable".into(),
+            "notes.md".into(),
+        ];
+        match parse_cli_args(&args) {
+            CliCommand::LaunchGui(g) => {
+                assert!(g.new_window);
+                assert!(g.portable);
+                assert_eq!(g.files, vec!["notes.md"]);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let short: Vec<String> = vec!["-n".into(), "a.txt".into()];
+        match parse_cli_args(&short) {
+            CliCommand::LaunchGui(g) => {
+                assert!(g.new_window);
+                assert!(!g.portable);
+                assert_eq!(g.files, vec!["a.txt"]);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 }

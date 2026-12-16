@@ -16,11 +16,11 @@ use windows_sys::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
     KillTimer, PostQuitMessage, SendMessageW, SetWindowLongPtrW, GWLP_USERDATA, MINMAXINFO,
-    SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETREDRAW, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
+    SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_COPYDATA,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETREDRAW,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -40,6 +40,7 @@ use crate::win32::parity_features::{
     sync_reader_to_editor, TIMER_AUTO_SAVE, TIMER_RECOVERY,
 };
 use crate::win32::session_io::save_session_journal;
+use crate::win32::single_instance::decode_copydata_files;
 use crate::win32::tab_bar::visible_tab_slots;
 
 pub(crate) unsafe extern "system" fn wnd_proc(
@@ -276,6 +277,16 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_DROPFILES => {
             state.handle_drop_files(wparam as HDROP);
             0
+        }
+        WM_COPYDATA => {
+            if let Some(paths) = decode_copydata_files(lparam) {
+                for path in paths {
+                    state.open_file_async(&path, None);
+                }
+                1
+            } else {
+                0
+            }
         }
         WM_TIMER => {
             if wparam == TIMER_FILE_WATCH {
