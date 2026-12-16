@@ -52,7 +52,9 @@ make verify
 13. **Win32 command ID wiring**: every `IDM_*` constant defined in `src/win32/mod.rs` must be dispatched in `src/win32/commands.rs`.
 14. **Temp-file TOCTOU safety**: zero predictable static temp filenames (`.notezero.tmp`, `notezero_print.html`) in `src/`; use unique `create_new(true)` temp files.
 15. **Go To Line dialog wiring**: `IDM_EDIT_GOTO` in `src/win32/commands.rs` must delegate to `show_goto_line_dialog(self)` (never a placeholder stub).
-16. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
+16. **Zero `.unwrap()`/`.expect()` across all `src/`**: zero `.unwrap()` or `.expect()` calls in any `src/` production code (outside `#[cfg(test)]`), including `src/win32/`.
+17. **Win32 `GlobalAlloc` leak guard**: any `src/win32/` file calling `GlobalAlloc(` must also include `GlobalFree(` error-path cleanup.
+18. **Zero warnings & clean cross-compile**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings`, and `cargo build --release --target x86_64-pc-windows-gnu` must all pass.
 
 ## Workflow Hygiene
 

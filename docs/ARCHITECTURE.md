@@ -27,6 +27,9 @@ All business logic, document parsing, encoding, security validation, and design 
 
 `src/win32/` owns window lifecycle, message dispatch, GDI/GDI+ rendering, clipboard/file I/O, and Windows 11 Fluent 2 integration:
 
+- **Native Painting & Pointer Interaction (`app_paint.rs`, `app_pointer.rs`, `reader_view.rs`)**:
+  - `app_paint.rs` handles pure double-buffered `WM_PAINT` rendering (tab bar, outline sidebar, split divider, Reader View, status bar) with zero per-frame outline cloning.
+  - `app_pointer.rs` handles mouse hover, drag, wheel (`Ctrl + Wheel` zoom, smooth scroll), middle-click tab close, interactive Reader View links/checkboxes, 1-click code-block `Copy` pill, and UTF-8-safe hover tooltips (URL preview or `CVE-2026-20841` blocked-link warning).
 - **Dynamic `gdiplus.dll` Fluent 2 Vector Craft (`fluent_draw.rs`, `fluent_controls.rs`, `theme.rs`)**:
   - Dynamically loads `gdiplus.dll` at runtime (`LoadLibraryW` + `GetProcAddress`) with graceful fallback to classic GDI if unavailable.
   - Renders anti-aliased rounded tabs, segmented `Reader | Split | Source` pills, callout cards with corner-clipped accent bars, status pills, checkboxes, and `3dp → 6dp` hover/drag-scrollable overlay scrollbars.
@@ -70,3 +73,5 @@ NoteZero applies an **Inverted Pyramid of Constraints**: instead of relying on p
 13. **Win32 command ID wiring (`Rule 13`)**: Every `IDM_*` constant defined in `src/win32/mod.rs` must be dispatched in `src/win32/commands.rs`.
 14. **Temp-file TOCTOU safety (`Rule 14`)**: Zero predictable static temp filenames (`.notezero.tmp`, `notezero_print.html`) in `src/`; all temp files must use unique `create_new(true)` paths.
 15. **Go To Line dialog wiring (`Rule 15`)**: `IDM_EDIT_GOTO` must delegate to `show_goto_line_dialog(self)` rather than a placeholder `show_info` stub.
+16. **Zero `.unwrap()`/`.expect()` across all `src/` (`Rule 16`)**: Zero `.unwrap()` or `.expect()` calls in any `src/` production code (including `src/win32/`).
+17. **Win32 `GlobalAlloc` leak guard (`Rule 17`)**: Any `src/win32/` module calling `GlobalAlloc(` must also include `GlobalFree(` error-path cleanup.

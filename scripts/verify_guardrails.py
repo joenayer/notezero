@@ -515,6 +515,10 @@ def main() -> int:
                         f"{rel.as_posix()}:{idx}: forbidden {mu.group(0)!r} "
                         "in src/ production code (Rule 16)"
                     )
+            if "GlobalAlloc(" in prod_only and "GlobalFree(" not in prod_only:
+                errors.append(
+                    f"{rel.as_posix()}: GlobalAlloc( without GlobalFree( error-path cleanup (Rule 17)"
+                )
 
     check_cargo_package_name(errors)
     check_cve_link_guard_tests(test_files, errors)
