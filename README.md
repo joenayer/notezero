@@ -7,7 +7,7 @@
 
 **A sub-1 MiB native Windows 11 Notepad replacement and universal file reader — written in Rust + Win32 with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero `v1.5.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
+NoteZero `v1.6.0` ships as a single standalone **sub-1 MiB** Windows x64 `.exe`. It pairs native Win32 startup speed and low memory overhead (`~2.75 MB` Private Memory, `0` GDI leaks) with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
 
 ## Verified Windows 11 Benchmarks (`v1.0.0` Baseline on Drive D)
 
@@ -20,11 +20,11 @@ Measured live on Windows 11 x64 (`DESKTOP-59PPD4C`, 144 DPI / 150% scale, Drive 
 | 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
 | 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
 | Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
-| Core safety & test suite (`v1.5.0`) | **113/113** tests, **17/17** guardrails, **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
+| Core safety & test suite (`v1.6.0`) | **115/115** tests, **17/17** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
-| Capability | NoteZero `v1.5.0` | Windows 11 Notepad | Markpad `v2.9.4` |
+| Capability | NoteZero `v1.6.0` | Windows 11 Notepad | Markpad `v2.9.4` |
 | --- | --- | --- | --- |
 | Runtime & binary footprint | **Sub-1 MiB** single `.exe` (Rust + Win32, 0 WebView2/Electron) | ~151 MB MSIX (WinUI 3) | Web/runtime-backed Markdown desktop app |
 | Instant Large-File Open (`5–20 MB`) | **Yes** (`~127 ms` 5 MB / `~166 ms` 20 MB; progressive hydration) | Slow on multi-MB wrap / ~155 MB RAM | Markdown-focused |

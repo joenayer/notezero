@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-16
+
+### Performance
+- **Zero-Allocation Case-Insensitive Search (`src/core/search.rs`, `tests/large_file_perf_tests.rs`, PR #32)**:
+  - Replaced `O(N)` per-character heap `String` allocations (`Vec<(usize, usize, String)>`) in `find_all` with a zero-allocation ASCII fast path (`find_all_ascii_ci`) and a 2-buffer flat Unicode path (`find_all_unicode_ci`), accelerating the 5 MB case-insensitive search suite by ~50x (`3,967 ms -> < 80 ms` in debug tests) while preserving exact UTF-8 byte spans and Unicode whole-word boundaries.
+  - Added TDD performance and Unicode whole-word regression tests (`115/115` total tests).
+
+### Refactored & Guardrails
+- **600-Line File Ceiling Ratchet (`src/core/json_fmt.rs`, `src/core/reader_formats.rs`, `scripts/verify_guardrails.py`, `CONSTRAINTS.md`, `AGENTS.md`, PR #32)**: Extracted the RFC 8259 `JsonParser` from `reader_formats.rs` (`601L -> 357L`) into `src/core/json_fmt.rs` (`246L`) and permanently ratcheted `MAX_LINES` from `650` down to `600` across all 72 Rust files.
+- **Canonical Domain Glossary (`docs/GLOSSARY.md`, PR #32)**: Documented NoteZero's ubiquitous core types, invariants, and module ownership.
+
 ## [1.5.0] - 2026-12-16
 
 ### Added
