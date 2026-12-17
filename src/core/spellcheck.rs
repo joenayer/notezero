@@ -63,10 +63,7 @@ fn is_code_like_token(tok: &str) -> bool {
         }
     }
     // Skip ALL_CAPS acronyms (e.g., JSON, HTTP, WIN32).
-    if tok.chars().all(|c| !c.is_lowercase()) {
-        return true;
-    }
-    false
+    tok.chars().all(|c| !c.is_lowercase())
 }
 
 /// Extracts prose words from `text` while skipping Markdown fenced code blocks,
