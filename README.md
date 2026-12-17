@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/hero.svg" alt="NoteZero — Sub-1 MiB native Windows and Linux Notepad replacement" width="100%" /></p>
+
 # NoteZero
 
 [![CI](https://github.com/joenayer/notezero/actions/workflows/ci.yml/badge.svg)](https://github.com/joenayer/notezero/actions/workflows/ci.yml)
@@ -8,6 +10,9 @@
 **A sub-1 MiB native Windows 10/11 & Linux Notepad replacement and universal file reader — written in Rust (Win32 + GTK 3) with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
 NoteZero `v1.7.0` ships as a single standalone **sub-1 MiB** native executable on both **Windows x64 (`989.0 KiB`)** and **Linux x64 (`763.4 KiB`, zero-crate GTK 3 on X11 & Wayland)**. Opening multiple files from Explorer or the shell automatically forwards them into tabs in **one single process** (`2.8 MB` Private Memory for 5 open files vs. `40.5 MB` for Windows 11 Notepad — or pass `--new-window` / `-n` for separate windows). It pairs native startup speed and low memory overhead with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Portable Mode** (`--portable` or `portable.txt`), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
+
+
+<p align="center"><img src="assets/benchmarks.svg" alt="NoteZero vs Windows 11 Notepad benchmark chart" width="100%" /></p>
 
 ## Verified Windows 11 Benchmarks (`v1.0.0` Baseline on Drive D)
 
