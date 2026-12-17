@@ -1,6 +1,6 @@
 [package]
 name = "notezero"
-version = "1.7.0"
+version = "0.5.0-beta"
 edition = "2021"
 description = "NoteZero — The sub-1 MB Windows 11 Notepad for the agentic era: zero bloat, zero Electron, zero telemetry, zero unsafe"
 license = "MIT"

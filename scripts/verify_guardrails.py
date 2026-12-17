@@ -41,7 +41,7 @@ MAX_LINES = 600
 ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
 UNSAFE_RE = re.compile(r"\bunsafe\b")
 PACKAGE_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"\s*$')
-PACKAGE_VERSION_RE = re.compile(r'^\s*version\s*=\s*"(\d+)\.(\d+)\.(\d+)"\s*$')
+PACKAGE_VERSION_RE = re.compile(r'^\s*version\s*=\s*"(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.\-]+)?"\s*$')
 PS_REG_CMDLET_RE = re.compile(
     r"\b(?:New-Item|Set-ItemProperty|Remove-Item|Test-Path|Get-Item)\b",
     re.IGNORECASE,
@@ -541,7 +541,7 @@ def check_zero_tracked_clutter(errors: list[str]) -> None:
 def check_citation_and_corpus_provenance(errors: list[str]) -> None:
     """Rule 22: CITATION.cff version must match Cargo.toml and every corpus fixture must have provenance."""
     cargo_text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
-    m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', cargo_text, re.M)
+    m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?)"', cargo_text, re.M)
     if m:
         ver = m.group(1)
         cff = ROOT / "CITATION.cff"

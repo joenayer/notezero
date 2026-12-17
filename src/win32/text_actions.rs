@@ -20,10 +20,11 @@ use notezero::core::text_ops::{
 use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
 use crate::win32::commands::utf16_offset_to_utf8_lf;
 use crate::win32::commands_file::copy_text_to_clipboard;
+use crate::win32::dialogs::portable_data_dir;
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::{
     to_wide, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB, IDM_FILE_COPY_PATH,
-    IDM_FILE_OPEN_FOLDER,
+    IDM_FILE_MOVE_TAB_NEW_WINDOW, IDM_FILE_OPEN_FOLDER,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +232,33 @@ pub(crate) fn close_tabs_to_right(app: &mut AppState, idx: usize) {
     }
 }
 
+pub(crate) fn open_tab_in_new_window(app: &mut AppState, idx: usize) {
+    let Some(tab) = app.tabs.get(idx) else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let path = tab.path.clone();
+    let is_clean_detachable = path.is_some() && !tab.dirty && app.tabs.len() > 1;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--new-window");
+    if portable_data_dir().is_some() {
+        cmd.arg("--portable");
+    }
+    if let Some(p) = path {
+        cmd.arg(p);
+    }
+    if cmd.spawn().is_ok() {
+        if is_clean_detachable {
+            app.close_tab(idx);
+        } else {
+            app.status_notice = Some(StatusNotice::info("Opened tab in a new window"));
+            app.invalidate();
+        }
+    }
+}
+
 pub(crate) fn show_tab_context_menu(app: &mut AppState, idx: usize, x: i32, y: i32) {
     if idx >= app.tabs.len() {
         return;
@@ -248,6 +276,8 @@ pub(crate) fn show_tab_context_menu(app: &mut AppState, idx: usize, x: i32, y: i
             let flags = MF_STRING | if enabled { 0 } else { MF_GRAYED };
             AppendMenuW(menu, flags, id, w.as_ptr());
         };
+        add(IDM_FILE_MOVE_TAB_NEW_WINDOW, "Move Tab to New Window", true);
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(IDM_FILE_CLOSE_TAB, "Close Tab", true);
         add(IDM_FILE_CLOSE_OTHERS, "Close Other Tabs", has_others);
         add(IDM_FILE_CLOSE_RIGHT, "Close Tabs to the Right", has_right);
@@ -266,6 +296,7 @@ pub(crate) fn show_tab_context_menu(app: &mut AppState, idx: usize, x: i32, y: i
         DestroyMenu(menu);
 
         match cmd {
+            IDM_FILE_MOVE_TAB_NEW_WINDOW => open_tab_in_new_window(app, idx),
             IDM_FILE_CLOSE_TAB => {
                 app.close_tab(idx);
             }

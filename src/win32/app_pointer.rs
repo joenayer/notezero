@@ -30,7 +30,7 @@ use crate::win32::parity_features::{mark_content_edited, sync_reader_to_editor};
 use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::ReaderHit;
 use crate::win32::tab_bar::{hit_test_tab_bar, tab_bar_tooltip, visible_tab_slots, TabHit};
-use crate::win32::text_actions::show_tab_context_menu;
+use crate::win32::text_actions::{open_tab_in_new_window, show_tab_context_menu};
 use crate::win32::{to_wide, IDM_EDIT_SETTINGS};
 
 impl AppState {
@@ -43,6 +43,39 @@ impl AppState {
     }
 
     pub(crate) fn handle_mouse_move(&mut self, x: i32, y: i32) {
+        if let Some((drag_idx, start_x, _start_y)) = self.tab_bar.drag_tab {
+            let tab_r = self.tab_bar_rect();
+            let tear_margin = scale_dp(32, self.dpi);
+            let outside_v = y > tab_r.bottom + tear_margin || y < tab_r.top - tear_margin;
+            if outside_v != self.tab_bar.drag_tear_off {
+                self.tab_bar.drag_tear_off = outside_v;
+                self.status_notice = if outside_v {
+                    Some(StatusNotice::info("Release to open tab in a new window"))
+                } else {
+                    None
+                };
+                self.invalidate();
+            }
+            if !outside_v && (x - start_x).abs() > scale_dp(12, self.dpi) {
+                if let TabHit::SelectTab(target) = hit_test_tab_bar(
+                    tab_r,
+                    self.tabs.len(),
+                    self.tab_bar.scroll_offset,
+                    &self.metrics,
+                    x,
+                    (tab_r.top + tab_r.bottom) / 2,
+                ) {
+                    if target != drag_idx && target < self.tabs.len() && drag_idx < self.tabs.len()
+                    {
+                        self.tabs.swap(drag_idx, target);
+                        self.active = target;
+                        self.tab_bar.drag_tab = Some((target, x, y));
+                        self.invalidate();
+                    }
+                }
+            }
+            return;
+        }
         if self.split_dragging {
             let area = self.main_pane_rect();
             let w = (area.right - area.left).max(1);
@@ -216,9 +249,12 @@ impl AppState {
 
     pub(crate) fn handle_capture_changed(&mut self) {
         let was_dragging = self.split_dragging
+            || self.tab_bar.drag_tab.is_some()
             || self.outline_bar.scrollbar_dragging
             || self.tab().reader.scrollbar_dragging;
         self.split_dragging = false;
+        self.tab_bar.drag_tab = None;
+        self.tab_bar.drag_tear_off = false;
         self.outline_bar.scrollbar_dragging = false;
         self.tab_mut().reader.scrollbar_dragging = false;
         if was_dragging {
@@ -323,6 +359,14 @@ impl AppState {
         );
         if tab_hit != TabHit::None {
             self.tab_bar.pressed = tab_hit;
+            if let TabHit::SelectTab(i) = tab_hit {
+                self.select_tab(i);
+                self.tab_bar.drag_tab = Some((i, x, y));
+                self.tab_bar.drag_tear_off = false;
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+            }
             self.invalidate();
             return;
         }
@@ -432,6 +476,20 @@ impl AppState {
     }
 
     pub(crate) fn handle_mouse_up(&mut self, x: i32, y: i32) {
+        if let Some((drag_idx, _, _)) = self.tab_bar.drag_tab.take() {
+            let tear_off = self.tab_bar.drag_tear_off;
+            self.tab_bar.drag_tear_off = false;
+            self.tab_bar.pressed = TabHit::None;
+            unsafe {
+                ReleaseCapture();
+            }
+            if tear_off {
+                self.status_notice = None;
+                open_tab_in_new_window(self, drag_idx);
+            }
+            self.invalidate();
+            return;
+        }
         if self.split_dragging
             || self.outline_bar.scrollbar_dragging
             || self.tab().reader.scrollbar_dragging

@@ -7,7 +7,7 @@ authors:
 repository-code: "https://github.com/joenayer/notezero"
 url: "https://github.com/joenayer/notezero"
 license: "MIT"
-version: "1.7.0"
+version: "0.5.0-beta"
 keywords:
   - notepad
   - markdown
