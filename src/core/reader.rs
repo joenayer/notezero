@@ -1,5 +1,5 @@
-//! Standardized Document Model powered by `pulldown-cmark` (CommonMark + GFM tables,
-//! strikethrough, tasklists) plus GFM Callout Alerts, YAML Frontmatter, multi-format
+//! Standardized Document Model powered by NoteZero's pure-Rust CommonMark + GFM parser
+//! (tables, strikethrough, tasklists) plus GFM Callout Alerts, YAML Frontmatter, multi-format
 //! auto-reader, task toggling, outline extraction, LLM paste cleaner, and HTML5 export.
 
 use crate::core::reader_formats::{

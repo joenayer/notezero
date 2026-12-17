@@ -265,3 +265,22 @@ fn case_insensitive_search_handles_unicode_and_whole_word_boundaries() {
     assert_eq!(overlap[0].start, 0);
     assert_eq!(overlap[0].end, 3);
 }
+
+#[test]
+fn parse_reader_document_cached_caps_large_files_and_reuses_chunks() {
+    let mut big = String::with_capacity(400 * 1024);
+    for i in 0..7000 {
+        big.push_str(&format!(
+            "## Heading {i}\n\nBody paragraph {i} with **bold**.\n\n"
+        ));
+    }
+    let mut cache = notezero::core::reader_cache::IncrementalReaderCache::new();
+    let d1 = large_file::parse_reader_document_cached(&mut cache, &big, Some("huge.md"));
+    let d2 = large_file::parse_reader_document_cached(&mut cache, &big, Some("huge.md"));
+    assert_eq!(d1, d2);
+    assert!(cache.stats().chunks_reused > 0);
+    assert!(matches!(
+        d1.blocks.first(),
+        Some(notezero::core::reader::DocBlock::Badge { .. })
+    ));
+}

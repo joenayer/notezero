@@ -1,8 +1,6 @@
 //! Structured Mermaid diagram card parser for Markdown Reader Mode
 //! — zero WebView2, zero external dependencies, 100% safe Rust.
 
-use std::collections::HashMap;
-
 use crate::core::reader::{AlertKind, DocBlock, DocSpan, ListItem, SpanStyle};
 
 /// Parses a `mermaid` fenced code block into a structured `DocBlock::Alert` (`AlertKind::Note`)
@@ -105,7 +103,7 @@ fn extract_mermaid_details(
 ) -> (Option<String>, Vec<ListItem>) {
     let mut participants: Vec<String> = Vec::new();
     let mut entries: Vec<String> = Vec::new();
-    let mut node_labels: HashMap<String, String> = HashMap::new();
+    let mut node_labels: Vec<(String, String)> = Vec::new();
 
     for &raw in lines {
         let line = raw.trim().trim_end_matches(';');
@@ -195,7 +193,7 @@ fn extract_mermaid_details(
     (summary, items)
 }
 
-fn parse_flowchart_edge(line: &str, labels: &mut HashMap<String, String>) -> Option<String> {
+fn parse_flowchart_edge(line: &str, labels: &mut Vec<(String, String)>) -> Option<String> {
     let connectors = ["-.->", "==>", "-->", "---", "->"];
     for conn in connectors {
         if let Some((lhs, rhs)) = line.split_once(conn) {
@@ -222,7 +220,7 @@ fn parse_flowchart_edge(line: &str, labels: &mut HashMap<String, String>) -> Opt
     None
 }
 
-fn resolve_mermaid_node(raw: &str, labels: &mut HashMap<String, String>) -> String {
+fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String {
     let trimmed = raw.trim();
     for (open, close) in [
         ("((", "))"),
@@ -239,7 +237,12 @@ fn resolve_mermaid_node(raw: &str, labels: &mut HashMap<String, String>) -> Stri
                     let inner = trimmed[start + open.len()..end].trim().trim_matches('"');
                     if !inner.is_empty() {
                         if !id.is_empty() {
-                            labels.insert(id.to_owned(), inner.to_owned());
+                            if let Some((_, val)) = labels.iter_mut().find(|(k, _)| k == id) {
+                                val.clear();
+                                val.push_str(inner);
+                            } else {
+                                labels.push((id.to_owned(), inner.to_owned()));
+                            }
                         }
                         return inner.to_owned();
                     }
@@ -249,8 +252,9 @@ fn resolve_mermaid_node(raw: &str, labels: &mut HashMap<String, String>) -> Stri
     }
     let clean = trimmed.trim_matches('"');
     labels
-        .get(clean)
-        .cloned()
+        .iter()
+        .find(|(k, _)| k == clean)
+        .map(|(_, v)| v.clone())
         .unwrap_or_else(|| clean.to_owned())
 }
 
