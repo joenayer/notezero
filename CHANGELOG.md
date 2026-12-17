@@ -5,6 +5,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.8.1-beta] - 2026-12-17
+
+### Fixed
+- **Windows 11 Win32 Hardening (PR #48)**:
+  - Fixed closing Find in Files (`Ctrl+Shift+F`) terminating NoteZero by removing `PostQuitMessage(0)` from dialog `WM_DESTROY`.
+  - Preserved Delta-style inline diff word highlights on cached Reader repaints via precomputed `diff_spans`.
+  - Wired full Find Bar keyboard navigation (`Esc`, `Enter`/`Shift+Enter`, `Tab`/`Shift+Tab`, `Ctrl+A`, edit-local `Ctrl+C/V/X/Z/Del`) directly in the message loop.
+  - Eliminated post-modal focus trap via `WM_SETFOCUS` forwarding to the editor.
+  - Restored saved caret byte offsets during session restore and added live UTF-8 caret tracking for files `> 256 KiB`.
+  - Cached Windows COM spellcheck scan results across Ignore clicks and corrected the Follow File shortcut label to `Ctrl+Alt+F`.
+- **Zero-Crate Markdown Parser, Cache & Security (PR #48)**:
+  - **Security (CVE-2026-20841)**: Blocked HTML-entity-encoded colons (`&#` and `&colon;`) before path/query/fragment separators in `is_safe_link`.
+  - Eliminated quadratic/cubic ReDoS in `reader_md_inline.rs` using linear scan budgets, a `no_closer` bitmask, and full backtick-run skipping.
+  - Capped blockquote recursion (`MAX_QUOTE_DEPTH = 32`), added multi-line reference link definitions, and hardened GFM table code-span pipe / escaped `\|` / Setext `---` parsing.
+  - Unified indented fence tracking in `reader_math.rs` and unclosed `$$` chunking in `reader_cache.rs`.
+- **Linux GTK 3 Parity (PR #48)**:
+  - Added rich `GtkTextTag` Markdown/universal Reader rendering (`src/linux/reader_tags.rs`).
+  - Wired window keyboard shortcuts (`Ctrl+S/Shift+S/O/N/W/F/Q/1/2/3`, `Esc`, `F11`), Close Tab (`×`), Find select+scroll, unsaved-changes `delete-event` prompt (`src/linux/actions.rs`), `--encoding` override, and exact buffer-change matching.
+- **Guardrail #31**: Codified Win32 modal `PostQuitMessage(0)`, focus, parser depth, and Linux GTK parity invariants (`31/31` guardrails, `177/177` tests, `836.0 KiB` Win64 PE, `587.0 KiB` Linux ELF).
+
+## [0.8.0-beta] - 2026-12-17
+
+### Changed
+- **P3 Zero-Crate Core & Incremental Reader AST Cache (PR #47)**:
+  - Replaced `pulldown-cmark` with a zero-crate, zero-`HashMap`/`HashSet` CommonMark + GFM + Math + Alerts parser and `IncrementalReaderCache` (`>95%` chunk reuse on single-line edits in 10k-line documents).
+  - Shrank stripped Win64 PE binary from `1,013.0 KiB` to `831.0 KiB` (`< 900 KiB` P3 target).
+
+## [0.7.0-beta] - 2026-12-17
+
+### Added
+- **Storytold Parity Gaps G1–G4 (PR #46)**:
+  - **G1**: Native Windows COM ISpellChecker integration (`src/win32/spellcheck_com.rs`) + prose-aware tokenizer.
+  - **G2**: Workspace Folder Tree sidebar + `Ctrl+P` fuzzy quick-open (`src/core/workspace.rs`, `src/win32/workspace_ui.rs`).
+  - **G3**: Zero-prompt session restore (`zero_prompt_session`).
+  - **G4**: Delta-style inline word-diff highlighting (`src/core/inline_diff.rs`).
+
 ## [0.6.0-beta] - 2026-12-17
 
 ### Added
