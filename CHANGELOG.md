@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.8.3-beta] - 2026-12-17
+
+### Added
+- **Non-Blocking Win32 Find-in-Files Worker (PR #50)**:
+  - Added `pub cancelled: bool` and `search_directory_cancellable` in `src/core/find_in_files.rs` checking `AtomicBool` at directory, file, and per-match boundaries.
+  - Extracted `src/win32/find_in_files_worker.rs` (`WM_APP_FIF_DONE`, `spawn_fif_search`, `drain_stale_fif_messages`, `WM_SETREDRAW`-batched listbox updates) and wired `src/win32/find_in_files_dialog.rs` with a live `Search`/`Cancel` button toggle, stale-generation guard, `Arc<[(PathBuf, String)]>` shared open-buffer snapshots, and leak-free teardown.
+- **Linux GTK 3 Find+Replace Bar & `NZS1` Session Restore (PR #50)**:
+  - Added collapsible 2-row Find+Replace bar (`Ctrl+F` Find only, `Ctrl+H` Find+Replace, `Esc` dismiss + focus editor) with `Replace` / `Replace All` backed by `core::search` and UTF-8 `char_to_byte`/`byte_to_char` mapping via zero-crate `dlsym` FFI.
+  - Added `src/linux/session_io.rs` persisting open tabs, unsaved drafts, and caret byte offsets atomically (`sync_all` + `rename`) to `$XDG_CONFIG_HOME/notezero/session.nzs1` with portable-mode support and strict `--benchmark-exit` isolation.
+- **Guardrail #33**: Codified Win32 async Find-in-Files worker (banning synchronous `search_directory(` on the UI thread), Linux Find+Replace, and Linux `NZS1` session parity (`33/33` guardrails, `179/179` tests, `844.5 KiB` Win64 PE, `607.8 KiB` Linux ELF, `11/11` Drive D E2E @ `47 ms` median cold start).
+
 ## [0.8.2-beta] - 2026-12-17
 
 ### Added
