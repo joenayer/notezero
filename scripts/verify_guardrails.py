@@ -720,6 +720,7 @@ def main() -> int:
     check_ci_woodpecker_parity(errors)
     check_p1_mcp_macro_and_win32_size_hygiene(errors)
     check_p2_installer_and_e2e_harness(errors)
+    check_storytold_g1_g4_and_sort_hygiene(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -729,7 +730,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (28/28): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (29/29): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -741,7 +742,8 @@ def main() -> int:
         f"Rule 21 zero tracked clutter, Rule 22 corpus provenance, "
         f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, "
         f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32, "
-        f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness)."
+        f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness, "
+        f"Rule 29 Storytold G1-G4 parity & zero driftsort/BTreeSet size bloat)."
     )
     return 0
 
@@ -823,6 +825,38 @@ def check_p2_installer_and_e2e_harness(errors: list[str]) -> None:
                 errors.append(
                     f"Rule 28: {ps_rel} contains non-ASCII characters (breaks BOM-less Windows PowerShell 5.1 parsing)"
                 )
+
+
+def check_storytold_g1_g4_and_sort_hygiene(errors: list[str]) -> None:
+    """Rule 29: Verify G1-G4 Storytold teardown parity modules & tests are present and
+    guard against driftsort/BTreeSet monomorphization bloat in src/."""
+    required_pairs = [
+        ("src/core/spellcheck.rs", "tests/spellcheck_tests.rs"),
+        ("src/core/workspace.rs", "tests/workspace_tests.rs"),
+        ("src/core/inline_diff.rs", "tests/inline_diff_tests.rs"),
+    ]
+    for src_rel, test_rel in required_pairs:
+        if not (ROOT / src_rel).is_file():
+            errors.append(f"Rule 29: missing {src_rel}")
+        if not (ROOT / test_rel).is_file():
+            errors.append(f"Rule 29: missing dedicated integration test {test_rel}")
+    for win_rel in ("src/win32/spellcheck_com.rs", "src/win32/workspace_ui.rs"):
+        if not (ROOT / win_rel).is_file():
+            errors.append(f"Rule 29: missing Win32 module {win_rel}")
+    app_events = ROOT / "src" / "win32" / "app_events.rs"
+    if app_events.is_file() and "zero_prompt_session" not in app_events.read_text(encoding="utf-8"):
+        errors.append("Rule 29: src/win32/app_events.rs missing G3 zero_prompt_session close guard")
+    for path in sorted((ROOT / "src").rglob("*.rs")):
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(path.read_text(encoding="utf-8")))
+        rel = path.relative_to(ROOT).as_posix()
+        if "BTreeSet" in cleaned or "BTreeMap" in cleaned:
+            errors.append(
+                f"{rel}: avoid BTreeSet/BTreeMap in src/ (use sorted Vec + binary_search to save ~10 KiB PE size; Rule 29)"
+            )
+        if re.search(r"\.sort(_by|_by_key|_unstable|_unstable_by|_unstable_by_key)?\s*\(", cleaned):
+            errors.append(
+                f"{rel}: use notezero::core::compact_sort_by instead of slice::sort* to avoid ~42 KiB driftsort/ipnsort bloat (Rule 29)"
+            )
 
 
 if __name__ == "__main__":

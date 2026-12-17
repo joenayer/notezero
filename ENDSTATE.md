@@ -39,6 +39,13 @@
 - [x] **Zero-Admin Installer Default-App Parity**: Fold Start Menu shortcut, `App Paths`, `OpenWithList` MRU default-app registration, `RegisteredApplications`, and optional user `PATH` update into `scripts/install_notezero.ps1` with idempotent cleanup in `scripts/uninstall_context_menu.ps1` (`scripts/install_notezero.ps1`, `scripts/uninstall_context_menu.ps1`).
 - [x] **Automated Drive D E2E Smoke Script**: Repeatable headless Windows 11 verification script covering CLI flags, `--mcp`, startup/5 MB/20 MB benchmarks, live Reader View RAM & Win32 `GetGuiResources` GDI/USER handle leak checks, and default `.txt`/`.md` association checks (`scripts/e2e_drive_d.ps1`).
 
+## P2.5 — Storytold 20-Repo Clean-Room Parity Teardown Gaps (G1–G4, Shipped)
+
+- [x] **G1 — OS-Native Spellcheck & Autocorrect (`F7`)**: Raw Win32 COM `ISpellCheckerFactory` / `ISpellChecker` (`CLSID 7AB36653-1796-484B-BDFA-E74F1DB7C1DC`) with zero extra crates, prose-vs-code filetype eligibility, code/URL/identifier skip tokenizer, and interactive `F7` replace/ignore flow (`tests/spellcheck_tests.rs`, `scripts/verify_guardrails.py`).
+- [x] **G2 — Folder-as-Workspace Tree (`Ctrl+Shift+B`) & Quick Open (`Ctrl+Alt+O`)**: Pure-Rust bounded directory indexer with VCS/build exclusions, Fluent 2 left sidebar tree with expand/collapse & click-to-open, native `SHBrowseForFolderW`, and fuzzy Quick Open modal (`tests/workspace_tests.rs`, `scripts/verify_guardrails.py`).
+- [x] **G3 — Zero-Prompt Dirty-Tab Session Restore**: Promptless window close preserving unsaved drafts (`<= MAX_DRAFT_BYTES`) in `session.nzs` toggleable via `File -> Zero-Prompt Session Restore`, persisted in `settings.ini` (`tests/agentic_features_tests.rs`, `tests/markpad_parity_tests.rs`, `scripts/verify_guardrails.py`).
+- [x] **G4 — Delta-Style Sub-Line Inline Diff Highlighting**: Homologous removed/added line pairing with bounded token LCS (`O(N)` fallback on long lines) and theme-token sub-line emphasis pills in Reader View & Split-View Compare (`tests/inline_diff_tests.rs`, `scripts/verify_guardrails.py`).
+
 ## P3 — Micro-Optimizations & Polish (Deferred Until P0–P2 Complete)
 
 - [ ] **Binary Size & Cold-Start Tuning**: Trim remaining binary headroom below `900 KiB` and target `< 60 ms` avg cold startup without sacrificing features or safety.

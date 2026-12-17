@@ -72,7 +72,7 @@ impl MultiCursorState {
             }
         } else {
             self.carets.push(c);
-            self.carets.sort();
+            crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
             self.carets.dedup();
         }
         self.column_rect = None;
@@ -95,7 +95,7 @@ impl MultiCursorState {
         };
         if !self.carets.contains(&next) {
             self.carets.push(next);
-            self.carets.sort();
+            crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
         self.column_rect = None;
         true
@@ -117,7 +117,7 @@ impl MultiCursorState {
         };
         if !self.carets.contains(&prev) {
             self.carets.push(prev);
-            self.carets.sort();
+            crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
         self.column_rect = None;
         true
@@ -157,7 +157,7 @@ impl MultiCursorState {
         let insert_chars = insert.chars().count();
 
         // Process in reverse order so earlier carets on the same line never shift later offsets.
-        self.carets.sort();
+        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         self.carets.dedup();
         let mut updated = self.carets.clone();
         for idx in (0..updated.len()).rev() {
@@ -186,7 +186,7 @@ impl MultiCursorState {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        self.carets.sort();
+        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         self.carets.dedup();
         let mut updated = self.carets.clone();
         for idx in (0..updated.len()).rev() {
@@ -269,7 +269,7 @@ impl MultiCursorState {
         }
 
         // Paste across active carets
-        self.carets.sort();
+        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         self.carets.dedup();
         for idx in (0..self.carets.len()).rev() {
             let c = self.carets[idx];

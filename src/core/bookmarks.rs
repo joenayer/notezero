@@ -1,31 +1,32 @@
 //! Notepad++-parity Line Bookmarks (`Ctrl+F2` / `F2` / `Shift+F2`).
 //!
-//! Stores 0-based logical line numbers in a sorted `BTreeSet<usize>` with wrap-around
+//! Stores 0-based logical line numbers in a sorted `Vec<usize>` with wrap-around
 //! navigation, line-delta shifting, bookmark inversion, and cut/copy/delete bookmarked
 //! (or unbookmarked) line transforms.
-
-use std::collections::BTreeSet;
 
 /// Sorted set of 0-based bookmarked logical lines for a single document tab.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BookmarkSet {
-    lines: BTreeSet<usize>,
+    lines: Vec<usize>,
 }
 
 impl BookmarkSet {
     /// Toggles bookmark on `line` (0-based). Returns `true` if now bookmarked.
     pub fn toggle(&mut self, line: usize) -> bool {
-        if self.lines.contains(&line) {
-            self.lines.remove(&line);
-            false
-        } else {
-            self.lines.insert(line);
-            true
+        match self.lines.binary_search(&line) {
+            Ok(pos) => {
+                self.lines.remove(pos);
+                false
+            }
+            Err(pos) => {
+                self.lines.insert(pos, line);
+                true
+            }
         }
     }
 
     pub fn contains(&self, line: usize) -> bool {
-        self.lines.contains(&line)
+        self.lines.binary_search(&line).is_ok()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -42,7 +43,7 @@ impl BookmarkSet {
 
     /// Returns all bookmarked 0-based line indices in ascending order.
     pub fn lines(&self) -> Vec<usize> {
-        self.lines.iter().copied().collect()
+        self.lines.clone()
     }
 
     /// Next bookmarked line strictly after `current_line`, wrapping to the first bookmark.
@@ -50,11 +51,9 @@ impl BookmarkSet {
         if self.lines.is_empty() {
             return None;
         }
-        self.lines
-            .range((current_line.saturating_add(1))..)
-            .next()
-            .or_else(|| self.lines.iter().next())
-            .copied()
+        let target = current_line.saturating_add(1);
+        let pos = self.lines.partition_point(|&l| l < target);
+        self.lines.get(pos).or_else(|| self.lines.first()).copied()
     }
 
     /// Previous bookmarked line strictly before `current_line`, wrapping to the last bookmark.
@@ -62,19 +61,20 @@ impl BookmarkSet {
         if self.lines.is_empty() {
             return None;
         }
-        self.lines
-            .range(..current_line)
-            .next_back()
-            .or_else(|| self.lines.iter().next_back())
-            .copied()
+        let pos = self.lines.partition_point(|&l| l < current_line);
+        if pos > 0 {
+            self.lines.get(pos - 1).copied()
+        } else {
+            self.lines.last().copied()
+        }
     }
 
     /// Inverts bookmarks across `0..total_lines`.
     pub fn invert(&mut self, total_lines: usize) {
-        let mut next = BTreeSet::new();
+        let mut next = Vec::with_capacity(total_lines.saturating_sub(self.lines.len()));
         for line in 0..total_lines {
-            if !self.lines.contains(&line) {
-                next.insert(line);
+            if !self.contains(line) {
+                next.push(line);
             }
         }
         self.lines = next;
@@ -86,7 +86,7 @@ impl BookmarkSet {
         if delta_lines == 0 || self.lines.is_empty() {
             return;
         }
-        let mut updated = BTreeSet::new();
+        let mut updated = Vec::with_capacity(self.lines.len());
         if delta_lines > 0 {
             let add = delta_lines as usize;
             let pivot = if edit_col == 0 {
@@ -96,9 +96,9 @@ impl BookmarkSet {
             };
             for &line in &self.lines {
                 if line >= pivot {
-                    updated.insert(line.saturating_add(add));
+                    updated.push(line.saturating_add(add));
                 } else {
-                    updated.insert(line);
+                    updated.push(line);
                 }
             }
         } else {
@@ -107,12 +107,13 @@ impl BookmarkSet {
             let del_end = edit_line.saturating_add(removed);
             for &line in &self.lines {
                 if line < del_start {
-                    updated.insert(line);
+                    updated.push(line);
                 } else if line > del_end {
-                    updated.insert(line.saturating_sub(removed));
+                    updated.push(line.saturating_sub(removed));
                 }
             }
         }
+        updated.dedup();
         self.lines = updated;
     }
 }

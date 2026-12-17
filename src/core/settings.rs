@@ -91,6 +91,8 @@ pub struct Settings {
     pub auto_save: bool,
     pub auto_save_delay_ms: u32,
     pub sync_scroll: bool,
+    pub zero_prompt_session: bool,
+    pub spellcheck_enabled: bool,
     pub scratchpad_recovery_ms: u32,
     pub theme: ThemeMode,
     pub accent_mode: AccentMode,
@@ -116,6 +118,8 @@ impl Default for Settings {
             auto_save: false,
             auto_save_delay_ms: 1000,
             sync_scroll: true,
+            zero_prompt_session: true,
+            spellcheck_enabled: true,
             scratchpad_recovery_ms: 500,
             theme: ThemeMode::System,
             accent_mode: AccentMode::System,
@@ -178,6 +182,12 @@ impl Settings {
                     }
                 }
                 "sync_scroll" => s.sync_scroll = parse_bool(val, s.sync_scroll),
+                "zero_prompt_session" => {
+                    s.zero_prompt_session = parse_bool(val, s.zero_prompt_session);
+                }
+                "spellcheck_enabled" => {
+                    s.spellcheck_enabled = parse_bool(val, s.spellcheck_enabled);
+                }
                 "scratchpad_recovery_ms" => {
                     if let Ok(n) = val.parse::<u32>() {
                         s.scratchpad_recovery_ms = n.clamp(100, 30_000);
@@ -236,6 +246,11 @@ impl Settings {
             self.auto_save_delay_ms.clamp(250, 60_000)
         ));
         out.push_str(&format!("sync_scroll={}\n", self.sync_scroll));
+        out.push_str(&format!(
+            "zero_prompt_session={}\n",
+            self.zero_prompt_session
+        ));
+        out.push_str(&format!("spellcheck_enabled={}\n", self.spellcheck_enabled));
         out.push_str(&format!(
             "scratchpad_recovery_ms={}\n",
             self.scratchpad_recovery_ms.clamp(100, 30_000)

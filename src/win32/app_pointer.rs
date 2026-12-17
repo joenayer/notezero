@@ -382,6 +382,11 @@ impl AppState {
             return;
         }
 
+        if self.parity.workspace.show_files_sidebar
+            && crate::win32::workspace_ui::handle_workspace_click(self, x, y)
+        {
+            return;
+        }
         if let Some(line) = self.outline_bar.hit_test(x, y) {
             self.jump_to_source_line(line);
             return;

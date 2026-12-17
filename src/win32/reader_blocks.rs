@@ -9,10 +9,77 @@ use crate::win32::reader_state::ReaderHit;
 use crate::win32::reader_view::PaintCtx;
 use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
+use notezero::core::inline_diff::{pair_hunk_lines, InlineDiffSpan};
 use notezero::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
 use notezero::core::syntax::{tokenize_code_line, SyntaxTokenKind};
 
 const GLYPH_CHECKMARK: &str = "\u{E73E}";
+
+fn compute_diff_inline_spans(blocks: &[DocBlock]) -> Vec<Option<Vec<InlineDiffSpan>>> {
+    let has_diff = blocks.iter().any(|b| {
+        matches!(
+            b,
+            DocBlock::DiffLine {
+                kind: DiffLineKind::Removed,
+                ..
+            }
+        )
+    });
+    if !has_diff {
+        return Vec::new();
+    }
+    let mut out: Vec<Option<Vec<InlineDiffSpan>>> = vec![None; blocks.len()];
+    let mut i = 0usize;
+    while i < blocks.len() {
+        let mut rem_idx = Vec::new();
+        let mut rem_txt = Vec::new();
+        while i < blocks.len() {
+            if let DocBlock::DiffLine {
+                kind: DiffLineKind::Removed,
+                text,
+                ..
+            } = &blocks[i]
+            {
+                rem_idx.push(i);
+                rem_txt.push(text.as_str());
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if rem_idx.is_empty() {
+            i += 1;
+            continue;
+        }
+        let mut add_idx = Vec::new();
+        let mut add_txt = Vec::new();
+        while i < blocks.len() {
+            if let DocBlock::DiffLine {
+                kind: DiffLineKind::Added,
+                text,
+                ..
+            } = &blocks[i]
+            {
+                add_idx.push(i);
+                add_txt.push(text.as_str());
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if !add_idx.is_empty() {
+            for pair in pair_hunk_lines(&rem_txt, &add_txt) {
+                if let Some(&bi) = rem_idx.get(pair.removed_idx) {
+                    out[bi] = Some(pair.removed_spans);
+                }
+                if let Some(&bi) = add_idx.get(pair.added_idx) {
+                    out[bi] = Some(pair.added_spans);
+                }
+            }
+        }
+    }
+    out
+}
 
 impl<'a> PaintCtx<'a> {
     pub(crate) fn render_blocks(
@@ -23,7 +90,12 @@ impl<'a> PaintCtx<'a> {
         max_w: i32,
     ) -> i32 {
         let dpi = self.dpi;
-        for block in blocks {
+        let diff_spans = if self.dry_run {
+            Vec::new()
+        } else {
+            compute_diff_inline_spans(blocks)
+        };
+        for (block_idx, block) in blocks.iter().enumerate() {
             match block {
                 DocBlock::Heading {
                     level,
@@ -429,12 +501,49 @@ impl<'a> PaintCtx<'a> {
                         self.fill_box(left, y, left + max_w, y + self.line_h, bg_c);
                     }
                     let pad = scale_dp(4, dpi);
-                    let clipped = self.clip_with_ellipsis(
-                        text,
-                        self.fonts.code,
-                        (max_w - pad * 2).max(scale_dp(40, dpi)),
-                    );
-                    self.draw_text_at(left + pad, y, &clipped, self.fonts.code, fg);
+                    let spans_opt = diff_spans.get(block_idx).and_then(|s| s.as_deref());
+                    if let Some(spans) = spans_opt {
+                        let (em_bg, em_fg) = match kind {
+                            DiffLineKind::Added => {
+                                (self.palette.pill_ok_bg, self.palette.pill_ok_fg)
+                            }
+                            _ => (self.palette.pill_err_bg, self.palette.pill_err_fg),
+                        };
+                        let right_lim = left + max_w - pad;
+                        let mut cx = left + pad;
+                        for sp in spans {
+                            if cx >= right_lim {
+                                break;
+                            }
+                            if let Some(seg) = text.get(sp.start..sp.end) {
+                                let clipped = self.clip_with_ellipsis(
+                                    seg,
+                                    self.fonts.code,
+                                    (right_lim - cx).max(scale_dp(12, dpi)),
+                                );
+                                let (sw, _) = self.measure(&clipped, self.fonts.code);
+                                if sp.emphasized && sw > 0 {
+                                    self.fill_box(
+                                        cx,
+                                        y + 1,
+                                        (cx + sw).min(right_lim),
+                                        y + self.line_h - 1,
+                                        em_bg,
+                                    );
+                                }
+                                let seg_fg = if sp.emphasized { em_fg } else { fg };
+                                self.draw_text_at(cx, y, &clipped, self.fonts.code, seg_fg);
+                                cx += sw;
+                            }
+                        }
+                    } else {
+                        let clipped = self.clip_with_ellipsis(
+                            text,
+                            self.fonts.code,
+                            (max_w - pad * 2).max(scale_dp(40, dpi)),
+                        );
+                        self.draw_text_at(left + pad, y, &clipped, self.fonts.code, fg);
+                    }
                     y += self.line_h;
                 }
             }
