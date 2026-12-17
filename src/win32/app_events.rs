@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SC_KEYMENU, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_COPYDATA,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETREDRAW,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETREDRAW,
     WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
 };
 
@@ -164,6 +164,17 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         }
         WM_MOUSEWHEEL => {
             handle_mouse_wheel(hwnd, state, wparam, lparam);
+            0
+        }
+        WM_SETFOCUS => {
+            if !state.parity.modal_open
+                && state.settings.reader_mode != ReaderMode::Reader
+                && !state.editor.is_null()
+                && (!state.find_bar.visible
+                    || !state.find_bar.is_child_control(unsafe { GetFocus() }))
+            {
+                unsafe { SetFocus(state.editor) };
+            }
             0
         }
         WM_KEYDOWN => {

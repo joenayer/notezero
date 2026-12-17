@@ -3,9 +3,11 @@
 
 use crate::core::reader::{DocBlock, DocFormat, DocSpan, Document, ListItem, SpanStyle};
 use crate::core::reader_md_inline::{normalize_ref_label, parse_inlines};
+
+const MAX_QUOTE_DEPTH: u8 = 32;
 pub(crate) use crate::core::reader_md_tables::extract_frontmatter;
 use crate::core::reader_md_tables::{
-    maybe_convert_alert, parse_table_delimiter, split_table_cells,
+    maybe_convert_alert, parse_table_delimiter, split_table_cells, unescape_url,
 };
 
 /// Parses CommonMark + GFM Markdown (with YAML frontmatter and GFM Callout Alerts).
@@ -47,29 +49,48 @@ pub(crate) fn parse_markdown_body_slice(
 pub(crate) fn collect_link_defs(lines: &[&str]) -> Vec<(String, String)> {
     let mut defs: Vec<(String, String)> = Vec::new();
     let mut in_fence: Option<(u8, usize)> = None;
-    for &line in lines {
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
         if let Some((fc, flen)) = in_fence {
             if is_closing_fence(line, fc, flen) {
                 in_fence = None;
             }
+            i += 1;
             continue;
         }
         if let Some((fc, flen, _)) = parse_opening_fence(line) {
             in_fence = Some((fc, flen));
+            i += 1;
             continue;
         }
-        if let Some((label, url)) = parse_link_def_line(line) {
+        if let Some((label, url, consumed)) = parse_link_def_at(lines, i) {
             if !defs.iter().any(|(k, _)| k == &label) {
                 defs.push((label, url));
             }
+            i += consumed;
+            continue;
         }
+        i += 1;
     }
     defs
 }
 
-pub(crate) fn parse_link_def_line(line: &str) -> Option<(String, String)> {
-    let (indent, rest) = strip_up_to_3_spaces(line)?;
-    let _ = indent;
+fn parse_link_def_url(after: &str) -> Option<String> {
+    let raw = if let Some(inner) = after.strip_prefix('<') {
+        let end = inner.find('>')?;
+        &inner[..end]
+    } else {
+        after.split_whitespace().next()?
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    Some(unescape_url(raw))
+}
+
+pub(crate) fn parse_link_def_at(lines: &[&str], idx: usize) -> Option<(String, String, usize)> {
+    let (_, rest) = strip_up_to_3_spaces(lines[idx])?;
     let rest = rest.strip_prefix('[')?;
     if rest.starts_with('^') {
         return None;
@@ -79,21 +100,21 @@ pub(crate) fn parse_link_def_line(line: &str) -> Option<(String, String)> {
     if raw_label.trim().is_empty() || raw_label.contains('[') {
         return None;
     }
-    let after = rest[close + 2..].trim();
-    if after.is_empty() {
-        return None;
-    }
-    let url = if let Some(inner) = after.strip_prefix('<') {
-        let end = inner.find('>')?;
-        inner[..end].to_owned()
-    } else {
-        after.split_whitespace().next()?.to_owned()
-    };
     let key = normalize_ref_label(raw_label);
     if key.is_empty() {
         return None;
     }
-    Some((key, url))
+    let after = rest[close + 2..].trim();
+    if !after.is_empty() {
+        return Some((key, parse_link_def_url(after)?, 1));
+    }
+    if idx + 1 < lines.len() {
+        let next = lines[idx + 1].trim();
+        if !next.is_empty() && !next.starts_with('[') {
+            return Some((key, parse_link_def_url(next)?, 2));
+        }
+    }
+    None
 }
 
 fn strip_up_to_3_spaces(line: &str) -> Option<(usize, &str)> {
@@ -326,8 +347,8 @@ fn parse_blocks(
             continue;
         }
         // Link reference definition (consumed, not emitted)
-        if parse_link_def_line(line).is_some() {
-            i += 1;
+        if let Some((_, _, consumed)) = parse_link_def_at(lines, i) {
+            i += consumed;
             continue;
         }
         // Fenced code block
@@ -378,6 +399,18 @@ fn parse_blocks(
             while i < total && is_blockquote_line(lines[i]) {
                 q_lines.push(strip_blockquote_prefix(lines[i]));
                 i += 1;
+            }
+            if quote_depth >= MAX_QUOTE_DEPTH {
+                let joined = q_lines.join("\n");
+                let mut spans = Vec::new();
+                parse_inlines(&joined, defs, &SpanStyle::default(), &mut spans);
+                if !spans.is_empty() {
+                    blocks.push(DocBlock::Paragraph {
+                        source_line: src_line,
+                        spans,
+                    });
+                }
+                continue;
             }
             let inner = parse_blocks(&q_lines, src_line.saturating_sub(1), defs, quote_depth + 1);
             blocks.push(maybe_convert_alert(inner, quote_depth + 1, src_line));

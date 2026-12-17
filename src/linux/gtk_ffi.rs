@@ -19,6 +19,10 @@ pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
 pub const GTK_FILE_CHOOSER_ACTION_SAVE: c_int = 1;
 pub const GTK_RESPONSE_ACCEPT: c_int = -3;
 pub const GTK_RESPONSE_CANCEL: c_int = -6;
+pub const GTK_RESPONSE_YES: c_int = -8;
+pub const GTK_RESPONSE_NO: c_int = -9;
+pub const GDK_CONTROL_MASK: c_uint = 1 << 2;
+pub const GDK_SHIFT_MASK: c_uint = 1 << 0;
 
 const RTLD_LAZY: c_int = 1;
 const RTLD_LOCAL: c_int = 0;
@@ -71,6 +75,7 @@ pub struct GtkLib {
     pub gtk_widget_destroy: unsafe extern "C" fn(GtkWidget),
     pub gtk_widget_set_tooltip_text: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_widget_set_size_request: unsafe extern "C" fn(GtkWidget, c_int, c_int),
+    pub gtk_widget_grab_focus: unsafe extern "C" fn(GtkWidget),
     pub gtk_button_new_with_label: unsafe extern "C" fn(*const c_char) -> GtkWidget,
     pub gtk_button_set_label: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_notebook_new: unsafe extern "C" fn() -> GtkWidget,
@@ -95,14 +100,34 @@ pub struct GtkLib {
     pub gtk_text_view_set_top_margin: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_text_view_set_bottom_margin: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_text_buffer_set_text: unsafe extern "C" fn(GtkTextBuffer, *const c_char, c_int),
+    pub gtk_text_buffer_insert:
+        unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, *const c_char, c_int),
     pub gtk_text_buffer_get_start_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_end_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
+    pub gtk_text_buffer_get_iter_at_offset:
+        unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, c_int),
+    pub gtk_text_buffer_select_range:
+        unsafe extern "C" fn(GtkTextBuffer, *const GtkTextIter, *const GtkTextIter),
+    pub gtk_text_buffer_get_char_count: unsafe extern "C" fn(GtkTextBuffer) -> c_int,
+    pub gtk_text_buffer_get_tag_table: unsafe extern "C" fn(GtkTextBuffer) -> GPointer,
+    pub gtk_text_tag_table_lookup: unsafe extern "C" fn(GPointer, *const c_char) -> GPointer,
+    pub gtk_text_buffer_create_tag:
+        unsafe extern "C" fn(GtkTextBuffer, *const c_char, ...) -> GPointer,
+    pub gtk_text_buffer_apply_tag_by_name:
+        unsafe extern "C" fn(GtkTextBuffer, *const c_char, *const GtkTextIter, *const GtkTextIter),
+    pub gtk_text_view_scroll_to_iter:
+        unsafe extern "C" fn(GtkWidget, *mut GtkTextIter, f64, c_int, f64, f64) -> c_int,
     pub gtk_text_buffer_get_text: unsafe extern "C" fn(
         GtkTextBuffer,
         *const GtkTextIter,
         *const GtkTextIter,
         c_int,
     ) -> *mut c_char,
+    pub gtk_dialog_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_dialog_get_content_area: unsafe extern "C" fn(GtkWidget) -> GtkWidget,
+    pub gtk_dialog_add_button: unsafe extern "C" fn(GtkWidget, *const c_char, c_int) -> GtkWidget,
+    pub gdk_event_get_keyval: unsafe extern "C" fn(GPointer, *mut c_uint) -> c_int,
+    pub gdk_event_get_state: unsafe extern "C" fn(GPointer, *mut c_uint) -> c_int,
     pub gtk_label_new: unsafe extern "C" fn(*const c_char) -> GtkWidget,
     pub gtk_label_set_text: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_label_set_xalign: unsafe extern "C" fn(GtkWidget, f32),
@@ -192,6 +217,8 @@ impl GtkLib {
                     .ok_or("gtk_widget_set_tooltip_text")?,
                 gtk_widget_set_size_request: load_sym(handle, b"gtk_widget_set_size_request\0")
                     .ok_or("gtk_widget_set_size_request")?,
+                gtk_widget_grab_focus: load_sym(handle, b"gtk_widget_grab_focus\0")
+                    .ok_or("gtk_widget_grab_focus")?,
                 gtk_button_new_with_label: load_sym(handle, b"gtk_button_new_with_label\0")
                     .ok_or("gtk_button_new_with_label")?,
                 gtk_button_set_label: load_sym(handle, b"gtk_button_set_label\0")
@@ -246,6 +273,8 @@ impl GtkLib {
                 .ok_or("gtk_text_view_set_bottom_margin")?,
                 gtk_text_buffer_set_text: load_sym(handle, b"gtk_text_buffer_set_text\0")
                     .ok_or("gtk_text_buffer_set_text")?,
+                gtk_text_buffer_insert: load_sym(handle, b"gtk_text_buffer_insert\0")
+                    .ok_or("gtk_text_buffer_insert")?,
                 gtk_text_buffer_get_start_iter: load_sym(
                     handle,
                     b"gtk_text_buffer_get_start_iter\0",
@@ -253,8 +282,42 @@ impl GtkLib {
                 .ok_or("gtk_text_buffer_get_start_iter")?,
                 gtk_text_buffer_get_end_iter: load_sym(handle, b"gtk_text_buffer_get_end_iter\0")
                     .ok_or("gtk_text_buffer_get_end_iter")?,
+                gtk_text_buffer_get_iter_at_offset: load_sym(
+                    handle,
+                    b"gtk_text_buffer_get_iter_at_offset\0",
+                )
+                .ok_or("gtk_text_buffer_get_iter_at_offset")?,
+                gtk_text_buffer_select_range: load_sym(handle, b"gtk_text_buffer_select_range\0")
+                    .ok_or("gtk_text_buffer_select_range")?,
+                gtk_text_buffer_get_char_count: load_sym(
+                    handle,
+                    b"gtk_text_buffer_get_char_count\0",
+                )
+                .ok_or("gtk_text_buffer_get_char_count")?,
+                gtk_text_buffer_get_tag_table: load_sym(handle, b"gtk_text_buffer_get_tag_table\0")
+                    .ok_or("gtk_text_buffer_get_tag_table")?,
+                gtk_text_tag_table_lookup: load_sym(handle, b"gtk_text_tag_table_lookup\0")
+                    .ok_or("gtk_text_tag_table_lookup")?,
+                gtk_text_buffer_create_tag: load_sym(handle, b"gtk_text_buffer_create_tag\0")
+                    .ok_or("gtk_text_buffer_create_tag")?,
+                gtk_text_buffer_apply_tag_by_name: load_sym(
+                    handle,
+                    b"gtk_text_buffer_apply_tag_by_name\0",
+                )
+                .ok_or("gtk_text_buffer_apply_tag_by_name")?,
+                gtk_text_view_scroll_to_iter: load_sym(handle, b"gtk_text_view_scroll_to_iter\0")
+                    .ok_or("gtk_text_view_scroll_to_iter")?,
                 gtk_text_buffer_get_text: load_sym(handle, b"gtk_text_buffer_get_text\0")
                     .ok_or("gtk_text_buffer_get_text")?,
+                gtk_dialog_new: load_sym(handle, b"gtk_dialog_new\0").ok_or("gtk_dialog_new")?,
+                gtk_dialog_get_content_area: load_sym(handle, b"gtk_dialog_get_content_area\0")
+                    .ok_or("gtk_dialog_get_content_area")?,
+                gtk_dialog_add_button: load_sym(handle, b"gtk_dialog_add_button\0")
+                    .ok_or("gtk_dialog_add_button")?,
+                gdk_event_get_keyval: load_sym(handle, b"gdk_event_get_keyval\0")
+                    .ok_or("gdk_event_get_keyval")?,
+                gdk_event_get_state: load_sym(handle, b"gdk_event_get_state\0")
+                    .ok_or("gdk_event_get_state")?,
                 gtk_label_new: load_sym(handle, b"gtk_label_new\0").ok_or("gtk_label_new")?,
                 gtk_label_set_text: load_sym(handle, b"gtk_label_set_text\0")
                     .ok_or("gtk_label_set_text")?,

@@ -484,17 +484,20 @@ pub fn paint_reader_view(
                 dry_run: false,
                 record_anchors: !cache_hit,
             };
+            let diff_spans = crate::win32::reader_blocks::compute_diff_inline_spans(&doc.blocks);
+            let span_at = |i: usize| diff_spans.get(i..i + 1).unwrap_or(&[]);
+            let cull_margin = scale_dp(VIEWPORT_CULL_MARGIN_DP, dpi);
             if cache_hit {
-                let range = visible_block_range(
+                for idx in visible_block_range(
                     &state.block_tops,
                     &state.block_bottoms,
                     state.scroll_y,
                     h,
-                    scale_dp(VIEWPORT_CULL_MARGIN_DP, dpi),
-                );
-                for idx in range {
-                    let _ = ctx.render_blocks(
+                    cull_margin,
+                ) {
+                    let _ = ctx.render_blocks_with_diff(
                         &doc.blocks[idx..idx + 1],
+                        span_at(idx),
                         col_left,
                         state.block_tops[idx],
                         col_w,
@@ -502,9 +505,15 @@ pub fn paint_reader_view(
                 }
             } else {
                 let mut y = scale_dp(20, dpi);
-                for block in &doc.blocks {
+                for (idx, block) in doc.blocks.iter().enumerate() {
                     state.block_tops.push(y);
-                    y = ctx.render_blocks(std::slice::from_ref(block), col_left, y, col_w);
+                    y = ctx.render_blocks_with_diff(
+                        std::slice::from_ref(block),
+                        span_at(idx),
+                        col_left,
+                        y,
+                        col_w,
+                    );
                     state.block_bottoms.push(y);
                 }
                 state.content_height = y + scale_dp(32, dpi);
@@ -520,16 +529,16 @@ pub fn paint_reader_view(
                             let bg2 = CreateSolidBrush(palette.window_bg);
                             FillRect(mem_dc, &local_rect, bg2);
                             DeleteObject(bg2);
-                            let range = visible_block_range(
+                            for idx in visible_block_range(
                                 &state.block_tops,
                                 &state.block_bottoms,
                                 state.scroll_y,
                                 h,
-                                scale_dp(VIEWPORT_CULL_MARGIN_DP, dpi),
-                            );
-                            for idx in range {
-                                let _ = ctx.render_blocks(
+                                cull_margin,
+                            ) {
+                                let _ = ctx.render_blocks_with_diff(
                                     &doc.blocks[idx..idx + 1],
+                                    span_at(idx),
                                     col_left,
                                     state.block_tops[idx],
                                     col_w,
@@ -568,32 +577,19 @@ pub(crate) fn fit_prefix_chars<'a>(
     font: HFONT,
     max_px: i32,
 ) -> &'a str {
-    if text.is_empty() {
+    if text.is_empty() || ctx.measure(text, font).0 <= max_px {
         return text;
     }
-    let (full_w, _) = ctx.measure(text, font);
-    if full_w <= max_px {
-        return text;
-    }
-    let mut ends: Vec<usize> = text.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
-    if ends.is_empty() {
-        return text;
-    }
-    let mut lo = 0usize;
-    let mut hi = ends.len();
-    let mut best = 1usize; // always advance at least 1 char to avoid infinite loop
+    let ends: Vec<usize> = text.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let (mut lo, mut hi, mut best) = (0usize, ends.len(), 1usize);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let end = ends[mid];
-        let (w, _) = ctx.measure(&text[..end], font);
-        if w <= max_px {
+        if ctx.measure(&text[..ends[mid]], font).0 <= max_px {
             best = mid + 1;
             lo = mid + 1;
         } else {
             hi = mid;
         }
     }
-    let idx = best.saturating_sub(1).min(ends.len() - 1);
-    let end = ends.swap_remove(idx);
-    &text[..end]
+    &text[..ends[best.saturating_sub(1).min(ends.len() - 1)]]
 }

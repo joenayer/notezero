@@ -84,8 +84,20 @@ pub fn is_safe_link(raw: &str) -> bool {
         return true;
     }
 
-    // Check for explicit scheme (RFC 3986: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":")
+    // Block HTML-entity-encoded colons before the first path/query/fragment separator
+    // (e.g. `javascript&#58;alert(1)` or `javascript&colon;alert(1)` — CVE-2026-20841).
     let lower = trimmed.to_ascii_lowercase();
+    let before_path = lower.split(['/', '\\', '?']).next().unwrap_or("");
+    let before_frag = match before_path.find('#') {
+        Some(idx) if idx > 0 && before_path.as_bytes()[idx - 1] == b'&' => before_path,
+        Some(idx) => &before_path[..idx],
+        None => before_path,
+    };
+    if before_frag.contains("&#") || before_frag.contains("&colon;") {
+        return false;
+    }
+
+    // Check for explicit scheme (RFC 3986: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":")
     if let Some(colon_idx) = lower.find(':') {
         let before_colon = &lower[..colon_idx];
         // Block Windows drive-letter paths like C:\foo or C:/foo

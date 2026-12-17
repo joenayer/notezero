@@ -3,12 +3,15 @@
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::HFONT;
-use windows_sys::Win32::UI::Controls::BST_CHECKED;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Controls::{BST_CHECKED, EM_SETSEL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetWindowTextLengthW, GetWindowTextW, MoveWindow, SendMessageW,
-    SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
-    ES_AUTOHSCROLL, HMENU, SW_HIDE, SW_SHOW, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
+    CreateWindowExW, DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, MoveWindow,
+    SendMessageW, SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
+    BS_AUTOCHECKBOX, BS_PUSHBUTTON, ES_AUTOHSCROLL, HMENU, MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN,
+    WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
 use crate::win32::theme::apply_control_theme;
@@ -375,6 +378,90 @@ impl FindBar {
     pub fn is_child_control(&self, hwnd: HWND) -> bool {
         self.all_controls().contains(&hwnd)
     }
+
+    pub fn focus_cycle(&self, current: HWND, reverse: bool) {
+        let mut order: Vec<HWND> = vec![self.find_edit];
+        if self.show_replace {
+            order.push(self.replace_edit);
+        }
+        order.extend([self.btn_next, self.btn_prev]);
+        if self.show_replace {
+            order.extend([self.btn_replace, self.btn_replace_all]);
+        }
+        order.extend([
+            self.chk_case,
+            self.chk_wrap,
+            self.chk_regex,
+            self.chk_extended,
+            self.btn_close,
+        ]);
+        let idx = order.iter().position(|&h| h == current).unwrap_or(0);
+        let next = if reverse {
+            if idx == 0 {
+                order.len() - 1
+            } else {
+                idx - 1
+            }
+        } else {
+            (idx + 1) % order.len()
+        };
+        if let Some(&target) = order.get(next) {
+            if !target.is_null() {
+                unsafe { SetFocus(target) };
+            }
+        }
+    }
+}
+
+/// Intercepts Find Bar keyboard shortcuts (`Enter`, `Shift+Enter`, `Esc`, `Tab`, `Ctrl+A`,
+/// and edit-local `Ctrl+C/V/X/Z/Del`) before main-window accelerators can hijack them.
+pub(crate) fn handle_message(state: &mut crate::win32::app::AppState, msg: &MSG) -> bool {
+    if !state.find_bar.visible || msg.message != WM_KEYDOWN {
+        return false;
+    }
+    let vk = msg.wParam as u16;
+    let in_find = state.find_bar.is_child_control(msg.hwnd);
+    if vk == VK_ESCAPE && (in_find || msg.hwnd == state.editor || msg.hwnd == state.hwnd) {
+        state.find_bar.close();
+        state.layout_children();
+        state.invalidate();
+        if state.settings.reader_mode != notezero::core::settings::ReaderMode::Reader
+            && !state.editor.is_null()
+        {
+            unsafe { SetFocus(state.editor) };
+        }
+        return true;
+    }
+    if !in_find {
+        return false;
+    }
+    let shift = (unsafe { GetKeyState(VK_SHIFT as i32) } as u16 & 0x8000) != 0;
+    let ctrl = (unsafe { GetKeyState(VK_CONTROL as i32) } as u16 & 0x8000) != 0;
+    let in_edit = msg.hwnd == state.find_bar.find_edit || msg.hwnd == state.find_bar.replace_edit;
+    if vk == VK_RETURN {
+        if msg.hwnd == state.find_bar.replace_edit {
+            state.run_replace_next();
+        } else {
+            state.run_find(!shift);
+        }
+        return true;
+    }
+    if vk == VK_TAB {
+        state.find_bar.focus_cycle(msg.hwnd, shift);
+        return true;
+    }
+    if in_edit && ctrl && vk == b'A' as u16 {
+        unsafe { SendMessageW(msg.hwnd, EM_SETSEL, 0, -1) };
+        return true;
+    }
+    if in_edit && ((ctrl && matches!(vk as u8, b'C' | b'V' | b'X' | b'Z')) || vk == VK_DELETE) {
+        unsafe {
+            TranslateMessage(msg);
+            DispatchMessageW(msg);
+        }
+        return true;
+    }
+    false
 }
 
 fn read_hwnd_text(hwnd: HWND) -> String {

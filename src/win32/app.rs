@@ -43,8 +43,8 @@ use crate::win32::dialogs::{
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
 use crate::win32::large_file::{
-    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
-    utf16_crlf_offset_in_lf, INITIAL_EDIT_CHUNK_BYTES,
+    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end, resolve_caret_byte,
+    INITIAL_EDIT_CHUNK_BYTES,
 };
 use crate::win32::menu::{build_accelerators, MenuTabState, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
@@ -273,12 +273,17 @@ impl AppState {
         tab.cursor_line = line;
         tab.cursor_col = col;
         let mut changed = moved;
-        if !is_large_file(tab.text.len()) {
-            let byte_pos = utf16_crlf_offset_in_lf(&tab.text, start_u16 as usize);
-            if tab.cursor_byte != byte_pos {
-                tab.cursor_byte = byte_pos;
-                changed = true;
-            }
+        let byte_pos = resolve_caret_byte(
+            &tab.text,
+            start_u16 as usize,
+            line,
+            col,
+            moved,
+            tab.cursor_byte,
+        );
+        if tab.cursor_byte != byte_pos {
+            tab.cursor_byte = byte_pos;
+            changed = true;
         }
         if changed {
             crate::win32::focus_ui::center_editor_typewriter(self);
@@ -308,9 +313,14 @@ impl AppState {
             let tab = self.tab_mut();
             tab.cursor_line = line;
             tab.cursor_col = col;
-            if !is_large_file(tab.text.len()) {
-                tab.cursor_byte = utf16_crlf_offset_in_lf(&tab.text, start_u16 as usize);
-            }
+            tab.cursor_byte = resolve_caret_byte(
+                &tab.text,
+                start_u16 as usize,
+                line,
+                col,
+                true,
+                tab.cursor_byte,
+            );
             return;
         }
         let raw = read_edit_text(self.editor);
@@ -337,18 +347,14 @@ impl AppState {
         if changed {
             mark_content_edited(self);
         }
-        unsafe {
-            SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
-        }
+        unsafe { SendMessageW(self.editor, EM_SETMODIFY, 0, 0) };
     }
 
     pub(crate) fn load_active_tab_into_editor(&mut self) {
         if is_large_file(self.tab().text.len()) && self.settings.word_wrap {
             self.settings.word_wrap = false;
-            unsafe {
-                if !self.editor.is_null() {
-                    DestroyWindow(self.editor);
-                }
+            if !self.editor.is_null() {
+                unsafe { DestroyWindow(self.editor) };
             }
             self.create_editor();
         }
@@ -393,11 +399,12 @@ impl AppState {
 
     pub(crate) fn update_window_title(&self) {
         let t = self.tab();
-        let prefix = if t.dirty { "*" } else { "" };
-        let title = to_wide(&format!("{prefix}{} - NoteZero", t.title));
-        unsafe {
-            SetWindowTextW(self.hwnd, title.as_ptr());
-        }
+        let title = to_wide(&format!(
+            "{}{} - NoteZero",
+            if t.dirty { "*" } else { "" },
+            t.title
+        ));
+        unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
     }
 
     pub(crate) fn refresh_menus(&self) {
@@ -424,23 +431,17 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         return 0;
     }
     set_portable_mode(opts.portable);
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
-    let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
     let class_name = to_wide(MAIN_WINDOW_CLASS);
-    let h_icon = unsafe {
-        LoadImageW(
-            hinst,
-            IDI_APP_ICON as *const u16,
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE,
-        ) as HICON
+    let (hinst, h_icon, h_icon_sm) = unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let h = GetModuleHandleW(std::ptr::null());
+        let id = IDI_APP_ICON as *const u16;
+        (
+            h,
+            LoadImageW(h, id, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) as HICON,
+            LoadImageW(h, id, IMAGE_ICON, 16, 16, 0) as HICON,
+        )
     };
-    let h_icon_sm =
-        unsafe { LoadImageW(hinst, IDI_APP_ICON as *const u16, IMAGE_ICON, 16, 16, 0) as HICON };
 
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -456,9 +457,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         lpszClassName: class_name.as_ptr(),
         hIconSm: h_icon_sm,
     };
-    unsafe {
-        RegisterClassExW(&wc);
-    }
+    unsafe { RegisterClassExW(&wc) };
 
     let mut settings = load_settings();
     if let Some(theme_override) = opts.theme_override {
@@ -489,13 +488,9 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     }
 
     apply_dark_titlebar(hwnd, palette.dark);
-    let initial_dpi = {
-        let d = unsafe { GetDpiForWindow(hwnd) };
-        if d == 0 {
-            96
-        } else {
-            d
-        }
+    let initial_dpi = match unsafe { GetDpiForWindow(hwnd) } {
+        0 => 96,
+        d => d,
     };
     let metrics = LayoutMetrics::for_dpi(initial_dpi);
     let ui_fonts = UiFonts::create(initial_dpi);
@@ -579,16 +574,18 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
-    }
-    if opts.benchmark_exit {
-        unsafe { PostQuitMessage(0) };
+        if opts.benchmark_exit {
+            PostQuitMessage(0);
+        }
     }
 
     let haccel = build_accelerators();
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     unsafe {
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            if TranslateAcceleratorW(hwnd, haccel, &msg) == 0 {
+            if !crate::win32::find_bar::handle_message(&mut *state_ptr, &msg)
+                && TranslateAcceleratorW(hwnd, haccel, &msg) == 0
+            {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }

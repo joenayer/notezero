@@ -13,7 +13,7 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
 
     let lines: Vec<&str> = markdown.split('\n').collect();
     let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
-    let mut in_fence: Option<char> = None;
+    let mut in_fence: Option<(u8, usize)> = None;
     let mut i = 0;
 
     while i < lines.len() {
@@ -21,17 +21,17 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let trimmed = line.trim();
 
-        // Track fenced code blocks (``` or ~~~) and leave them completely untouched.
-        if let Some(fence_ch) = in_fence {
+        // Track fenced code blocks (``` or ~~~) identically to reader_markdown / reader_cache.
+        if let Some((fc, flen)) = in_fence {
             out_lines.push(line.to_owned());
-            if is_fence_delimiter(trimmed, fence_ch) {
+            if crate::core::reader_markdown::is_closing_fence(line, fc, flen) {
                 in_fence = None;
             }
             i += 1;
             continue;
         }
-        if let Some(fence_ch) = opening_fence_char(trimmed) {
-            in_fence = Some(fence_ch);
+        if let Some((fc, flen, _)) = crate::core::reader_markdown::parse_opening_fence(line) {
+            in_fence = Some((fc, flen));
             out_lines.push(line.to_owned());
             i += 1;
             continue;
@@ -304,28 +304,6 @@ fn is_valid_inline_math(inner: &str, next_is_digit: bool) -> bool {
         return false;
     }
     true
-}
-
-fn opening_fence_char(trimmed: &str) -> Option<char> {
-    if trimmed.starts_with("```") {
-        Some('`')
-    } else if trimmed.starts_with("~~~") {
-        Some('~')
-    } else {
-        None
-    }
-}
-
-fn is_fence_delimiter(trimmed: &str, ch: char) -> bool {
-    let mut count = 0;
-    for c in trimmed.chars() {
-        if c == ch {
-            count += 1;
-        } else {
-            return false;
-        }
-    }
-    count >= 3
 }
 
 // --- LaTeX Command & Script Helpers ---

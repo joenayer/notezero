@@ -15,7 +15,7 @@ use notezero::core::syntax::{tokenize_code_line, SyntaxTokenKind};
 
 const GLYPH_CHECKMARK: &str = "\u{E73E}";
 
-fn compute_diff_inline_spans(blocks: &[DocBlock]) -> Vec<Option<Vec<InlineDiffSpan>>> {
+pub(crate) fn compute_diff_inline_spans(blocks: &[DocBlock]) -> Vec<Option<Vec<InlineDiffSpan>>> {
     let has_diff = blocks.iter().any(|b| {
         matches!(
             b,
@@ -86,15 +86,26 @@ impl<'a> PaintCtx<'a> {
         &mut self,
         blocks: &[DocBlock],
         left: i32,
-        mut y: i32,
+        y: i32,
         max_w: i32,
     ) -> i32 {
-        let dpi = self.dpi;
         let diff_spans = if self.dry_run {
             Vec::new()
         } else {
             compute_diff_inline_spans(blocks)
         };
+        self.render_blocks_with_diff(blocks, &diff_spans, left, y, max_w)
+    }
+
+    pub(crate) fn render_blocks_with_diff(
+        &mut self,
+        blocks: &[DocBlock],
+        diff_spans: &[Option<Vec<InlineDiffSpan>>],
+        left: i32,
+        mut y: i32,
+        max_w: i32,
+    ) -> i32 {
+        let dpi = self.dpi;
         for (block_idx, block) in blocks.iter().enumerate() {
             match block {
                 DocBlock::Heading {

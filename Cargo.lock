@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "notezero"
-version = "0.7.0-beta"
+version = "0.8.0-beta"
 dependencies = [
  "windows-sys",
 ]

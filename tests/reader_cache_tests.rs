@@ -189,3 +189,63 @@ fn non_markdown_formats_pass_through_cleanly() {
     assert_eq!(doc, parse_document(json, Some("data.json")));
     assert_eq!(cache.stats().chunks_total, 0);
 }
+
+#[test]
+fn indented_fences_unclosed_math_crlf_and_gfm_tables_match_full_parse() {
+    let tricky = concat!(
+        "   ```rust\r\n",
+        "   $$\r\n",
+        "   let x = 1;\r\n",
+        "   ```\r\n\r\n",
+        "Unclosed math block:\r\n",
+        "$$\r\n",
+        "x + y = z\r\n\r\n",
+        "## After Unclosed Math\r\n\r\n",
+        "| Expr | Notes |\r\n",
+        "| --- | --- |\r\n",
+        "| `a | b` | escaped \\| |\r\n\r\n",
+        "Setext Heading\r\n",
+        "---\r\n\r\n",
+        "[multi]:\r\n",
+        "  https://example.org/multiline\r\n\r\n",
+        "See [multi] link.\r\n",
+    );
+    let mut cache = IncrementalReaderCache::new();
+    let inc = cache.parse_document(tricky, Some("tricky.md"));
+    let full = parse_document(tricky, Some("tricky.md"));
+    assert_eq!(inc, full);
+
+    // Table must preserve `a | b` inside a single cell and NOT split on the pipe in code span.
+    let table = full.blocks.iter().find_map(|b| match b {
+        DocBlock::Table { rows, .. } => Some(rows),
+        _ => None,
+    });
+    assert!(table.is_some(), "expected parsed GFM table");
+    let rows = table.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), 2);
+    let cell0: String = rows[0][0].iter().map(|s| s.text.as_str()).collect();
+    let cell1: String = rows[0][1].iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(cell0, "a | b");
+    assert!(rows[0][0].iter().any(|s| s.style.code));
+    assert!(cell1.contains('|'));
+
+    // Setext `---` without `|` must parse as a Heading, NOT a Table.
+    let has_setext = full.blocks.iter().any(|b| {
+        matches!(b, DocBlock::Heading { level: 2, spans, .. }
+            if spans.iter().any(|s| s.text.contains("Setext Heading")))
+    });
+    assert!(has_setext, "Setext --- should remain Heading level 2");
+
+    // Multi-line link definition must resolve on [multi].
+    let has_multiline_link = full.blocks.iter().any(|b| match b {
+        DocBlock::Paragraph { spans, .. } => spans
+            .iter()
+            .any(|s| s.style.link.as_deref() == Some("https://example.org/multiline")),
+        _ => false,
+    });
+    assert!(
+        has_multiline_link,
+        "multi-line link definition must resolve"
+    );
+}

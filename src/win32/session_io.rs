@@ -197,5 +197,11 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
     } else {
         StatusNotice::info(format!("Restored {count} tab(s) from previous session"))
     });
+    let saved_cb = state.tab().cursor_byte;
     state.load_active_tab_into_editor();
+    if saved_cb > 0 {
+        state.tab_mut().cursor_byte = saved_cb;
+        state.set_editor_selection(saved_cb, saved_cb);
+        state.poll_editor_caret();
+    }
 }
