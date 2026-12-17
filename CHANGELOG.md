@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.6.0-beta] - 2026-12-17
+
+### Added
+- **P0 Parity Complete — Find in Files, Line Bookmarks & Typora Focus/Typewriter Mode (PR #42)**:
+  - **Find in Files (`Ctrl+Shift+F`)**: Multi-file recursive folder search with glob filtering, case/regex toggles, binary-file skipping, and clickable match navigation (`src/core/find_in_files.rs`, `src/win32/find_files_dialog.rs`).
+  - **Line Bookmarks (`Ctrl+F2` / `F2` / `Shift+F2`)**: Per-tab line bookmarks with gutter indicators, next/prev cycling, and clear-all support (`src/core/bookmarks.rs`).
+  - **Typora Focus Mode (`F8`) & Typewriter Mode (`F9`)**: Distraction-free active-paragraph dimming and vertical-center caret locking across Source & Reader modes.
+- **P1 Parity Complete — Headless MCP Server, Macros, Split-View Compare & Multi-Cursor (PRs #43 & #44)**:
+  - **Headless MCP Server (`--mcp`)**: Zero-dependency stdio JSON-RPC 2.0 (`2025-03-26`) Model Context Protocol server exposing 11 tools (`notezero_read_file`, `notezero_search_files`, `notezero_convert_markdown`, `notezero_format_json`, `notezero_clean_ai_output`, `notezero_line_ops`, `notezero_outline`, `notezero_stats`, `notezero_diff_files`, `notezero_run_macro`, `notezero_column_edit`) with static zero-allocation `MCP_TOOLS_LIST_JSON`.
+  - **Macro Record/Playback (`.nzmacro`)**: Record, replay, replay-N-times, save, and load repeatable editing macros (`src/core/macros.rs`, `src/win32/macro_ui.rs`).
+  - **Split-View Two-Document Compare & Clone to Other View**: Side-by-side unified diff viewer and tab cloning (`src/core/split_compare.rs`, `src/win32/compare_ui.rs`).
+  - **Multi-Cursor & Rectangular Column Block Editing**: Add next occurrence (`Ctrl+Shift+L` / `Alt+Click`), column block selection, and synchronized multi-caret insertion/deletion (`src/core/multi_cursor.rs`, `src/win32/multicursor_ui.rs`).
+- **P2 Parity Complete — Zero-Admin Default-App Installer, Drive D E2E Suite & Woodpecker CI (PR #45 + `c529f1b`)**:
+  - **Zero-Admin Default-App Installer (`scripts/install_notezero.ps1`, `scripts/uninstall_context_menu.ps1`)**: Full HKCU `App Paths`, `RegisteredApplications`, `Capabilities\FileAssociations`, `OpenWithProgids`, Start Menu shortcut, and clean uninstall without UAC elevation.
+  - **Automated Windows 11 Drive D E2E Smoke & Benchmark Suite (`scripts/e2e_drive_d.ps1`)**: 11/11 live checks verifying sub-1 MiB PE size, 50 ms median cold startup, 2.88 MB Reader RAM, 0 GDI/USER handle drift, 5 MB & 20 MB live opens, 11-tool `--mcp` stdio round-trips, and HKCU default-app registration.
+  - **Woodpecker CI (`https://ci.jmcbinc.com/repos/6`)**: Active self-hosted CI pipeline running fmt, clippy (Linux + Win64), tests, 28/28 guardrails, and sub-1 MiB Win64 cross-compilation.
+
+### Hardened & Guardrails
+- **SDLC Guardrails 23–28 (`scripts/verify_guardrails.py`)**: Enforced UI-surface reachability for every `IDM_*` command (Rule 23), zero `std::process::Command` in `src/win32/` in favor of `ShellExecuteW`, and strict ASCII-only PowerShell 5.1 safety across all `scripts/*.ps1` (Rule 28).
+- **Sub-1 MiB Win64 Budget Maintained**: Optimized `assets/notezero.ico` (`5,891` B) and zero-allocation static MCP metadata to keep the stripped Win64 release binary under `1,048,576` B (`~1,018 KiB`) with all P0–P2 features enabled.
+
 ## [1.7.0] - 2026-12-16
 
 ### Added
