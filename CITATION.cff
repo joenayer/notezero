@@ -6,7 +6,7 @@ authors:
   - name: "NoteZero contributors"
 repository-code: "https://github.com/joenayer/notezero"
 url: "https://github.com/joenayer/notezero"
-license: "MIT"
+license: "MIT OR Apache-2.0"
 version: "0.8.3-beta"
 keywords:
   - notepad

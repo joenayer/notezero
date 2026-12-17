@@ -3,6 +3,7 @@
 //! Keeps flag parsing, validation, and help/version text in `src/core/` so every
 //! CLI and Windows Notepad-compatible launch flag is 100% unit-testable on Linux CI.
 
+use crate::core::command_spec::{format_cli_options, CompletionShell};
 use crate::core::design_tokens::SemanticPalette;
 use crate::core::encoding::Encoding;
 use crate::core::settings::ThemeMode;
@@ -38,7 +39,11 @@ pub enum CliCommand {
         regex: bool,
         extended: bool,
     },
-    McpServer,
+    McpServer {
+        read_roots: Vec<String>,
+        write_roots: Vec<String>,
+    },
+    Completions(CompletionShell),
     LaunchGui(GuiLaunchArgs),
     Error(String),
 }
@@ -51,28 +56,18 @@ pub fn version_line() -> String {
 /// Formats concise `--help` usage covering both native Windows GUI and headless CLI modes.
 pub fn help_text() -> String {
     format!(
-        "{ver} — Native Windows 11 & Linux Notepad + 19-Format Universal File Reader\n\
+        "{ver} — Native Windows 11 & Linux Notepad + 20-Format Universal File Reader\n\
          \n\
          USAGE:\n\
            notezero [OPTIONS] [FILES...]\n\
            notezero --export-html <INPUT> <OUTPUT> [--dark | --theme <light|dark|paper>]\n\
+           notezero --mcp [--read-root <DIR>] [--write-root <DIR>]\n\
+           notezero --completions <powershell|bash|zsh>\n\
          \n\
          OPTIONS:\n\
-           -V, --version                 Print version and exit\n\
-           -h, --help, /?                Print this help message and exit\n\
-           -n, --new-window              Open a separate window instead of reusing the running instance\n\
-           --portable                    Store settings & session next to the executable (zero registry)\n\
-           --export-html <IN> <OUT>      Export any supported file to standalone offline HTML5\n\
-           --find-in-files <DIR> <Q>     Search folder recursively (options: --include --exclude --case --regex --extended --whole-word)\n\
-           --mcp                         Run headless stdio JSON-RPC 2.0 MCP server for AI coding agents\n\
-           --dark                        Use Dark Mica palette with --export-html\n\
-           --theme <system|light|dark|paper>\n\
-                                         Override theme palette for GUI launch or --export-html\n\
-           /A                            Open files as Windows-1252 ANSI (Notepad parity)\n\
-           /W                            Open files as UTF-16 LE (Notepad parity)\n\
-           --benchmark-exit              Exit immediately after first paint (startup benchmark)\n\
-           --                            Treat all remaining arguments as file paths",
-        ver = version_line()
+         {opts}",
+        ver = version_line(),
+        opts = format_cli_options()
     )
 }
 
@@ -96,7 +91,32 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             return CliCommand::Version;
         }
         if arg == "--mcp" {
-            return CliCommand::McpServer;
+            return parse_mcp_args(args);
+        }
+        if arg == "--completions" {
+            let Some(shell_raw) = args
+                .iter()
+                .skip_while(|a| a.as_str() != "--completions")
+                .nth(1)
+            else {
+                return CliCommand::Error(
+                    "Missing shell for --completions (use powershell, bash, or zsh)".to_string(),
+                );
+            };
+            return match CompletionShell::from_name(shell_raw) {
+                Some(sh) => CliCommand::Completions(sh),
+                None => CliCommand::Error(format!(
+                    "Unknown shell '{shell_raw}' for --completions (use powershell, bash, or zsh)"
+                )),
+            };
+        }
+        if let Some(shell_raw) = arg.strip_prefix("--completions=") {
+            return match CompletionShell::from_name(shell_raw) {
+                Some(sh) => CliCommand::Completions(sh),
+                None => CliCommand::Error(format!(
+                    "Unknown shell '{shell_raw}' for --completions (use powershell, bash, or zsh)"
+                )),
+            };
         }
         if arg == "--help" || arg == "-h" || arg == "/?" {
             return CliCommand::Help;
@@ -233,6 +253,53 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
     }
 
     CliCommand::LaunchGui(opts)
+}
+
+fn parse_mcp_args(args: &[String]) -> CliCommand {
+    let mut read_roots = Vec::new();
+    let mut write_roots = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--read-root" || a == "--automation-read-root" {
+            let Some(v) = args.get(i + 1).filter(|s| !s.is_empty()) else {
+                return CliCommand::Error(format!("Missing directory path for {a}"));
+            };
+            read_roots.push(v.clone());
+            i += 2;
+            continue;
+        }
+        if a == "--write-root" || a == "--automation-write-root" {
+            let Some(v) = args.get(i + 1).filter(|s| !s.is_empty()) else {
+                return CliCommand::Error(format!("Missing directory path for {a}"));
+            };
+            write_roots.push(v.clone());
+            i += 2;
+            continue;
+        }
+        if let Some(v) = a
+            .strip_prefix("--read-root=")
+            .or_else(|| a.strip_prefix("--automation-read-root="))
+        {
+            if v.is_empty() {
+                return CliCommand::Error("Missing directory path for --read-root".to_string());
+            }
+            read_roots.push(v.to_string());
+        } else if let Some(v) = a
+            .strip_prefix("--write-root=")
+            .or_else(|| a.strip_prefix("--automation-write-root="))
+        {
+            if v.is_empty() {
+                return CliCommand::Error("Missing directory path for --write-root".to_string());
+            }
+            write_roots.push(v.to_string());
+        }
+        i += 1;
+    }
+    CliCommand::McpServer {
+        read_roots,
+        write_roots,
+    }
 }
 
 #[cfg(test)]

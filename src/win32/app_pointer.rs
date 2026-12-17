@@ -7,9 +7,8 @@ use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, IDC_SIZEWE, SW_SHOW,
+    GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_HAND, IDC_SIZEWE,
 };
 
 use notezero::core::agent_tools::{
@@ -17,7 +16,6 @@ use notezero::core::agent_tools::{
 };
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::toggle_task_line;
-use notezero::core::security::is_safe_link;
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
@@ -31,7 +29,7 @@ use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::reader_view::ReaderHit;
 use crate::win32::tab_bar::{hit_test_tab_bar, tab_bar_tooltip, visible_tab_slots, TabHit};
 use crate::win32::text_actions::{open_tab_in_new_window, show_tab_context_menu};
-use crate::win32::{to_wide, IDM_EDIT_SETTINGS};
+use crate::win32::IDM_EDIT_SETTINGS;
 
 impl AppState {
     fn hit_split_divider(&self, x: i32, y: i32) -> bool {
@@ -166,7 +164,15 @@ impl AppState {
             self.update_tooltip(command_bar_tooltip(next_cmd_hover).map(str::to_owned));
         } else if let Some(hit) = self.tab().reader.hit_test(x, y) {
             let tip = match hit {
-                ReaderHit::Link(url) => format_reader_link_tooltip(&url),
+                ReaderHit::Link(url) => {
+                    if let Some(target) =
+                        url.strip_prefix(notezero::core::wikilinks::WIKILINK_SCHEME)
+                    {
+                        format!("Open note: [[{target}]]")
+                    } else {
+                        format_reader_link_tooltip(&url)
+                    }
+                }
                 ReaderHit::CopyCode { lang, .. } => format_copy_code_tooltip(&lang),
                 ReaderHit::TaskCheckbox(_) => "Toggle task checkbox".to_owned(),
                 ReaderHit::SecretPill { .. } => "Click to copy or reveal secret".to_owned(),
@@ -396,25 +402,7 @@ impl AppState {
         if let Some(hit) = self.tab().reader.hit_test(x, y) {
             match hit {
                 ReaderHit::Link(url) => {
-                    if is_safe_link(&url) {
-                        let verb = to_wide("open");
-                        let target = to_wide(&url);
-                        unsafe {
-                            ShellExecuteW(
-                                self.hwnd,
-                                verb.as_ptr(),
-                                target.as_ptr(),
-                                std::ptr::null(),
-                                std::ptr::null(),
-                                SW_SHOW,
-                            );
-                        }
-                    } else {
-                        self.status_notice = Some(StatusNotice::warn(
-                            "Blocked untrusted link (CVE-2026-20841)",
-                        ));
-                        self.invalidate();
-                    }
+                    crate::win32::secret_ui::handle_reader_link_click(self, &url);
                 }
                 ReaderHit::TaskCheckbox(line_1based) => {
                     if self.tab().read_only {

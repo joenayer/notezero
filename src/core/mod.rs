@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub mod checkbox;
 pub mod cli;
 pub mod command_palette;
+pub mod command_spec;
 pub mod design_tokens;
 pub mod diff_engine;
 pub mod encoding;
@@ -15,6 +16,7 @@ pub mod inline_diff;
 pub(crate) mod json_fmt;
 pub mod load_progress;
 pub mod macros;
+pub mod mcp_jail;
 pub mod mcp_json;
 pub(crate) mod mcp_schema;
 pub mod mcp_server;
@@ -48,6 +50,7 @@ pub mod sync_scroll;
 pub mod syntax;
 pub mod text_ops;
 pub mod undo;
+pub mod wikilinks;
 pub mod workspace;
 
 /// Tiny, zero-allocation, guaranteed $O(n \log n)$ in-place heapsort that avoids

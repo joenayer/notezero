@@ -8,6 +8,7 @@ use crate::core::diff_engine::compute_unified_diff;
 use crate::core::encoding::{compute_stats, decode_bytes, encode_bytes, DecodeResult};
 use crate::core::find_in_files::{search_directory, FindInFilesOptions};
 use crate::core::macros::{parse_macro, replay_macro};
+use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
 use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
 use crate::core::reader::{detect_format, extract_outline, parse_document};
@@ -20,7 +21,7 @@ use crate::core::text_ops::{
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -98,9 +99,14 @@ fn tool_err(msg: &str) -> JsonValue {
     ])
 }
 
-/// Processes one newline-delimited JSON-RPC 2.0 request line.
+/// Processes one newline-delimited JSON-RPC 2.0 request line (unrestricted paths).
 /// Returns `None` for notifications (requests with no `id`) or blank lines.
 pub fn handle_jsonrpc_line(line: &str) -> Option<String> {
+    handle_jsonrpc_line_with_jail(line, &McpPathJail::unrestricted())
+}
+
+/// Processes one JSON-RPC 2.0 request line while enforcing canonicalized `McpPathJail` roots.
+pub fn handle_jsonrpc_line_with_jail(line: &str, jail: &McpPathJail) -> Option<String> {
     let trimmed = line.trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return None;
@@ -158,23 +164,23 @@ pub fn handle_jsonrpc_line(line: &str) -> Option<String> {
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or_else(|| obj(vec![]));
-            Some(rpc_ok(id, dispatch_tool(name, &args)))
+            Some(rpc_ok(id, dispatch_tool(name, &args, jail)))
         }
         _ => Some(rpc_err(id, -32601, &format!("Method not found: {method}"))),
     }
 }
 
-fn dispatch_tool(name: &str, args: &JsonValue) -> JsonValue {
+fn dispatch_tool(name: &str, args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     match name {
-        "notezero_read_file" => tool_read_file(args),
-        "notezero_search_files" => tool_search_files(args),
-        "notezero_replace_in_file" => tool_replace_in_file(args),
-        "notezero_diff_files" => tool_diff_files(args),
-        "notezero_export_html" => tool_export_html(args),
+        "notezero_read_file" => tool_read_file(args, jail),
+        "notezero_search_files" => tool_search_files(args, jail),
+        "notezero_replace_in_file" => tool_replace_in_file(args, jail),
+        "notezero_diff_files" => tool_diff_files(args, jail),
+        "notezero_export_html" => tool_export_html(args, jail),
         "notezero_text_ops" => tool_text_ops(args),
-        "notezero_document_outline" => tool_outline(args),
+        "notezero_document_outline" => tool_outline(args, jail),
         "notezero_run_macro" => tool_run_macro(args),
-        "notezero_stats" => tool_stats(args),
+        "notezero_stats" => tool_stats(args, jail),
         "notezero_clean_ai" => tool_clean_ai(args),
         "notezero_column_edit" => tool_column_edit(args),
         _ => tool_err(&format!(
@@ -183,18 +189,19 @@ fn dispatch_tool(name: &str, args: &JsonValue) -> JsonValue {
     }
 }
 
-fn read_decoded(path: &str) -> Result<(String, DecodeResult), String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read '{path}': {e}"))?;
+fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult), String> {
+    let checked = jail.check_read(path)?;
+    let bytes = fs::read(&checked).map_err(|e| format!("Failed to read '{path}': {e}"))?;
     let decoded = decode_bytes(&bytes);
     let text = decoded.text.clone();
     Ok((text, decoded))
 }
 
-fn tool_read_file(args: &JsonValue) -> JsonValue {
+fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'path'.");
     };
-    let (text, decoded) = match read_decoded(path) {
+    let (text, decoded) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
@@ -222,9 +229,13 @@ fn tool_read_file(args: &JsonValue) -> JsonValue {
     ))
 }
 
-fn tool_search_files(args: &JsonValue) -> JsonValue {
+fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(root) = args.get("root").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'root'.");
+    };
+    let checked_root = match jail.check_read(root) {
+        Ok(p) => p,
+        Err(e) => return tool_err(&e),
     };
     let Some(query) = args.get("query").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'query'.");
@@ -253,7 +264,7 @@ fn tool_search_files(args: &JsonValue) -> JsonValue {
     } else {
         SearchMode::Normal
     };
-    let mut opts = FindInFilesOptions::new(PathBuf::from(root), query);
+    let mut opts = FindInFilesOptions::new(checked_root, query);
     opts.include_globs = inc.to_string();
     opts.exclude_globs = exc.to_string();
     opts.search_opts = SearchOptions {
@@ -313,7 +324,7 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Err("Failed to allocate unique temporary file for atomic save".to_string())
 }
 
-fn tool_replace_in_file(args: &JsonValue) -> JsonValue {
+fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'path'.");
     };
@@ -327,7 +338,15 @@ fn tool_replace_in_file(args: &JsonValue) -> JsonValue {
         .get("dry_run")
         .and_then(JsonValue::as_bool)
         .unwrap_or(true);
-    let (text, decoded) = match read_decoded(path) {
+    let write_target = if dry_run {
+        None
+    } else {
+        match jail.check_write(path) {
+            Ok(p) => Some(p),
+            Err(e) => return tool_err(&e),
+        }
+    };
+    let (text, decoded) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
@@ -365,25 +384,26 @@ fn tool_replace_in_file(args: &JsonValue) -> JsonValue {
     }
     if count > 0 {
         let (encoded, _) = encode_bytes(&updated, decoded.encoding, decoded.line_ending);
-        if let Err(e) = atomic_write_bytes(Path::new(path), &encoded) {
+        let dest = write_target.as_deref().unwrap_or_else(|| Path::new(path));
+        if let Err(e) = atomic_write_bytes(dest, &encoded) {
             return tool_err(&e);
         }
     }
     tool_ok(format!("applied: {count} replacement(s) written to {path}"))
 }
 
-fn tool_diff_files(args: &JsonValue) -> JsonValue {
+fn tool_diff_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(left_path) = args.get("left_path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'left_path'.");
     };
     let Some(right_path) = args.get("right_path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'right_path'.");
     };
-    let (left, _) = match read_decoded(left_path) {
+    let (left, _) = match read_decoded(left_path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
-    let (right, _) = match read_decoded(right_path) {
+    let (right, _) = match read_decoded(right_path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
@@ -391,7 +411,7 @@ fn tool_diff_files(args: &JsonValue) -> JsonValue {
     tool_ok(summary.unified_text)
 }
 
-fn tool_export_html(args: &JsonValue) -> JsonValue {
+fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'path'.");
     };
@@ -400,7 +420,7 @@ fn tool_export_html(args: &JsonValue) -> JsonValue {
         .and_then(JsonValue::as_str)
         .unwrap_or("light");
     let theme = ThemeMode::from_config(theme_str);
-    let (text, _) = match read_decoded(path) {
+    let (text, _) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
@@ -444,11 +464,11 @@ fn tool_text_ops(args: &JsonValue) -> JsonValue {
     tool_ok(out)
 }
 
-fn tool_outline(args: &JsonValue) -> JsonValue {
+fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'path'.");
     };
-    let (text, _) = match read_decoded(path) {
+    let (text, _) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
@@ -483,9 +503,9 @@ fn tool_run_macro(args: &JsonValue) -> JsonValue {
     tool_ok(replay_macro(text, &m, repeat, &mut bm))
 }
 
-fn tool_stats(args: &JsonValue) -> JsonValue {
+fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let (text, label) = if let Some(path) = args.get("path").and_then(JsonValue::as_str) {
-        match read_decoded(path) {
+        match read_decoded(path, jail) {
             Ok((t, _)) => (t, Some(path)),
             Err(e) => return tool_err(&e),
         }

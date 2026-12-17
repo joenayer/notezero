@@ -727,6 +727,7 @@ def main() -> int:
     check_v083_async_fif_linux_replace_session(errors)
     check_v084_linux_fif_and_win32_match_badge(errors)
     check_wave_a_html_secret_shield_and_installer_sync(errors)
+    check_craft_waves_1_2_invariants(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -736,7 +737,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (35/35): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (36/36): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1050,6 +1051,34 @@ def check_wave_a_html_secret_shield_and_installer_sync(errors: list[str]) -> Non
             errors.append(
                 f"Rule 35: {script_rel} is missing extensions from detect_format(): {missing}"
             )
+
+
+def check_craft_waves_1_2_invariants(errors: list[str]) -> None:
+    """Rule 36: Lock in Craft-inspired Waves 1 & 2 (CommandSpec registry + shell completions,
+    Craft-compatible MCP path-jail aliases, folder-as-notebook ordering, WikiLinks + backlinks,
+    frontmatter pills + PKM #tag/todo rollup, and MIT OR Apache-2.0 dual licensing)."""
+    required_tokens = [
+        ("src/core/command_spec.rs", "pub const CLI_FLAG_SPECS"),
+        ("src/core/command_spec.rs", "pub const MCP_TOOL_SPECS"),
+        ("src/core/command_spec.rs", "pub fn generate_completions"),
+        ("src/core/mcp_jail.rs", "pub struct McpPathJail"),
+        ("src/core/cli.rs", "--automation-read-root"),
+        ("src/core/cli.rs", "--automation-write-root"),
+        ("src/core/workspace.rs", "read_folder_order"),
+        ("src/core/wikilinks.rs", "pub fn parse_wikilink_at"),
+        ("src/core/wikilinks.rs", "pub fn find_backlinks"),
+        ("src/core/wikilinks.rs", "pub fn scan_workspace_pkm_index"),
+        ("src/core/wikilinks.rs", "pub fn split_frontmatter_pills"),
+        ("src/win32/secret_ui.rs", "handle_reader_link_click"),
+        ("Cargo.toml", 'license = "MIT OR Apache-2.0"'),
+        ("CITATION.cff", 'license: "MIT OR Apache-2.0"'),
+        ("LICENSE-APACHE", "Apache License"),
+        ("tests/craft_wave_1_2_tests.rs", "mcp_path_jail_supports_craft_aliases_and_blocks_escapes"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 36: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

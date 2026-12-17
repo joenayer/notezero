@@ -407,3 +407,75 @@ pub(crate) fn append_footnote_blocks(
     }
     blocks.push(DocBlock::List { items });
 }
+
+pub(crate) fn parse_inline_dest(input: &str, open_paren: usize) -> Option<(String, usize)> {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut pos = open_paren + 1;
+    while pos < len && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    if pos >= len {
+        return None;
+    }
+    let url = if bytes[pos] == b'<' {
+        let start = pos + 1;
+        let mut end = start;
+        while end < len && bytes[end] != b'>' && bytes[end] != b'\n' {
+            end += 1;
+        }
+        if end >= len || bytes[end] != b'>' {
+            return None;
+        }
+        pos = end + 1;
+        input[start..end].to_owned()
+    } else {
+        let start = pos;
+        let mut paren_depth = 0usize;
+        while pos < len {
+            match bytes[pos] {
+                b'\\' if pos + 1 < len => pos += 2,
+                b'(' => {
+                    paren_depth += 1;
+                    pos += 1;
+                }
+                b')' => {
+                    if paren_depth == 0 {
+                        break;
+                    }
+                    paren_depth -= 1;
+                    pos += 1;
+                }
+                c if c.is_ascii_whitespace() => break,
+                _ => pos += 1,
+            }
+        }
+        unescape_url(&input[start..pos])
+    };
+    while pos < len && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    if pos < len && (bytes[pos] == b'"' || bytes[pos] == b'\'') {
+        let quote = bytes[pos];
+        pos += 1;
+        while pos < len && bytes[pos] != quote {
+            if bytes[pos] == b'\\' && pos + 1 < len {
+                pos += 2;
+            } else {
+                pos += 1;
+            }
+        }
+        if pos >= len {
+            return None;
+        }
+        pos += 1;
+        while pos < len && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+    }
+    if pos < len && bytes[pos] == b')' {
+        Some((url, pos + 1))
+    } else {
+        None
+    }
+}
