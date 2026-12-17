@@ -3,6 +3,7 @@ when:
     branch: main
   - event: pull_request
     branch: main
+  - event: manual
 
 steps:
   - name: verify-and-cross-compile
