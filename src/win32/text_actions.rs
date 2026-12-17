@@ -1,7 +1,7 @@
 //! Win32 dispatchers for Notepad++ line/case operations, Typora Markdown formatting,
 //! Read-Only mode, and tab right-click context menus (`Close Others`, `Copy Path`, `Open Folder`).
 
-use windows_sys::Win32::Foundation::{POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETREADONLY};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -152,10 +152,28 @@ pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
     tab.cursor_byte = res.sel_start;
     tab.reparse(parse_now);
     mark_content_edited(app);
+    if let Some(step) = macro_step_for_action(action) {
+        crate::win32::macro_ui::record_macro_step(app, step);
+    }
     app.load_active_tab_into_editor();
     app.set_editor_selection(res.sel_start, res.sel_end);
     app.status_notice = notice;
     app.invalidate();
+}
+
+fn macro_step_for_action(action: TextAction) -> Option<notezero::core::macros::MacroStep> {
+    use notezero::core::macros::{MacroLineOp, MacroStep};
+    match action {
+        TextAction::SortAsc => Some(MacroStep::LineOp(MacroLineOp::SortAsc)),
+        TextAction::SortDesc => Some(MacroStep::LineOp(MacroLineOp::SortDesc)),
+        TextAction::DedupeLines => Some(MacroStep::LineOp(MacroLineOp::Dedupe)),
+        TextAction::TrimTrailing => Some(MacroStep::LineOp(MacroLineOp::TrimTrailing)),
+        TextAction::RemoveEmptyLines => Some(MacroStep::LineOp(MacroLineOp::RemoveEmpty)),
+        TextAction::CaseUpper => Some(MacroStep::CaseConvert(TextCase::Upper)),
+        TextAction::CaseLower => Some(MacroStep::CaseConvert(TextCase::Lower)),
+        TextAction::CaseTitle => Some(MacroStep::CaseConvert(TextCase::Title)),
+        _ => None,
+    }
 }
 
 pub(crate) fn toggle_read_only(app: &mut AppState) {
@@ -232,24 +250,42 @@ pub(crate) fn close_tabs_to_right(app: &mut AppState, idx: usize) {
     }
 }
 
+pub(crate) fn spawn_self_window(hwnd: HWND, path: Option<&str>) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut params = String::from("--new-window");
+    if portable_data_dir().is_some() {
+        params.push_str(" --portable");
+    }
+    if let Some(p) = path {
+        params.push_str(" \"");
+        params.push_str(&p.replace('"', "\\\""));
+        params.push('"');
+    }
+    let op = to_wide("open");
+    let exe_w = to_wide(&exe.to_string_lossy());
+    let params_w = to_wide(&params);
+    let rc = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            hwnd,
+            op.as_ptr(),
+            exe_w.as_ptr(),
+            params_w.as_ptr(),
+            std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    };
+    (rc as isize) > 32
+}
+
 pub(crate) fn open_tab_in_new_window(app: &mut AppState, idx: usize) {
     let Some(tab) = app.tabs.get(idx) else {
         return;
     };
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
     let path = tab.path.clone();
     let is_clean_detachable = path.is_some() && !tab.dirty && app.tabs.len() > 1;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--new-window");
-    if portable_data_dir().is_some() {
-        cmd.arg("--portable");
-    }
-    if let Some(p) = path {
-        cmd.arg(p);
-    }
-    if cmd.spawn().is_ok() {
+    if spawn_self_window(app.hwnd, path.as_deref()) {
         if is_clean_detachable {
             app.close_tab(idx);
         } else {

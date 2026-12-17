@@ -29,6 +29,7 @@ use crate::win32::{
     IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
     IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
     IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
+    IDM_MACRO_LOAD, IDM_MACRO_PLAYBACK, IDM_MACRO_SAVE, IDM_MACRO_TOGGLE_RECORD,
     IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL,
     IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
     IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
@@ -71,6 +72,7 @@ pub struct MenuTabState {
     pub has_closed_tabs: bool,
     pub focus_mode: bool,
     pub typewriter_mode: bool,
+    pub macro_recording: bool,
 }
 
 impl PopupMenus {
@@ -192,6 +194,19 @@ impl PopupMenus {
                     ),
                 ],
             );
+            add_sub(
+                "&Macro",
+                &[
+                    (
+                        IDM_MACRO_TOGGLE_RECORD,
+                        "Start/Stop Recording\tCtrl+Shift+R",
+                    ),
+                    (IDM_MACRO_PLAYBACK, "Playback Macro\tCtrl+Alt+P"),
+                    (0, ""),
+                    (IDM_MACRO_SAVE, "Save Macro (.nzmacro)..."),
+                    (IDM_MACRO_LOAD, "Load Macro (.nzmacro)..."),
+                ],
+            );
             add_item(edit, IDM_EDIT_READ_ONLY, "Read-&Only");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
@@ -282,6 +297,7 @@ impl PopupMenus {
         };
         set(self.file, IDM_FILE_AUTO_SAVE, settings.auto_save);
         set(self.edit, IDM_EDIT_READ_ONLY, tab.read_only);
+        set(self.edit, IDM_MACRO_TOGGLE_RECORD, tab.macro_recording);
         unsafe {
             EnableMenuItem(
                 self.file,
@@ -442,6 +458,8 @@ pub fn build_accelerators() -> HACCEL {
         mk(FSHIFT, VK_F2, IDM_BOOKMARK_PREV),
         mk(0, VK_F8, IDM_VIEW_FOCUS_MODE),
         mk(0, VK_F9, IDM_VIEW_TYPEWRITER_MODE),
+        mk(FCONTROL | FSHIFT, b'R' as u16, IDM_MACRO_TOGGLE_RECORD),
+        mk(FCONTROL | FALT, b'P' as u16, IDM_MACRO_PLAYBACK),
         mk(FCONTROL, b'F' as u16, IDM_EDIT_FIND),
         mk(0, VK_F3, IDM_EDIT_FIND_NEXT),
         mk(FSHIFT, VK_F3, IDM_EDIT_FIND_PREV),
