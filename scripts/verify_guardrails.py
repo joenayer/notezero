@@ -728,7 +728,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (26/26): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (27/27): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -739,17 +739,19 @@ def main() -> int:
         f"Rule 19 zero private data/secrets, Rule 20 public OSS readiness, "
         f"Rule 21 zero tracked clutter, Rule 22 corpus provenance, "
         f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, "
-        f"Rule 25 CI/Woodpecker parity, Rule 26 P1 MCP/Macros & zero std::process::Command in src/win32)."
+        f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32)."
     )
     return 0
 
 
 def check_p1_mcp_macro_and_win32_size_hygiene(errors: list[str]) -> None:
-    """Rule 26: P1 MCP & Macro modules must have dedicated integration tests,
-    and src/win32/ must not pull in std::process::Command (protects <1 MiB Win64 budget)."""
+    """Rules 26-27: All 4 P1 modules (MCP, Macros, Split Compare, Multi-Cursor) must have
+    dedicated integration tests, and src/win32/ must not pull in std::process::Command."""
     required_pairs = [
         ("src/core/mcp_server.rs", "tests/mcp_server_tests.rs"),
         ("src/core/macros.rs", "tests/macros_tests.rs"),
+        ("src/core/split_compare.rs", "tests/split_compare_tests.rs"),
+        ("src/core/multi_cursor.rs", "tests/multi_cursor_tests.rs"),
     ]
     for src_rel, test_rel in required_pairs:
         if not (ROOT / src_rel).is_file():

@@ -2,8 +2,8 @@
 
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_DOWN, VK_F2, VK_F3, VK_F5, VK_F8, VK_F9, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
-    VK_UP,
+    VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F5, VK_F7, VK_F8, VK_F9, VK_OEM_COMMA, VK_OEM_MINUS,
+    VK_OEM_PLUS, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
@@ -29,13 +29,15 @@ use crate::win32::{
     IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
     IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
     IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
-    IDM_MACRO_LOAD, IDM_MACRO_PLAYBACK, IDM_MACRO_SAVE, IDM_MACRO_TOGGLE_RECORD,
-    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL,
-    IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
-    IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
-    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
-    IDM_VIEW_TYPEWRITER_MODE, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
-    IDM_VIEW_ZOOM_RESET,
+    IDM_MACRO_LOAD, IDM_MACRO_PLAYBACK, IDM_MACRO_SAVE, IDM_MACRO_TOGGLE_RECORD, IDM_MC_ADD_ABOVE,
+    IDM_MC_ADD_BELOW, IDM_MC_CLEAR, IDM_MC_COPY_COLUMN, IDM_MC_PASTE_COLUMN,
+    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_CLONE_OTHER_VIEW,
+    IDM_VIEW_COMPARE_TABS, IDM_VIEW_DIFF_NEXT, IDM_VIEW_DIFF_PREV, IDM_VIEW_EXIT_COMPARE,
+    IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
+    IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
+    IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
+    IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_TYPEWRITER_MODE, IDM_VIEW_WORD_WRAP,
+    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
@@ -207,6 +209,18 @@ impl PopupMenus {
                     (IDM_MACRO_LOAD, "Load Macro (.nzmacro)..."),
                 ],
             );
+            add_sub(
+                "Multi-&Cursor / Column",
+                &[
+                    (IDM_MC_ADD_BELOW, "Add Caret Below\tAlt+Shift+Down"),
+                    (IDM_MC_ADD_ABOVE, "Add Caret Above\tAlt+Shift+Up"),
+                    (0, ""),
+                    (IDM_MC_COPY_COLUMN, "Copy Column Block\tAlt+Shift+C"),
+                    (IDM_MC_PASTE_COLUMN, "Paste Column Block\tAlt+Shift+V"),
+                    (0, ""),
+                    (IDM_MC_CLEAR, "Clear Multi-Cursor\tAlt+Shift+Esc"),
+                ],
+            );
             add_item(edit, IDM_EDIT_READ_ONLY, "Read-&Only");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
@@ -222,6 +236,32 @@ impl PopupMenus {
             add_item(view, IDM_VIEW_MODE_READER, "&Reader View\tCtrl+1");
             add_item(view, IDM_VIEW_MODE_SPLIT, "S&plit View\tCtrl+2");
             add_item(view, IDM_VIEW_MODE_SOURCE, "&Source View\tCtrl+3");
+            let cmp_sub = CreatePopupMenu();
+            add_item(
+                cmp_sub,
+                IDM_VIEW_COMPARE_TABS,
+                "&Compare with Next Tab\tCtrl+Alt+D",
+            );
+            add_item(
+                cmp_sub,
+                IDM_VIEW_CLONE_OTHER_VIEW,
+                "C&lone to Other View\tCtrl+Alt+C",
+            );
+            add_sep(cmp_sub);
+            add_item(cmp_sub, IDM_VIEW_DIFF_NEXT, "&Next Difference\tAlt+F7");
+            add_item(
+                cmp_sub,
+                IDM_VIEW_DIFF_PREV,
+                "&Previous Difference\tShift+Alt+F7",
+            );
+            add_sep(cmp_sub);
+            add_item(
+                cmp_sub,
+                IDM_VIEW_EXIT_COMPARE,
+                "&Exit Compare / Clone\tCtrl+Alt+X",
+            );
+            let cmp_lbl = to_wide("C&ompare && Clone");
+            AppendMenuW(view, MF_POPUP, cmp_sub as usize, cmp_lbl.as_ptr());
             add_item(view, IDM_VIEW_OUTLINE, "Document &Outline\tCtrl+Shift+O");
             add_item(view, IDM_EDIT_COPY_RICH, "Copy &Rich Text\tCtrl+Shift+C");
             add_sep(view);
@@ -460,6 +500,16 @@ pub fn build_accelerators() -> HACCEL {
         mk(0, VK_F9, IDM_VIEW_TYPEWRITER_MODE),
         mk(FCONTROL | FSHIFT, b'R' as u16, IDM_MACRO_TOGGLE_RECORD),
         mk(FCONTROL | FALT, b'P' as u16, IDM_MACRO_PLAYBACK),
+        mk(FCONTROL | FALT, b'D' as u16, IDM_VIEW_COMPARE_TABS),
+        mk(FCONTROL | FALT, b'C' as u16, IDM_VIEW_CLONE_OTHER_VIEW),
+        mk(FCONTROL | FALT, b'X' as u16, IDM_VIEW_EXIT_COMPARE),
+        mk(FALT, VK_F7, IDM_VIEW_DIFF_NEXT),
+        mk(FSHIFT | FALT, VK_F7, IDM_VIEW_DIFF_PREV),
+        mk(FALT | FSHIFT, VK_DOWN, IDM_MC_ADD_BELOW),
+        mk(FALT | FSHIFT, VK_UP, IDM_MC_ADD_ABOVE),
+        mk(FALT | FSHIFT, b'C' as u16, IDM_MC_COPY_COLUMN),
+        mk(FALT | FSHIFT, b'V' as u16, IDM_MC_PASTE_COLUMN),
+        mk(FALT | FSHIFT, VK_ESCAPE, IDM_MC_CLEAR),
         mk(FCONTROL, b'F' as u16, IDM_EDIT_FIND),
         mk(0, VK_F3, IDM_EDIT_FIND_NEXT),
         mk(FSHIFT, VK_F3, IDM_EDIT_FIND_PREV),

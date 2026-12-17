@@ -478,6 +478,27 @@ pub(crate) fn read_text_from_clipboard(hwnd: HWND) -> Option<String> {
 }
 
 impl AppState {
+    pub(crate) fn copy_rich_text(&mut self) {
+        use notezero::core::reader::{document_plain_text, format_cf_html_with_palette};
+        self.sync_from_editor();
+        let semantic = self.palette.semantic;
+        let (cf_html, plain) = {
+            let doc = self.tab_mut().ensure_doc();
+            (
+                format_cf_html_with_palette(doc, &semantic),
+                document_plain_text(doc),
+            )
+        };
+        if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
+            self.status_notice = Some(crate::win32::app::StatusNotice::info("Copied rich text"));
+        } else {
+            self.status_notice = Some(crate::win32::app::StatusNotice::warn(
+                "Clipboard busy — try again",
+            ));
+        }
+        self.invalidate();
+    }
+
     pub(crate) fn jump_to_source_line(&mut self, source_line: usize) {
         use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
         use windows_sys::Win32::UI::Controls::{EM_LINEINDEX, EM_SCROLLCARET, EM_SETSEL};

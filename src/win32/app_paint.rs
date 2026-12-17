@@ -100,18 +100,42 @@ impl AppState {
                 String::new()
             };
             let palette = self.palette;
-            let tab = &mut self.tabs[self.active];
-            let _ = tab.ensure_doc();
-            let opts = ReaderPaintOpts {
-                doc_gen: tab.doc_gen,
-                zoom_percent: self.settings.zoom_percent,
-                find_query: &query,
-                loading_label: loading_label.as_deref(),
-                fonts: &self.reader_fonts,
-                metrics: &metrics,
-            };
-            if let Some(ref doc) = tab.doc {
-                paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, &opts);
+            if self.parity.compare.is_active() {
+                crate::win32::compare_ui::refresh_secondary_pane(self);
+                let doc_gen = self.parity.compare.cached_left_gen
+                    ^ self.parity.compare.cached_right_gen.rotate_left(17);
+                let opts = ReaderPaintOpts {
+                    doc_gen,
+                    zoom_percent: self.settings.zoom_percent,
+                    find_query: &query,
+                    loading_label: loading_label.as_deref(),
+                    fonts: &self.reader_fonts,
+                    metrics: &metrics,
+                };
+                if let Some(ref doc) = self.parity.compare.cached_doc {
+                    paint_reader_view(
+                        hdc,
+                        rr,
+                        doc,
+                        &mut self.tabs[self.active].reader,
+                        &palette,
+                        &opts,
+                    );
+                }
+            } else {
+                let tab = &mut self.tabs[self.active];
+                let _ = tab.ensure_doc();
+                let opts = ReaderPaintOpts {
+                    doc_gen: tab.doc_gen,
+                    zoom_percent: self.settings.zoom_percent,
+                    find_query: &query,
+                    loading_label: loading_label.as_deref(),
+                    fonts: &self.reader_fonts,
+                    metrics: &metrics,
+                };
+                if let Some(ref doc) = tab.doc {
+                    paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, &opts);
+                }
             }
         }
 

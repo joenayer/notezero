@@ -57,7 +57,7 @@ fn mcp_lifecycle_initialize_ping_notifications_and_tools_list() {
         .and_then(JsonValue::as_array)
         .expect("tools array");
     assert_eq!(tools.len(), MCP_TOOL_NAMES.len());
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     for tool in tools {
         let name = tool.get("name").and_then(JsonValue::as_str).unwrap_or("");
         assert!(MCP_TOOL_NAMES.contains(&name), "unexpected tool {name}");
@@ -159,6 +159,15 @@ fn mcp_tools_read_search_replace_diff_export_text_ops_outline_macro_stats_clean(
     );
     let t10 = r10["result"]["content"][0]["text"].as_str().unwrap_or("");
     assert!(t10.contains("# Heading") && !t10.contains("Sure!"));
+
+    // 11. column_edit (multi-cursor insert + rectangular copy)
+    let r11 = call_rpc(
+        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"notezero_column_edit","arguments":{"text":"a\nb\nc","op":"insert","start_line":0,"end_line":2,"col":0,"value":"- "}}}"#,
+    );
+    assert_eq!(
+        r11["result"]["content"][0]["text"].as_str(),
+        Some("- a\n- b\n- c")
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
