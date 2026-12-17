@@ -552,7 +552,11 @@ fn parse_blocks(
                 i += 1;
                 break;
             }
-            if interrupts_paragraph(lines[i]) {
+            if interrupts_paragraph(lines[i])
+                || (lines[i].contains('|')
+                    && i + 1 < total
+                    && parse_table_delimiter(lines[i + 1]).is_some())
+            {
                 break;
             }
             para_lines.push(lines[i].trim_start());

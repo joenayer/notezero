@@ -3,9 +3,12 @@
 //! auto-reader, task toggling, outline extraction, LLM paste cleaner, and HTML5 export.
 
 use crate::core::reader_formats::{
-    extract_structured_outline, parse_config_doc, parse_csv_doc, parse_diff_doc,
-    parse_env_config_doc, parse_json_doc, parse_log_doc, parse_xml_markup_doc,
+    extract_structured_outline, parse_config_doc, parse_csv_doc, parse_diff_doc, parse_json_doc,
+    parse_log_doc, parse_xml_markup_doc,
 };
+use crate::core::reader_html_doc::parse_html_doc;
+use crate::core::reader_structured::parse_env_config_doc_with_options;
+use crate::core::secret_shield::apply_secret_shield;
 use crate::core::security::is_safe_link;
 
 pub use crate::core::checkbox::toggle_task_line;
@@ -18,6 +21,7 @@ pub use crate::core::reader_markdown::parse_markdown;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {
     Markdown,
+    Html,
     Json,
     Csv,
     Tsv,
@@ -34,6 +38,7 @@ impl DocFormat {
     pub fn badge(self) -> &'static str {
         match self {
             Self::Markdown => "MD",
+            Self::Html => "HTML",
             Self::Json => "JSON",
             Self::Csv => "CSV",
             Self::Tsv => "TSV",
@@ -97,6 +102,7 @@ pub struct SpanStyle {
     pub code: bool,
     pub link: Option<String>,
     pub link_safe: bool,
+    pub secret_raw: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,13 +204,19 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
     if let Some(name) = filename {
         let lower = name.to_ascii_lowercase();
         let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
-        if base == ".env" || base.starts_with(".env.") {
+        if base == ".env"
+            || base.starts_with(".env.")
+            || matches!(base, ".gitconfig" | ".editorconfig" | ".npmrc")
+        {
             return DocFormat::EnvConfig;
         }
         if let Some((_, ext)) = base.rsplit_once('.') {
             match ext {
                 "md" | "markdown" | "mdown" | "mkd" | "mdx" => return DocFormat::Markdown,
-                "json" | "jsonl" | "ndjson" => return DocFormat::Json,
+                "html" | "htm" | "xhtml" => return DocFormat::Html,
+                "json" | "jsonl" | "ndjson" | "jsonc" | "geojson" | "har" | "webmanifest" => {
+                    return DocFormat::Json;
+                }
                 "csv" => return DocFormat::Csv,
                 "tsv" => return DocFormat::Tsv,
                 "log" => return DocFormat::Log,
@@ -212,12 +224,13 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
                 "yaml" | "yml" => return DocFormat::Yaml,
                 "toml" => return DocFormat::Toml,
                 "env" | "ini" | "conf" | "properties" | "cfg" => return DocFormat::EnvConfig,
-                "xml" | "svg" | "csproj" | "plist" | "html" | "htm" => return DocFormat::XmlMarkup,
+                "xml" | "svg" | "csproj" | "plist" | "xaml" | "axaml" | "props" | "targets"
+                | "nuspec" | "resx" | "rss" | "atom" => return DocFormat::XmlMarkup,
                 _ => {}
             }
         }
     }
-    let trimmed = text.trim_start();
+    let trimmed = text.trim();
     if trimmed.starts_with("diff --git ") || trimmed.starts_with("--- a/") {
         return DocFormat::Diff;
     }
@@ -226,24 +239,53 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
     {
         return DocFormat::Json;
     }
-    if trimmed.starts_with("<?xml")
-        || trimmed.starts_with("<!DOCTYPE html")
-        || trimmed.starts_with("<!doctype html")
-        || trimmed.starts_with("<html")
-        || trimmed.starts_with("<svg")
-    {
+    let head_lower: String = trimmed
+        .chars()
+        .take(24)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if head_lower.starts_with("<!doctype html") || head_lower.starts_with("<html") {
+        return DocFormat::Html;
+    }
+    if trimmed.starts_with("<?xml") || head_lower.starts_with("<svg") {
         return DocFormat::XmlMarkup;
     }
-    if trimmed.starts_with("# ") || trimmed.starts_with("---\n") || trimmed.starts_with("---\r\n") {
+    if trimmed.starts_with("---\n") || trimmed.starts_with("---\r\n") {
+        let rest = trimmed
+            .strip_prefix("---\r\n")
+            .or_else(|| trimmed.strip_prefix("---\n"))
+            .unwrap_or("");
+        let has_closing_fm = rest.lines().skip(1).any(|l| l.trim() == "---");
+        if has_closing_fm {
+            return DocFormat::Markdown;
+        }
+        return DocFormat::Yaml;
+    }
+    if trimmed.starts_with("# ")
+        && !trimmed.starts_with("#!")
+        && !head_lower.starts_with("# coding:")
+        && !head_lower.starts_with("# -*-")
+    {
         return DocFormat::Markdown;
     }
     DocFormat::PlainText
 }
 
-/// Parses any supported document format into the standardized `Document` AST.
+/// Parses any supported document format into the standardized `Document` AST
+/// (with Secret Shield masking enabled by default).
 pub fn parse_document(text: &str, filename: Option<&str>) -> Document {
-    match detect_format(filename, text) {
+    parse_document_with_options(text, filename, true)
+}
+
+/// Parses any supported document format with explicit Secret Shield masking control.
+pub fn parse_document_with_options(
+    text: &str,
+    filename: Option<&str>,
+    mask_secrets: bool,
+) -> Document {
+    let mut doc = match detect_format(filename, text) {
         DocFormat::Markdown => parse_markdown(text),
+        DocFormat::Html => parse_html_doc(text),
         DocFormat::Json => parse_json_doc(text),
         DocFormat::Csv => parse_csv_doc(text, ','),
         DocFormat::Tsv => parse_csv_doc(text, '\t'),
@@ -251,22 +293,45 @@ pub fn parse_document(text: &str, filename: Option<&str>) -> Document {
         DocFormat::Diff => parse_diff_doc(text),
         DocFormat::Yaml => parse_config_doc(text, "yaml", DocFormat::Yaml),
         DocFormat::Toml => parse_config_doc(text, "toml", DocFormat::Toml),
-        DocFormat::EnvConfig => parse_env_config_doc(text),
+        DocFormat::EnvConfig => parse_env_config_doc_with_options(text, mask_secrets),
         DocFormat::XmlMarkup => parse_xml_markup_doc(text),
         DocFormat::PlainText => parse_plain_text(text),
-    }
+    };
+    apply_secret_shield(&mut doc, mask_secrets);
+    doc
 }
 
 fn parse_plain_text(text: &str) -> Document {
     let mut blocks = Vec::new();
-    for (idx, line) in text.lines().enumerate() {
+    let mut para_lines: Vec<&str> = Vec::new();
+    let mut para_start: usize = 1;
+
+    let flush_para = |blocks: &mut Vec<DocBlock>, lines: &mut Vec<&str>, start: usize| {
+        if lines.is_empty() {
+            return;
+        }
+        let joined = lines.join("\n");
+        lines.clear();
         let mut spans = Vec::new();
-        push_text_with_autolinks(&mut spans, line, &SpanStyle::default());
+        push_text_with_autolinks(&mut spans, &joined, &SpanStyle::default());
         blocks.push(DocBlock::Paragraph {
-            source_line: idx + 1,
+            source_line: start,
             spans,
         });
+    };
+
+    for (idx, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            flush_para(&mut blocks, &mut para_lines, para_start);
+        } else {
+            if para_lines.is_empty() {
+                para_start = idx + 1;
+            }
+            para_lines.push(line);
+        }
     }
+    flush_para(&mut blocks, &mut para_lines, para_start);
+
     Document {
         format: DocFormat::PlainText,
         blocks,

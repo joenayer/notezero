@@ -169,6 +169,7 @@ impl AppState {
                 ReaderHit::Link(url) => format_reader_link_tooltip(&url),
                 ReaderHit::CopyCode { lang, .. } => format_copy_code_tooltip(&lang),
                 ReaderHit::TaskCheckbox(_) => "Toggle task checkbox".to_owned(),
+                ReaderHit::SecretPill { .. } => "Click to copy or reveal secret".to_owned(),
             };
             self.update_tooltip(Some(tip));
         } else {
@@ -445,6 +446,9 @@ impl AppState {
                         self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
                     }
                     self.invalidate();
+                }
+                ReaderHit::SecretPill { id, raw } => {
+                    crate::win32::secret_ui::handle_secret_pill_click(self, id, &raw, x, y);
                 }
             }
         }

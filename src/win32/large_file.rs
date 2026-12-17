@@ -213,18 +213,18 @@ pub(crate) fn format_file_size(bytes: usize) -> String {
     }
 }
 
-/// Parses a `Document` for Reader View using the tab's `IncrementalReaderCache`,
-/// capping multi-MB files to `READER_PREVIEW_MAX_BYTES` with a subtle notice banner.
-pub(crate) fn parse_reader_document_cached(
+/// Parses a `Document` for Reader View with explicit Secret Shield control (`mask_secrets`).
+pub(crate) fn parse_reader_document_cached_opts(
     cache: &mut notezero::core::reader_cache::IncrementalReaderCache,
     text: &str,
     path: Option<&str>,
+    mask_secrets: bool,
 ) -> Document {
     if text.len() <= READER_PREVIEW_MAX_BYTES {
-        return cache.parse_document(text, path);
+        return cache.parse_document_with_options(text, path, mask_secrets);
     }
     let prefix = slice_reader_prefix(text, READER_PREVIEW_MAX_BYTES);
-    let mut doc = cache.parse_document(prefix, path);
+    let mut doc = cache.parse_document_with_options(prefix, path, mask_secrets);
     let size_label = format_file_size(text.len());
     doc.blocks.insert(
         0,

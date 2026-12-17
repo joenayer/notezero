@@ -32,6 +32,7 @@ pub mod reader_blocks;
 pub mod reader_state;
 pub mod reader_tables;
 pub mod reader_view;
+pub mod secret_ui;
 pub mod session_io;
 pub mod settings_dialog;
 pub mod settings_dialog_paint;
@@ -126,6 +127,7 @@ pub const IDM_MC_PASTE_COLUMN: usize = 2063;
 pub const IDM_MC_CLEAR: usize = 2064;
 pub const IDM_EDIT_SPELLCHECK: usize = 2065;
 pub const IDM_EDIT_TOGGLE_SPELLCHECK: usize = 2066;
+pub const IDM_EDIT_COPY_REDACTED: usize = 2067;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;
@@ -154,6 +156,7 @@ pub const IDM_VIEW_DIFF_NEXT: usize = 3024;
 pub const IDM_VIEW_DIFF_PREV: usize = 3025;
 pub const IDM_VIEW_EXIT_COMPARE: usize = 3026;
 pub const IDM_VIEW_WORKSPACE_TREE: usize = 3027;
+pub const IDM_VIEW_MASK_SECRETS: usize = 3028;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;

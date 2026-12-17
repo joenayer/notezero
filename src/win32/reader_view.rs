@@ -6,19 +6,19 @@
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx,
-    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
-    HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DeleteObject, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
+    SetBkMode, SetTextColor, HDC, HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 
 use crate::win32::fluent_draw::{
     fill_and_stroke_round_rect, fill_clipped_left_accent, fill_round_rect,
 };
 use crate::win32::large_file::{visible_block_range, VIEWPORT_CULL_MARGIN_DP};
-use crate::win32::reader_state::{split_tokens, HitRegion, LayoutCacheKey};
+use crate::win32::reader_state::{
+    paint_empty_reader_state, split_tokens, EmptyReaderLayout, HitRegion, LayoutCacheKey,
+};
 pub use crate::win32::reader_state::{ReaderHit, ReaderViewState};
 use crate::win32::theme::{Palette, ReaderFonts};
-use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::reader::{DocFormat, DocSpan, Document};
 use notezero::core::security::is_safe_link;
@@ -41,6 +41,8 @@ pub(crate) struct PaintCtx<'a> {
     pub(crate) is_structured_config: bool,
     pub(crate) dry_run: bool,
     pub(crate) record_anchors: bool,
+    pub(crate) revealed_secrets: &'a [usize],
+    pub(crate) next_secret_id: usize,
 }
 
 impl<'a> PaintCtx<'a> {
@@ -233,20 +235,36 @@ impl<'a> PaintCtx<'a> {
         let code_pad = scale_dp(6, self.dpi);
 
         for span in spans {
+            let secret_pill = span.style.secret_raw.as_ref().map(|raw| {
+                let id = self.next_secret_id;
+                self.next_secret_id += 1;
+                let rev = self.revealed_secrets.contains(&id);
+                (id, raw.as_str(), rev)
+            });
+            let text_src = match secret_pill {
+                Some((_, raw, true)) => raw,
+                _ => span.text.as_str(),
+            };
             let font = override_font.unwrap_or_else(|| self.fonts.for_span(span));
-            let color = if span.style.link.is_some() && span.style.link_safe {
+            let color = if (span.style.link.is_some() && span.style.link_safe)
+                || secret_pill.is_some_and(|(_, _, rev)| !rev)
+            {
                 self.palette.accent
             } else {
                 base_color
             };
 
-            for part in split_tokens(&span.text) {
+            for part in split_tokens(text_src) {
                 if part == "\n" {
                     x = left;
                     y_doc += row_h + line_gap;
                     continue;
                 }
-                let pad = if span.style.code { code_pad } else { 0 };
+                let pad = if span.style.code || secret_pill.is_some() {
+                    code_pad
+                } else {
+                    0
+                };
                 let mut slice = part;
                 while !slice.is_empty() {
                     let (tw, th) = self.measure(slice, font);
@@ -273,13 +291,24 @@ impl<'a> PaintCtx<'a> {
                             y_doc + ch,
                             self.palette.find_highlight_bg,
                         );
-                    } else if span.style.code {
+                    } else if span.style.code || secret_pill.is_some() {
                         self.fill_box(x, y_doc, x + cw + pad, y_doc + ch, self.palette.code_bg);
                     }
 
                     self.draw_text_at(x + pad / 2, y_doc, chunk, font, color);
 
-                    if let Some(ref url) = span.style.link {
+                    if let Some((sid, raw, _)) = secret_pill {
+                        self.push_hit(
+                            x,
+                            y_doc,
+                            x + cw + pad,
+                            y_doc + ch,
+                            ReaderHit::SecretPill {
+                                id: sid,
+                                raw: raw.to_owned(),
+                            },
+                        );
+                    } else if let Some(ref url) = span.style.link {
                         if span.style.link_safe && is_safe_link(url) {
                             self.push_hit(
                                 x,
@@ -361,87 +390,19 @@ pub fn paint_reader_view(
         if doc.blocks.is_empty() {
             state.anchors.clear();
             state.invalidate_layout();
-            if let Some(loading_text) = opts.loading_label {
-                // Calm Fluent 2 loading state: never flash "Empty document" while a file is loading.
-                let skel_top = (h / 4).max(scale_dp(36, dpi));
-                let radius = scale_dp(4, dpi).max(2);
-                let title_w = (col_w * 42 / 100).max(scale_dp(120, dpi));
-                let title_h = scale_dp(18, dpi);
-                fill_round_rect(
-                    mem_dc,
-                    RECT {
-                        left: col_left,
-                        top: skel_top,
-                        right: col_left + title_w,
-                        bottom: skel_top + title_h,
-                    },
-                    palette.surface_bg,
-                    radius,
-                );
-                let line_h_sk = scale_dp(11, dpi);
-                let line_gap = scale_dp(10, dpi);
-                let widths = [88, 96, 72];
-                for (idx, pct) in widths.iter().enumerate() {
-                    let ly = skel_top
-                        + title_h
-                        + scale_dp(18, dpi)
-                        + (idx as i32) * (line_h_sk + line_gap);
-                    let lw = (col_w * pct / 100).max(scale_dp(80, dpi));
-                    fill_round_rect(
-                        mem_dc,
-                        RECT {
-                            left: col_left,
-                            top: ly,
-                            right: col_left + lw,
-                            bottom: ly + line_h_sk,
-                        },
-                        palette.surface_bg,
-                        radius,
-                    );
-                }
-                let lbl_top = skel_top
-                    + title_h
-                    + scale_dp(18, dpi)
-                    + 3 * (line_h_sk + line_gap)
-                    + scale_dp(12, dpi);
-                let mut lbl_r = RECT {
-                    left: col_left,
-                    top: lbl_top,
-                    right: col_left + col_w,
-                    bottom: lbl_top + base_line_h,
-                };
-                let old_f = SelectObject(mem_dc, opts.fonts.small);
-                SetTextColor(mem_dc, palette.text_muted);
-                let msg = to_wide(loading_text);
-                DrawTextW(
-                    mem_dc,
-                    msg.as_ptr(),
-                    -1,
-                    &mut lbl_r,
-                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                SelectObject(mem_dc, old_f);
-            } else {
-                // Break-UI #15: Muted centered empty-state message for 0-byte files
-                let mut empty_r = RECT {
-                    left: col_left,
-                    top: (h / 3).max(scale_dp(24, dpi)),
-                    right: col_left + col_w,
-                    bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
-                };
-                let old_f = SelectObject(mem_dc, opts.fonts.body);
-                SetTextColor(mem_dc, palette.text_muted);
-                let msg =
-                    to_wide("Empty document — switch to Source or Split view to start writing");
-                DrawTextW(
-                    mem_dc,
-                    msg.as_ptr(),
-                    -1,
-                    &mut empty_r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                SelectObject(mem_dc, old_f);
-            }
+            paint_empty_reader_state(
+                mem_dc,
+                EmptyReaderLayout {
+                    col_left,
+                    col_w,
+                    h,
+                    base_line_h,
+                    dpi,
+                },
+                palette,
+                opts.fonts,
+                opts.loading_label,
+            );
             state.content_height = h;
         } else {
             let cache_key = LayoutCacheKey {
@@ -479,10 +440,12 @@ pub fn paint_reader_view(
                 line_h: base_line_h,
                 is_structured_config: matches!(
                     doc.format,
-                    DocFormat::Json | DocFormat::Yaml | DocFormat::Toml
+                    DocFormat::Json | DocFormat::Yaml | DocFormat::Toml | DocFormat::XmlMarkup
                 ),
                 dry_run: false,
                 record_anchors: !cache_hit,
+                revealed_secrets: &state.revealed_secrets,
+                next_secret_id: 0,
             };
             let diff_spans = crate::win32::reader_blocks::compute_diff_inline_spans(&doc.blocks);
             let span_at = |i: usize| diff_spans.get(i..i + 1).unwrap_or(&[]);
