@@ -1,0 +1,223 @@
+//! Linux GTK 3 keyboard shortcuts, unsaved-changes close prompt, tab closing, and Find jump.
+
+use std::ffi::{c_int, c_uint, CStr};
+
+use notezero::core::encoding::{Encoding, LineEnding};
+use notezero::core::settings::ReaderMode;
+
+use crate::linux::gtk_ffi::{
+    cstr, GPointer, GtkTextIter, GDK_CONTROL_MASK, GDK_SHIFT_MASK, GTK_FILE_CHOOSER_ACTION_OPEN,
+    GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
+};
+use crate::linux::LinuxApp;
+
+const GDK_KEY_ESCAPE: c_uint = 0xff1b;
+const GDK_KEY_F11: c_uint = 0xffc8;
+
+/// Shows a non-variadic Save / Discard / Cancel dialog for unsaved changes.
+pub(crate) unsafe fn prompt_unsaved_changes(app: &LinuxApp, message: &str) -> c_int {
+    let dlg = (app.gtk.gtk_dialog_new)();
+    (app.gtk.gtk_window_set_title)(dlg, cstr("Unsaved Changes — NoteZero").as_ptr());
+    let area = (app.gtk.gtk_dialog_get_content_area)(dlg);
+    let lbl = (app.gtk.gtk_label_new)(cstr(message).as_ptr());
+    (app.gtk.gtk_box_pack_start)(area, lbl, 1, 1, 14);
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Cancel").as_ptr(), GTK_RESPONSE_CANCEL);
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Discard").as_ptr(), GTK_RESPONSE_NO);
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Save").as_ptr(), GTK_RESPONSE_YES);
+    (app.gtk.gtk_widget_show_all)(dlg);
+    let resp = (app.gtk.gtk_dialog_run)(dlg);
+    (app.gtk.gtk_widget_destroy)(dlg);
+    resp
+}
+
+/// Closes the active tab, prompting to save if it has unsaved edits.
+pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    if app.tabs[idx].dirty {
+        let title = app.tabs[idx].title.clone();
+        let resp =
+            prompt_unsaved_changes(app, &format!("Save changes to \"{title}\" before closing?"));
+        if resp == GTK_RESPONSE_CANCEL || resp < -10 {
+            return;
+        }
+        if resp == GTK_RESPONSE_YES {
+            app.save_active(false);
+            if app.tabs.get(idx).is_some_and(|t| t.dirty) {
+                return;
+            }
+        }
+    }
+    (app.gtk.gtk_notebook_remove_page)(app.notebook, idx as c_int);
+    app.tabs.remove(idx);
+    if app.tabs.is_empty() {
+        app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+    } else if let Some(next_idx) = app.active_index() {
+        app.refresh_reader_and_status(next_idx);
+    }
+}
+
+/// Handles `delete-event` on the main window so unsaved buffers are never silently discarded.
+pub(crate) unsafe extern "C" fn on_delete_event(
+    _w: GPointer,
+    _ev: GPointer,
+    data: GPointer,
+) -> c_int {
+    let app = &mut *(data as *mut LinuxApp);
+    let dirty_count = app.tabs.iter().filter(|t| t.dirty).count();
+    if dirty_count == 0 {
+        return 0;
+    }
+    let resp = prompt_unsaved_changes(
+        app,
+        &format!("You have {dirty_count} unsaved tab(s). Save before exiting?"),
+    );
+    if resp == GTK_RESPONSE_NO {
+        return 0;
+    }
+    if resp == GTK_RESPONSE_YES {
+        for i in 0..app.tabs.len() {
+            if app.tabs[i].dirty {
+                (app.gtk.gtk_notebook_set_current_page)(app.notebook, i as c_int);
+                app.save_active(false);
+                if app.tabs[i].dirty {
+                    return 1;
+                }
+            }
+        }
+        return 0;
+    }
+    1
+}
+
+/// Handles window-level keyboard shortcuts (`Ctrl+S/Shift+S/O/N/W/F/Q/1/2/3`, `Esc`, `F11`).
+pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: GPointer) -> c_int {
+    let app = &mut *(data as *mut LinuxApp);
+    let mut keyval: c_uint = 0;
+    let mut state: c_uint = 0;
+    (app.gtk.gdk_event_get_keyval)(ev, &mut keyval);
+    (app.gtk.gdk_event_get_state)(ev, &mut state);
+    let ctrl = (state & GDK_CONTROL_MASK) != 0;
+    let shift = (state & GDK_SHIFT_MASK) != 0;
+
+    if keyval == GDK_KEY_ESCAPE && app.find_visible {
+        app.find_visible = false;
+        (app.gtk.gtk_widget_set_visible)(app.find_box, 0);
+        if let Some(idx) = app.active_index() {
+            (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
+        }
+        return 1;
+    }
+    if keyval == GDK_KEY_F11 {
+        app.mode = match app.mode {
+            ReaderMode::Split => ReaderMode::Reader,
+            ReaderMode::Reader => ReaderMode::Source,
+            ReaderMode::Source => ReaderMode::Split,
+        };
+        app.apply_mode_to_all_tabs();
+        return 1;
+    }
+    if !ctrl {
+        return 0;
+    }
+    let ch = char::from_u32(keyval).map(|c| c.to_ascii_lowercase());
+    match ch {
+        Some('s') => {
+            app.save_active(shift);
+            1
+        }
+        Some('o') => {
+            if let Some(p) = app.choose_file(GTK_FILE_CHOOSER_ACTION_OPEN, "Open File") {
+                app.open_path(&p);
+            }
+            1
+        }
+        Some('n') => {
+            app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+            1
+        }
+        Some('w') => {
+            close_active_tab(app);
+            1
+        }
+        Some('f') => {
+            app.find_visible = true;
+            (app.gtk.gtk_widget_set_visible)(app.find_box, 1);
+            (app.gtk.gtk_widget_grab_focus)(app.find_entry);
+            1
+        }
+        Some('q') => {
+            if on_delete_event(std::ptr::null_mut(), std::ptr::null_mut(), data) == 0 {
+                (app.gtk.gtk_main_quit)();
+            }
+            1
+        }
+        Some('1') => {
+            app.mode = ReaderMode::Reader;
+            app.apply_mode_to_all_tabs();
+            1
+        }
+        Some('2') => {
+            app.mode = ReaderMode::Split;
+            app.apply_mode_to_all_tabs();
+            1
+        }
+        Some('3') => {
+            app.mode = ReaderMode::Source;
+            app.apply_mode_to_all_tabs();
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Finds, selects, and scrolls to the next match in the active tab's source view.
+pub(crate) unsafe fn find_next_in_active(app: &mut LinuxApp) {
+    let raw = (app.gtk.gtk_entry_get_text)(app.find_entry);
+    if raw.is_null() {
+        return;
+    }
+    let query = CStr::from_ptr(raw).to_string_lossy().into_owned();
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    let src_view = app.tabs[idx].src_view;
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
+    let text = app.gtk.read_buffer(src_buf);
+    if query.is_empty() {
+        let msg = cstr("Find: enter search text");
+        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        return;
+    }
+    let matches: Vec<usize> = text
+        .match_indices(&query)
+        .map(|(byte_off, _)| text[..byte_off].chars().count())
+        .collect();
+    if matches.is_empty() {
+        let msg = cstr(&format!("Find '{query}': 0 matches"));
+        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        return;
+    }
+    let next_pos = matches
+        .iter()
+        .position(|&off| off > app.last_find_char_offset)
+        .unwrap_or(0);
+    let char_start = matches[next_pos];
+    let char_end = char_start + query.chars().count();
+    app.last_find_char_offset = char_start;
+
+    let mut s_it = GtkTextIter::zeroed();
+    let mut e_it = GtkTextIter::zeroed();
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut s_it, char_start as c_int);
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut e_it, char_end as c_int);
+    (app.gtk.gtk_text_buffer_select_range)(src_buf, &s_it, &e_it);
+    (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut s_it, 0.15, 0, 0.0, 0.5);
+
+    let msg = cstr(&format!(
+        "Find '{query}': match {}/{}",
+        next_pos + 1,
+        matches.len()
+    ));
+    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+}

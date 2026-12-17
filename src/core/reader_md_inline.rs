@@ -2,6 +2,7 @@
 //! reference links, autolinks, code spans, HTML entity decoding, and CVE-2026-20841 link safety).
 
 use crate::core::reader::{push_text_with_autolinks, DocSpan, SpanStyle};
+use crate::core::reader_md_tables::{try_autolink, try_html_entity, unescape_url};
 use crate::core::security::is_safe_link;
 
 /// Normalizes a CommonMark link reference label (lowercase, collapsed ASCII whitespace).
@@ -85,6 +86,8 @@ fn parse_inlines_inner(
     let len = bytes.len();
     let mut i = 0usize;
     let mut buf = String::new();
+    let mut budget = len.saturating_mul(8).max(4096);
+    let mut no_closer: u16 = 0;
 
     while i < len {
         let b = bytes[i];
@@ -128,7 +131,7 @@ fn parse_inlines_inner(
         }
         // Inline code span
         if b == b'`' {
-            if let Some((code, next_i)) = try_code_span(input, i) {
+            if let Some((code, next_i)) = try_code_span(input, i, &mut budget) {
                 flush_buf(&mut buf, style, out);
                 let mut code_style = style.clone();
                 code_style.code = true;
@@ -149,7 +152,7 @@ fn parse_inlines_inner(
         }
         // Image `![alt](url)` or Link `[text](url)`
         if depth < 8 && (b == b'[' || (b == b'!' && i + 1 < len && bytes[i + 1] == b'[')) {
-            if let Some((label, url, next_i)) = try_link_or_image(input, i, defs) {
+            if let Some((label, url, next_i)) = try_link_or_image(input, i, defs, &mut budget) {
                 flush_buf(&mut buf, style, out);
                 let mut link_style = style.clone();
                 link_style.link_safe = is_safe_link(&url);
@@ -187,8 +190,10 @@ fn parse_inlines_inner(
             }
         }
         // Strikethrough `~~...~~`
-        if depth < 8 && b == b'~' && i + 1 < len && bytes[i + 1] == b'~' {
-            if let Some((inner, next_i)) = try_delimited(input, i, b"~~", false) {
+        if depth < 8 && (no_closer & 1) == 0 && b == b'~' && i + 1 < len && bytes[i + 1] == b'~' {
+            if let Some((inner, next_i)) =
+                try_delimited(input, i, b"~~", false, &mut budget, &mut no_closer, 1)
+            {
                 flush_buf(&mut buf, style, out);
                 let mut st = style.clone();
                 st.strike = true;
@@ -200,9 +205,19 @@ fn parse_inlines_inner(
         // Bold/Italic `*` or `_`
         if depth < 8 && (b == b'*' || b == b'_') {
             let intraword_guard = b == b'_';
-            if i + 2 < len && bytes[i + 1] == b && bytes[i + 2] == b {
+            let bit_base: u16 = if b == b'*' { 1 << 1 } else { 1 << 4 };
+            if i + 2 < len && bytes[i + 1] == b && bytes[i + 2] == b && (no_closer & bit_base) == 0
+            {
                 let delim = if b == b'*' { b"***" } else { b"___" };
-                if let Some((inner, next_i)) = try_delimited(input, i, delim, intraword_guard) {
+                if let Some((inner, next_i)) = try_delimited(
+                    input,
+                    i,
+                    delim,
+                    intraword_guard,
+                    &mut budget,
+                    &mut no_closer,
+                    bit_base,
+                ) {
                     flush_buf(&mut buf, style, out);
                     let mut st = style.clone();
                     st.bold = true;
@@ -212,9 +227,17 @@ fn parse_inlines_inner(
                     continue;
                 }
             }
-            if i + 1 < len && bytes[i + 1] == b {
+            if i + 1 < len && bytes[i + 1] == b && (no_closer & (bit_base << 1)) == 0 {
                 let delim = if b == b'*' { b"**" } else { b"__" };
-                if let Some((inner, next_i)) = try_delimited(input, i, delim, intraword_guard) {
+                if let Some((inner, next_i)) = try_delimited(
+                    input,
+                    i,
+                    delim,
+                    intraword_guard,
+                    &mut budget,
+                    &mut no_closer,
+                    bit_base << 1,
+                ) {
                     flush_buf(&mut buf, style, out);
                     let mut st = style.clone();
                     st.bold = true;
@@ -223,14 +246,24 @@ fn parse_inlines_inner(
                     continue;
                 }
             }
-            let delim = if b == b'*' { b"*" } else { b"_" };
-            if let Some((inner, next_i)) = try_delimited(input, i, delim, intraword_guard) {
-                flush_buf(&mut buf, style, out);
-                let mut st = style.clone();
-                st.italic = true;
-                parse_inlines_inner(inner, defs, &st, out, depth + 1);
-                i = next_i;
-                continue;
+            if (no_closer & (bit_base << 2)) == 0 {
+                let delim = if b == b'*' { b"*" } else { b"_" };
+                if let Some((inner, next_i)) = try_delimited(
+                    input,
+                    i,
+                    delim,
+                    intraword_guard,
+                    &mut budget,
+                    &mut no_closer,
+                    bit_base << 2,
+                ) {
+                    flush_buf(&mut buf, style, out);
+                    let mut st = style.clone();
+                    st.italic = true;
+                    parse_inlines_inner(inner, defs, &st, out, depth + 1);
+                    i = next_i;
+                    continue;
+                }
             }
         }
 
@@ -242,7 +275,10 @@ fn parse_inlines_inner(
     flush_buf(&mut buf, style, out);
 }
 
-fn try_code_span(input: &str, start: usize) -> Option<(String, usize)> {
+fn try_code_span(input: &str, start: usize, budget: &mut usize) -> Option<(String, usize)> {
+    if *budget == 0 {
+        return None;
+    }
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut ticks = 0usize;
@@ -252,6 +288,10 @@ fn try_code_span(input: &str, start: usize) -> Option<(String, usize)> {
     let content_start = start + ticks;
     let mut pos = content_start;
     while pos < len {
+        if *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
         if bytes[pos] == b'`' {
             let run_start = pos;
             while pos < len && bytes[pos] == b'`' {
@@ -283,7 +323,13 @@ fn try_delimited<'a>(
     start: usize,
     delim: &[u8],
     intraword_guard: bool,
+    budget: &mut usize,
+    no_closer: &mut u16,
+    bit: u16,
 ) -> Option<(&'a str, usize)> {
+    if *budget == 0 {
+        return None;
+    }
     let bytes = input.as_bytes();
     let dlen = delim.len();
     let len = bytes.len();
@@ -298,15 +344,23 @@ fn try_delimited<'a>(
     }
     let mut pos = start + dlen;
     while pos + dlen <= len {
+        if *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
         if bytes[pos] == b'\\' && pos + 1 < len {
             pos += 2;
             continue;
         }
         if bytes[pos] == b'`' {
-            if let Some((_, next_i)) = try_code_span(input, pos) {
+            if let Some((_, next_i)) = try_code_span(input, pos, budget) {
                 pos = next_i;
-                continue;
+            } else {
+                while pos < len && bytes[pos] == b'`' {
+                    pos += 1;
+                }
             }
+            continue;
         }
         if &bytes[pos..pos + dlen] == delim
             && pos > start + dlen
@@ -321,22 +375,29 @@ fn try_delimited<'a>(
         }
         pos += 1;
     }
+    *no_closer |= bit;
     None
 }
 
-fn find_matching_bracket(input: &str, open_bracket: usize) -> Option<usize> {
+fn find_matching_bracket(input: &str, open_bracket: usize, budget: &mut usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut depth = 0usize;
     let mut pos = open_bracket;
     while pos < len {
+        if *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
         match bytes[pos] {
             b'\\' => pos += 2,
             b'`' => {
-                if let Some((_, next_i)) = try_code_span(input, pos) {
+                if let Some((_, next_i)) = try_code_span(input, pos, budget) {
                     pos = next_i;
                 } else {
-                    pos += 1;
+                    while pos < len && bytes[pos] == b'`' {
+                        pos += 1;
+                    }
                 }
             }
             b'[' => {
@@ -360,6 +421,7 @@ fn try_link_or_image<'a>(
     input: &'a str,
     start: usize,
     defs: &[(String, String)],
+    budget: &mut usize,
 ) -> Option<(&'a str, String, usize)> {
     let bytes = input.as_bytes();
     let open_bracket = if bytes[start] == b'!' {
@@ -367,7 +429,7 @@ fn try_link_or_image<'a>(
     } else {
         start
     };
-    let close_bracket = find_matching_bracket(input, open_bracket)?;
+    let close_bracket = find_matching_bracket(input, open_bracket, budget)?;
     let label = &input[open_bracket + 1..close_bracket];
     let after = close_bracket + 1;
 
@@ -379,7 +441,7 @@ fn try_link_or_image<'a>(
     }
     // Reference link: `[label][ref]` or `[label][]`
     if after < bytes.len() && bytes[after] == b'[' {
-        if let Some(ref_close) = find_matching_bracket(input, after) {
+        if let Some(ref_close) = find_matching_bracket(input, after, budget) {
             let ref_label = &input[after + 1..ref_close];
             let lookup = if ref_label.is_empty() {
                 label
@@ -469,95 +531,6 @@ fn parse_inline_dest(input: &str, open_paren: usize) -> Option<(String, usize)> 
     } else {
         None
     }
-}
-
-fn unescape_url(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && is_ascii_punct(bytes[i + 1]) {
-            out.push(bytes[i + 1] as char);
-            i += 2;
-        } else {
-            let ch = raw[i..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
-}
-
-fn try_autolink(input: &str, start: usize) -> Option<(String, String, usize)> {
-    let rest = &input[start + 1..];
-    let end = rest.find('>')?;
-    let inner = &rest[..end];
-    if inner.is_empty() || inner.bytes().any(|b| b.is_ascii_whitespace() || b == b'<') {
-        return None;
-    }
-    if let Some(colon) = inner.find(':') {
-        let scheme = &inner[..colon];
-        if scheme.len() >= 2
-            && scheme.as_bytes()[0].is_ascii_alphabetic()
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        {
-            return Some((inner.to_owned(), inner.to_owned(), start + 1 + end + 1));
-        }
-    }
-    if inner.contains('@') && inner.contains('.') && !inner.starts_with('@') {
-        let mut mailto = String::with_capacity(7 + inner.len());
-        mailto.push_str("mailto:");
-        mailto.push_str(inner);
-        return Some((inner.to_owned(), mailto, start + 1 + end + 1));
-    }
-    None
-}
-
-fn try_html_entity(input: &str, start: usize) -> Option<(String, usize)> {
-    let rest = &input[start + 1..];
-    let semi = rest.find(';')?;
-    if semi == 0 || semi > 12 {
-        return None;
-    }
-    let name = &rest[..semi];
-    let next = start + 1 + semi + 1;
-    if let Some(num_str) = name.strip_prefix('#') {
-        let code = if let Some(hex) = num_str
-            .strip_prefix('x')
-            .or_else(|| num_str.strip_prefix('X'))
-        {
-            u32::from_str_radix(hex, 16).ok()?
-        } else {
-            num_str.parse::<u32>().ok()?
-        };
-        let ch = if code == 0 {
-            '\u{FFFD}'
-        } else {
-            char::from_u32(code).unwrap_or('\u{FFFD}')
-        };
-        return Some((ch.to_string(), next));
-    }
-    let decoded = match name {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "nbsp" => "\u{00A0}",
-        "mdash" => "\u{2014}",
-        "ndash" => "\u{2013}",
-        "copy" => "\u{00A9}",
-        "reg" => "\u{00AE}",
-        "trade" => "\u{2122}",
-        "hellip" => "\u{2026}",
-        "bull" => "\u{2022}",
-        "rarr" => "\u{2192}",
-        "larr" => "\u{2190}",
-        _ => return None,
-    };
-    Some((decoded.to_owned(), next))
 }
 
 fn coalesce_into(spans: Vec<DocSpan>, out: &mut Vec<DocSpan>) {

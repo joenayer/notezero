@@ -228,7 +228,7 @@ fn build_entries(app: &AppState) -> Vec<PaletteEntry> {
             IDM_VIEW_OUTLINE,
         ),
         (
-            "View: Toggle Follow File / Tail (Ctrl+Shift+F)",
+            "View: Toggle Follow File / Tail (Ctrl+Alt+F)",
             IDM_VIEW_FOLLOW_TAIL,
         ),
         ("View: Toggle Word Wrap (Alt+Z)", IDM_VIEW_WORD_WRAP),

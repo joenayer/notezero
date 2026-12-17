@@ -722,6 +722,7 @@ def main() -> int:
     check_p2_installer_and_e2e_harness(errors)
     check_storytold_g1_g4_and_sort_hygiene(errors)
     check_p3_zero_crate_core_and_incremental_reader(errors)
+    check_v080_audit_hardening_invariants(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -731,7 +732,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (30/30): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (31/31): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -745,7 +746,8 @@ def main() -> int:
         f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32, "
         f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness, "
         f"Rule 29 Storytold G1-G4 parity & zero driftsort/BTreeSet size bloat, "
-        f"Rule 30 P3 zero-crate core, zero HashMap/HashSet PE bloat & incremental Reader AST cache)."
+        f"Rule 30 P3 zero-crate core, zero HashMap/HashSet PE bloat & incremental Reader AST cache, "
+        f"Rule 31 v0.8.0 audit hardening invariants)."
     )
     return 0
 
@@ -890,6 +892,32 @@ def check_p3_zero_crate_core_and_incremental_reader(errors: list[str]) -> None:
             errors.append(
                 f"{rel}: avoid HashMap/HashSet in src/ (pulls hashbrown/SipHasher PE bloat; use sorted Vec or linear scan; Rule 30)"
             )
+
+
+def check_v080_audit_hardening_invariants(errors: list[str]) -> None:
+    """Rule 31: Codify v0.8.0 audit hardening invariants across Win32, core parser, and Linux GTK."""
+    for path in sorted((ROOT / "src" / "win32").rglob("*.rs")):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in ("src/win32/app.rs", "src/win32/app_events.rs"):
+            continue
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(path.read_text(encoding="utf-8")))
+        if "PostQuitMessage(0)" in cleaned:
+            errors.append(
+                f"{rel}: PostQuitMessage(0) is only allowed in main window teardown (app.rs / app_events.rs), never modal dialogs (Rule 31)"
+            )
+
+    required_tokens = [
+        ("src/win32/app_events.rs", "WM_SETFOCUS"),
+        ("src/win32/app.rs", "find_bar::handle_message"),
+        ("src/core/reader_markdown.rs", "MAX_QUOTE_DEPTH"),
+        ("src/linux/mod.rs", "delete-event"),
+        ("src/linux/mod.rs", "key-press-event"),
+        ("src/linux/reader_tags.rs", "render_document_rich"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 31: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

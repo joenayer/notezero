@@ -340,3 +340,54 @@ pub(crate) fn utf16_crlf_offset_in_lf(lf_text: &str, u16_pos: usize) -> usize {
     }
     lf_bytes
 }
+
+/// Maps 1-based `(line, col)` (where `col` is UTF-16 units on that line) to a UTF-8 byte
+/// offset in LF text without UTF-16-decoding every preceding line (fast for files > 256 KiB).
+pub(crate) fn line_col_to_utf8_byte(lf_text: &str, line: usize, col: usize) -> usize {
+    let target_line = line.max(1);
+    let target_u16 = col.saturating_sub(1);
+    let bytes = lf_text.as_bytes();
+    let mut cur_line = 1usize;
+    let mut line_start = 0usize;
+    if target_line > 1 {
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                cur_line += 1;
+                line_start = i + 1;
+                if cur_line == target_line {
+                    break;
+                }
+            }
+        }
+        if cur_line < target_line {
+            return lf_text.len();
+        }
+    }
+    let mut u16_seen = 0usize;
+    let mut offset = line_start;
+    for ch in lf_text[line_start..].chars() {
+        if ch == '\n' || u16_seen >= target_u16 {
+            break;
+        }
+        u16_seen += ch.len_utf16();
+        offset += ch.len_utf8();
+    }
+    offset
+}
+
+pub(crate) fn resolve_caret_byte(
+    lf_text: &str,
+    u16_pos: usize,
+    line: usize,
+    col: usize,
+    moved: bool,
+    prev_byte: usize,
+) -> usize {
+    if !is_large_file(lf_text.len()) {
+        utf16_crlf_offset_in_lf(lf_text, u16_pos)
+    } else if moved {
+        line_col_to_utf8_byte(lf_text, line, col)
+    } else {
+        prev_byte
+    }
+}

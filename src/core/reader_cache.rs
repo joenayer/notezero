@@ -202,7 +202,11 @@ fn split_safe_chunks(body: &str, lines: &[&str]) -> Vec<ChunkRange> {
             continue;
         }
         if line.trim() == "$$" {
-            in_math = !in_math;
+            if in_math {
+                in_math = false;
+            } else if lines[idx + 1..].iter().any(|l| l.trim() == "$$") {
+                in_math = true;
+            }
             continue;
         }
         if in_math || !line.trim().is_empty() {

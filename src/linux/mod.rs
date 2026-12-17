@@ -1,15 +1,18 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
 
+mod actions;
 mod gtk_ffi;
+mod reader_tags;
 mod single_instance;
 
 use std::ffi::{c_int, CStr};
 use std::path::Path;
 
 use notezero::core::cli::GuiLaunchArgs;
-use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::encoding::{compute_stats, decode_bytes, encode_bytes, Encoding, LineEnding};
-use notezero::core::reader::{detect_format, document_plain_text, DocFormat};
+use notezero::core::encoding::{
+    compute_stats, decode_bytes, decode_bytes_with, encode_bytes, Encoding, LineEnding,
+};
+use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
 
@@ -54,37 +57,13 @@ struct LinuxApp {
     ipc: Option<IpcServer>,
     suppress_change: bool,
     find_visible: bool,
-}
-
-fn build_css(theme: ThemeMode) -> String {
-    let p = match theme {
-        ThemeMode::Dark => SemanticPalette::dark_mica(),
-        ThemeMode::Paper => SemanticPalette::warm_paper(),
-        ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
-    };
-    format!(
-        "window, box, notebook, headerbar {{ background-color: {mica}; color: {fg}; }}\n\
-         textview, textview text {{ background-color: {canvas}; color: {fg}; font-size: 14px; }}\n\
-         headerbar button, box button {{ background: {surface}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 10px; }}\n\
-         headerbar button:hover, box button:hover {{ background: {hover}; }}\n\
-         notebook header {{ background-color: {mica}; border-bottom: 1px solid {border}; }}\n\
-         notebook tab {{ padding: 6px 12px; color: {muted}; }}\n\
-         notebook tab:checked {{ background-color: {canvas}; color: {fg}; border-bottom: 2px solid {accent}; }}\n\
-         entry {{ background-color: {canvas}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 8px; }}\n",
-        mica = p.mica_base.to_css_hex(),
-        canvas = p.canvas_bg.to_css_hex(),
-        surface = p.pane_bg.to_css_hex(),
-        hover = p.hover_bg.to_css_hex(),
-        border = p.control_stroke.to_css_hex(),
-        fg = p.text_primary.to_css_hex(),
-        muted = p.text_secondary.to_css_hex(),
-        accent = p.accent.to_css_hex(),
-    )
+    force_encoding: Option<Encoding>,
+    last_find_char_offset: usize,
 }
 
 impl LinuxApp {
     unsafe fn apply_theme(&mut self) {
-        let css = build_css(self.theme);
+        let css = reader_tags::build_css(self.theme);
         (self.gtk.gtk_css_provider_load_from_data)(
             self.css_provider,
             css.as_ptr().cast(),
@@ -115,9 +94,8 @@ impl LinuxApp {
         let text = self.gtk.read_buffer(src_buf);
         tab.format = detect_format(tab.path.as_deref(), &text);
         let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
-        let rendered = document_plain_text(&doc);
         let rdr_buf = (self.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
-        self.gtk.write_buffer(rdr_buf, &rendered);
+        reader_tags::render_document_rich(&self.gtk, rdr_buf, &doc, self.theme);
 
         let stats = compute_stats(&text);
         let prefix = if tab.dirty { "*" } else { "" };
@@ -251,7 +229,10 @@ impl LinuxApp {
         let Ok(bytes) = std::fs::read(path) else {
             return;
         };
-        let dec = decode_bytes(&bytes);
+        let dec = match self.force_encoding {
+            Some(enc) => decode_bytes_with(&bytes, enc),
+            None => decode_bytes(&bytes),
+        };
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
             if self.gtk.read_buffer(src_buf).is_empty() {
@@ -333,13 +314,15 @@ impl LinuxApp {
 }
 
 unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
-    let app = &*(data as *const LinuxApp);
-    (app.gtk.gtk_main_quit)();
+    ((&*(data as *const LinuxApp)).gtk.gtk_main_quit)();
 }
 
 unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+    (&mut *(data as *mut LinuxApp)).add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+}
+
+unsafe extern "C" fn on_close_tab(_w: GPointer, data: GPointer) {
+    actions::close_active_tab(&mut *(data as *mut LinuxApp));
 }
 
 unsafe extern "C" fn on_open(_w: GPointer, data: GPointer) {
@@ -350,8 +333,7 @@ unsafe extern "C" fn on_open(_w: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_save(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.save_active(false);
+    (&mut *(data as *mut LinuxApp)).save_active(false);
 }
 
 unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
@@ -377,37 +359,30 @@ unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     app.find_visible = !app.find_visible;
     (app.gtk.gtk_widget_set_visible)(app.find_box, i32::from(app.find_visible));
+    if app.find_visible {
+        (app.gtk.gtk_widget_grab_focus)(app.find_entry);
+    }
 }
 
 unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    let raw = (app.gtk.gtk_entry_get_text)(app.find_entry);
-    if raw.is_null() {
-        return;
-    }
-    let query = CStr::from_ptr(raw).to_string_lossy();
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-    let text = app.gtk.read_buffer(src_buf);
-    let count = if query.is_empty() {
-        0
-    } else {
-        text.matches(query.as_ref()).count()
-    };
-    let msg = cstr(&format!("Find '{query}': {count} match(es)"));
-    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+    actions::find_next_in_active(&mut *(data as *mut LinuxApp));
 }
 
-unsafe extern "C" fn on_buffer_changed(_buf: GPointer, data: GPointer) {
+unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     if app.suppress_change {
         return;
     }
-    if let Some(idx) = app.active_index() {
+    let target_idx = app
+        .tabs
+        .iter()
+        .position(|t| (app.gtk.gtk_text_view_get_buffer)(t.src_view) == buf)
+        .or_else(|| app.active_index());
+    if let Some(idx) = target_idx {
         app.tabs[idx].dirty = true;
-        app.refresh_reader_and_status(idx);
+        if app.active_index() == Some(idx) {
+            app.refresh_reader_and_status(idx);
+        }
     }
 }
 
@@ -474,11 +449,14 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         (gtk.gtk_window_set_titlebar)(window, header);
 
         let btn_new = (gtk.gtk_button_new_with_label)(cstr("+").as_ptr());
-        (gtk.gtk_widget_set_tooltip_text)(btn_new, cstr("New Tab").as_ptr());
+        (gtk.gtk_widget_set_tooltip_text)(btn_new, cstr("New Tab (Ctrl+N)").as_ptr());
+        let btn_close = (gtk.gtk_button_new_with_label)(cstr("×").as_ptr());
+        (gtk.gtk_widget_set_tooltip_text)(btn_close, cstr("Close Tab (Ctrl+W)").as_ptr());
         let btn_open = (gtk.gtk_button_new_with_label)(cstr("Open").as_ptr());
         let btn_save = (gtk.gtk_button_new_with_label)(cstr("Save").as_ptr());
         let btn_find = (gtk.gtk_button_new_with_label)(cstr("Find").as_ptr());
         (gtk.gtk_header_bar_pack_start)(header, btn_new);
+        (gtk.gtk_header_bar_pack_start)(header, btn_close);
         (gtk.gtk_header_bar_pack_start)(header, btn_open);
         (gtk.gtk_header_bar_pack_start)(header, btn_save);
         (gtk.gtk_header_bar_pack_start)(header, btn_find);
@@ -541,6 +519,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             ipc,
             suppress_change: false,
             find_visible: false,
+            force_encoding: args.force_encoding,
+            last_find_char_offset: 0,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 
@@ -549,7 +529,27 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer), GCallback>(f)
         };
         app.gtk.connect(window, "destroy", cb(on_destroy), app_ptr);
+        app.gtk.connect(
+            window,
+            "delete-event",
+            std::mem::transmute::<
+                unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int,
+                GCallback,
+            >(actions::on_delete_event),
+            app_ptr,
+        );
+        app.gtk.connect(
+            window,
+            "key-press-event",
+            std::mem::transmute::<
+                unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int,
+                GCallback,
+            >(actions::on_key_press),
+            app_ptr,
+        );
         app.gtk.connect(btn_new, "clicked", cb(on_new_tab), app_ptr);
+        app.gtk
+            .connect(btn_close, "clicked", cb(on_close_tab), app_ptr);
         app.gtk.connect(btn_open, "clicked", cb(on_open), app_ptr);
         app.gtk.connect(btn_save, "clicked", cb(on_save), app_ptr);
         app.gtk

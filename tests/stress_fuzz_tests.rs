@@ -310,3 +310,46 @@ fn fuzz_session_binary_and_settings_ini_resilience() {
         assert_eq!(convert_line_ending(&dec.text, LineEnding::Lf), sample);
     }
 }
+
+#[test]
+fn adversarial_markdown_redos_depth_and_cve_2026_20841_hardening() {
+    use notezero::core::reader::parse_document;
+    use notezero::core::security::is_safe_link;
+    use std::time::Instant;
+
+    // 1. CVE-2026-20841: HTML-entity-encoded colons must never bypass is_safe_link.
+    for evil in [
+        "javascript&#58;alert(1)",
+        "javascript&#x3A;alert(1)",
+        "javascript&#x3a;alert(1)",
+        "javascript&colon;alert(1)",
+        "vbscript&colon;msgbox(1)",
+        "file&#58;///C:/Windows/win.ini",
+    ] {
+        assert!(!is_safe_link(evil), "expected unsafe link for {evil}");
+    }
+    assert!(is_safe_link("https://example.com/a?x=1&colon;=2"));
+    assert!(is_safe_link("docs/guide.md#sec&#58;1"));
+
+    // 2. Parser ReDoS payloads must finish in linear time (< 250 ms even in debug builds).
+    let payloads = [
+        "*a ".repeat(20_000),
+        "[".repeat(20_000),
+        "&".repeat(50_000),
+        "`".repeat(10_000),
+        format!("{} leaf", "> ".repeat(10_000)),
+    ];
+    for (idx, payload) in payloads.iter().enumerate() {
+        let t0 = Instant::now();
+        let doc = parse_document(payload, Some("evil.md"));
+        let elapsed_ms = t0.elapsed().as_millis();
+        assert!(
+            !doc.blocks.is_empty(),
+            "payload {idx} should produce blocks"
+        );
+        assert!(
+            elapsed_ms < 250,
+            "adversarial payload {idx} took {elapsed_ms} ms (possible ReDoS regression)"
+        );
+    }
+}

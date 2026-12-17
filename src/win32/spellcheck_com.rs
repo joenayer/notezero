@@ -236,20 +236,26 @@ pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
     let mut replaced_count = 0usize;
     let mut skipped_words: Vec<String> = Vec::new();
     let max_steps = 32usize;
+    let mut cached_issues: Vec<SpellIssue> = Vec::new();
+    let mut need_scan = true;
 
     for _ in 0..max_steps {
         let text = state.tab().text.clone();
-        let issues = match check_text_os(&text, 64) {
-            Ok(v) => v,
-            Err(msg) => {
-                state.status_notice = Some(StatusNotice::warn(msg));
-                state.invalidate();
-                return;
-            }
-        };
-        let Some(issue) = issues
-            .into_iter()
+        if need_scan {
+            cached_issues = match check_text_os(&text, 64) {
+                Ok(v) => v,
+                Err(msg) => {
+                    state.status_notice = Some(StatusNotice::warn(msg));
+                    state.invalidate();
+                    return;
+                }
+            };
+            need_scan = false;
+        }
+        let Some(issue) = cached_issues
+            .iter()
             .find(|iss| !skipped_words.iter().any(|s| s == &iss.word))
+            .cloned()
         else {
             break;
         };
@@ -300,6 +306,7 @@ pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
             state.load_active_tab_into_editor();
             state.set_editor_selection(new_pos, new_pos);
             replaced_count += 1;
+            need_scan = true;
         } else {
             skipped_words.push(issue.word);
         }

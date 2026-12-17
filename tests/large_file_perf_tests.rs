@@ -284,3 +284,34 @@ fn parse_reader_document_cached_caps_large_files_and_reuses_chunks() {
         Some(notezero::core::reader::DocBlock::Badge { .. })
     ));
 }
+
+#[test]
+fn large_file_caret_byte_tracks_utf8_and_exceeds_256kib() {
+    let line = "alpha café 🚀 line\n";
+    let mut big = String::with_capacity(300 * 1024);
+    for _ in 0..14_000 {
+        big.push_str(line);
+    }
+    assert!(big.len() > 256 * 1024);
+
+    // Exact UTF-8 byte offset at 1-based line 10,001, col 11 (after "alpha café", 10 UTF-16 units)
+    let expected = 10_000 * line.len() + "alpha café".len();
+    let got = large_file::line_col_to_utf8_byte(&big, 10_001, 11);
+    assert_eq!(got, expected);
+
+    // Surrogate pair: 🚀 takes 2 UTF-16 code units; 1-based col 14 lands right after 🚀
+    let after_rocket = 10_000 * line.len() + "alpha café 🚀".len();
+    assert_eq!(
+        large_file::line_col_to_utf8_byte(&big, 10_001, 14),
+        after_rocket
+    );
+
+    // resolve_caret_byte falls back to line_col_to_utf8_byte when over 256 KiB
+    let resolved = large_file::resolve_caret_byte(&big, 0, 10_001, 11, true, 0);
+    assert_eq!(resolved, expected);
+    // When moved == false, returns prev_byte without scanning
+    assert_eq!(
+        large_file::resolve_caret_byte(&big, 0, 10_001, 11, false, 42),
+        42
+    );
+}
