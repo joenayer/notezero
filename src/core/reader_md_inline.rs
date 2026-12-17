@@ -2,7 +2,9 @@
 //! reference links, autolinks, code spans, HTML entity decoding, and CVE-2026-20841 link safety).
 
 use crate::core::reader::{push_text_with_autolinks, DocSpan, SpanStyle};
-use crate::core::reader_md_tables::{try_autolink, try_html_entity, unescape_url};
+use crate::core::reader_md_tables::{
+    try_autolink, try_footnote_ref, try_html_entity, unescape_url,
+};
 use crate::core::security::is_safe_link;
 
 /// Normalizes a CommonMark link reference label (lowercase, collapsed ASCII whitespace).
@@ -149,6 +151,21 @@ fn parse_inlines_inner(
             }
             buf.push_str(&input[start..i]);
             continue;
+        }
+        // GFM Footnote reference `[^id]`
+        if b == b'[' && i + 1 < len && bytes[i + 1] == b'^' {
+            if let Some((id, next_i)) = try_footnote_ref(input, i) {
+                flush_buf(&mut buf, style, out);
+                let mut fn_style = style.clone();
+                fn_style.link_safe = true;
+                fn_style.link = Some(format!("#fn-{id}"));
+                out.push(DocSpan {
+                    text: format!("[{id}]"),
+                    style: fn_style,
+                });
+                i = next_i;
+                continue;
+            }
         }
         // Image `![alt](url)` or Link `[text](url)`
         if depth < 8 && (b == b'[' || (b == b'!' && i + 1 < len && bytes[i + 1] == b'[')) {

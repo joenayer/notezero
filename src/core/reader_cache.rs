@@ -81,6 +81,18 @@ impl IncrementalReaderCache {
             .split('\n')
             .map(|l| l.strip_suffix('\r').unwrap_or(l))
             .collect();
+        if body.contains("[^")
+            && lines
+                .iter()
+                .any(|l| l.trim_start().starts_with("[^") && l.contains("]:"))
+        {
+            let doc = parse_document(text, filename);
+            self.stats.chunks_total = 1;
+            self.stats.chunks_reused = 0;
+            self.stats.chunks_reparsed = 1;
+            self.stats.last_parse_us = start.elapsed().as_micros() as u64;
+            return doc;
+        }
         let defs = collect_link_defs(&lines);
         let defs_hash = hash_link_defs(&defs);
         let globals = (fm_hash, defs_hash);

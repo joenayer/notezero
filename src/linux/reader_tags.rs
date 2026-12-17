@@ -6,16 +6,17 @@ use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::reader::{AlertKind, DiffLineKind, DocBlock, DocSpan, Document};
 use notezero::core::settings::ThemeMode;
 
-/// Builds the GTK 3 CSS stylesheet for the active `ThemeMode`.
-pub(crate) fn build_css(theme: ThemeMode) -> String {
+/// Builds the GTK 3 CSS stylesheet for the active `ThemeMode` and zoom percentage.
+pub(crate) fn build_css(theme: ThemeMode, zoom_pct: i32) -> String {
     let p = match theme {
         ThemeMode::Dark => SemanticPalette::dark_mica(),
         ThemeMode::Paper => SemanticPalette::warm_paper(),
         ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
     };
+    let font_px = ((14 * zoom_pct.clamp(50, 300)) / 100).max(8);
     format!(
         "window, box, notebook, headerbar {{ background-color: {mica}; color: {fg}; }}\n\
-         textview, textview text {{ background-color: {canvas}; color: {fg}; font-size: 14px; }}\n\
+         textview, textview text {{ background-color: {canvas}; color: {fg}; font-size: {font_px}px; }}\n\
          headerbar button, box button {{ background: {surface}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 10px; }}\n\
          headerbar button:hover, box button:hover {{ background: {hover}; }}\n\
          notebook header {{ background-color: {mica}; border-bottom: 1px solid {border}; }}\n\
@@ -174,6 +175,67 @@ pub(crate) unsafe fn ensure_reader_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme:
             fg.as_ptr(),
             cstr("paragraph-background").as_ptr(),
             bg.as_ptr(),
+            cstr("weight").as_ptr(),
+            PANGO_WEIGHT_BOLD,
+            null,
+        );
+    }
+    if !has("diff_add") {
+        let fg = cstr(&p.pill_ok_fg.to_css_hex());
+        let bg = cstr(&p.diff_add_bg.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("diff_add").as_ptr(),
+            cstr("family").as_ptr(),
+            cstr("monospace").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
+            cstr("paragraph-background").as_ptr(),
+            bg.as_ptr(),
+            null,
+        );
+    }
+    if !has("diff_del") {
+        let fg = cstr(&p.pill_err_fg.to_css_hex());
+        let bg = cstr(&p.diff_del_bg.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("diff_del").as_ptr(),
+            cstr("family").as_ptr(),
+            cstr("monospace").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
+            cstr("paragraph-background").as_ptr(),
+            bg.as_ptr(),
+            null,
+        );
+    }
+    if !has("diff_hunk") {
+        let fg = cstr(&p.accent.to_css_hex());
+        let bg = cstr(&p.pane_bg.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("diff_hunk").as_ptr(),
+            cstr("family").as_ptr(),
+            cstr("monospace").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
+            cstr("paragraph-background").as_ptr(),
+            bg.as_ptr(),
+            cstr("weight").as_ptr(),
+            PANGO_WEIGHT_BOLD,
+            null,
+        );
+    }
+    if !has("log_warn") {
+        let fg = cstr(&p.pill_warn_fg.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("log_warn").as_ptr(),
+            cstr("family").as_ptr(),
+            cstr("monospace").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
             cstr("weight").as_ptr(),
             PANGO_WEIGHT_BOLD,
             null,
@@ -342,17 +404,28 @@ pub(crate) fn build_styled_segments(blocks: &[DocBlock]) -> Vec<(String, Vec<&'s
                 out.push((format!("{detail}\n"), vec!["quote"]));
             }
             DocBlock::DiffLine { kind, text, .. } => {
-                let prefix = match kind {
-                    DiffLineKind::Added => "+",
-                    DiffLineKind::Removed => "-",
-                    DiffLineKind::Hunk => "@@",
-                    DiffLineKind::Header => "===",
-                    DiffLineKind::Context => " ",
+                let (prefix, tag) = match kind {
+                    DiffLineKind::Added => ("+", "diff_add"),
+                    DiffLineKind::Removed => ("-", "diff_del"),
+                    DiffLineKind::Hunk => ("@@", "diff_hunk"),
+                    DiffLineKind::Header => ("===", "diff_hunk"),
+                    DiffLineKind::Context => (" ", "code_block"),
                 };
-                out.push((format!("{prefix} {text}\n"), vec!["code_block"]));
+                out.push((format!("{prefix} {text}\n"), vec![tag]));
             }
-            DocBlock::LogLine { text, .. } => {
-                out.push((format!("{text}\n"), vec!["code_block"]));
+            DocBlock::LogLine { level, text, .. } => {
+                let lvl = level.as_str();
+                let tag = if lvl.eq_ignore_ascii_case("ERROR")
+                    || lvl.eq_ignore_ascii_case("FATAL")
+                    || lvl.eq_ignore_ascii_case("CRIT")
+                {
+                    "diff_del"
+                } else if lvl.eq_ignore_ascii_case("WARN") || lvl.eq_ignore_ascii_case("WARNING") {
+                    "log_warn"
+                } else {
+                    "code_block"
+                };
+                out.push((format!("{text}\n"), vec![tag]));
             }
         }
     }

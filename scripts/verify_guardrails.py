@@ -723,6 +723,7 @@ def main() -> int:
     check_storytold_g1_g4_and_sort_hygiene(errors)
     check_p3_zero_crate_core_and_incremental_reader(errors)
     check_v080_audit_hardening_invariants(errors)
+    check_v082_perf_reader_linux_craft(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -732,7 +733,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (31/31): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (32/32): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -918,6 +919,26 @@ def check_v080_audit_hardening_invariants(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 31: {rel} must contain {token!r}")
+
+
+def check_v082_perf_reader_linux_craft(errors: list[str]) -> None:
+    """Rule 32: Lock in v0.8.2 perf, wrapped rich tables, safe tab close, HTML <ol>, footnotes,
+    and Linux 3-theme/zoom/semantic diff & log tags."""
+    required_tokens = [
+        ("src/win32/commands_file.rs", "read_edit_text_lf"),
+        ("src/win32/reader_tables.rs", "draw_rich_cell"),
+        ("src/win32/app_events.rs", "WM_MBUTTONDOWN"),
+        ("src/win32/tab_bar.rs", "middle_pressed"),
+        ("src/win32/agent_ui.rs", "reader_scroll_y"),
+        ("src/core/reader_html.rs", "<ol>"),
+        ("src/core/reader_md_tables.rs", "extract_footnotes"),
+        ("src/linux/actions.rs", "cycle_theme"),
+        ("src/linux/reader_tags.rs", "diff_add"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 32: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

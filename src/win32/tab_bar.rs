@@ -34,6 +34,7 @@ pub struct TabBarState {
     pub scroll_offset: usize,
     pub hover: TabHit,
     pub pressed: TabHit,
+    pub middle_pressed: TabHit,
     pub drag_tab: Option<(usize, i32, i32)>,
     pub drag_tear_off: bool,
 }

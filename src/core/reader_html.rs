@@ -351,20 +351,42 @@ fn render_blocks(blocks: &[DocBlock], out: &mut String) {
                 out.push_str("</div>\n");
             }
             DocBlock::List { items } => {
-                out.push_str("<ul>\n");
+                let mut stack: Vec<(bool, u8)> = Vec::new();
                 for item in items {
-                    let indent = usize::from(item.depth) * 20;
-                    out.push_str(&format!("<li style=\"margin-left:{indent}px\">"));
+                    while let Some(&(ord, depth)) = stack.last() {
+                        if depth > item.depth || (depth == item.depth && ord != item.ordered) {
+                            stack.pop();
+                            out.push_str(if ord { "</ol>\n" } else { "</ul>\n" });
+                        } else {
+                            break;
+                        }
+                    }
+                    if stack.last().is_none_or(|&(_, d)| d < item.depth) {
+                        if item.ordered {
+                            if item.index != 1 {
+                                out.push_str(&format!("<ol start=\"{}\">\n", item.index));
+                            } else {
+                                out.push_str("<ol>\n");
+                            }
+                        } else {
+                            out.push_str("<ul>\n");
+                        }
+                        stack.push((item.ordered, item.depth));
+                    }
                     if let Some(checked) = item.task {
                         let attr = if checked { " checked" } else { "" };
-                        out.push_str(&format!("<input type=\"checkbox\" disabled{attr}> "));
-                    } else if item.ordered {
-                        out.push_str(&format!("{}. ", item.index));
+                        out.push_str(&format!(
+                            "<li style=\"list-style-type:none\"><input type=\"checkbox\" disabled{attr}> "
+                        ));
+                    } else {
+                        out.push_str("<li>");
                     }
                     render_spans(&item.spans, out);
                     out.push_str("</li>\n");
                 }
-                out.push_str("</ul>\n");
+                while let Some((ord, _)) = stack.pop() {
+                    out.push_str(if ord { "</ol>\n" } else { "</ul>\n" });
+                }
             }
             DocBlock::Table {
                 headers,

@@ -450,18 +450,43 @@ impl AppState {
         }
     }
 
-    /// Middle-clicking any tab in the Fluent tab bar closes that tab (Windows 11 Notepad parity).
-    pub(crate) fn handle_middle_click(&mut self, x: i32, y: i32) {
+    /// Records the tab pressed on `WM_MBUTTONDOWN` so accidental drag-releases do not close tabs.
+    pub(crate) fn handle_middle_down(&mut self, x: i32, y: i32) {
         let tab_r = self.tab_bar_rect();
-        if let TabHit::SelectTab(idx) | TabHit::CloseTab(idx) = hit_test_tab_bar(
+        self.tab_bar.middle_pressed = hit_test_tab_bar(
             tab_r,
             self.tabs.len(),
             self.tab_bar.scroll_offset,
             &self.metrics,
             x,
             y,
-        ) {
-            self.close_tab(idx);
+        );
+    }
+
+    /// Middle-clicking any tab in the Fluent tab bar closes that tab only when press & release match.
+    pub(crate) fn handle_middle_click(&mut self, x: i32, y: i32) {
+        let pressed = std::mem::take(&mut self.tab_bar.middle_pressed);
+        let tab_r = self.tab_bar_rect();
+        let hit = hit_test_tab_bar(
+            tab_r,
+            self.tabs.len(),
+            self.tab_bar.scroll_offset,
+            &self.metrics,
+            x,
+            y,
+        );
+        let pressed_idx = match pressed {
+            TabHit::SelectTab(i) | TabHit::CloseTab(i) => Some(i),
+            _ => None,
+        };
+        let hit_idx = match hit {
+            TabHit::SelectTab(i) | TabHit::CloseTab(i) => Some(i),
+            _ => None,
+        };
+        if let (Some(p), Some(h)) = (pressed_idx, hit_idx) {
+            if p == h {
+                self.close_tab(h);
+            }
         }
     }
 

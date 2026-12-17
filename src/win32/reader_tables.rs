@@ -102,8 +102,40 @@ impl<'a> PaintCtx<'a> {
         widths
     }
 
+    fn measure_row_height(
+        &mut self,
+        cells: &[Vec<DocSpan>],
+        col_widths: &[i32],
+        override_font: Option<HFONT>,
+    ) -> i32 {
+        let min_h = self.line_h + scale_dp(10, self.dpi);
+        let pad_x = scale_dp(6, self.dpi);
+        let pad_y = scale_dp(5, self.dpi);
+        let saved_dry = self.dry_run;
+        self.dry_run = true;
+        let mut max_h = min_h;
+        for (c, cell) in cells.iter().enumerate().take(col_widths.len()) {
+            let txt = spans_plain_text(cell);
+            if self.palette.status_pill_colors(&txt).is_some() {
+                continue;
+            }
+            let inner_w = (col_widths[c] - pad_x * 2).max(scale_dp(24, self.dpi));
+            let end_y = self.render_spans(
+                cell,
+                0,
+                0,
+                inner_w,
+                override_font,
+                self.palette.text_primary,
+            );
+            max_h = max_h.max(end_y + pad_y * 2);
+        }
+        self.dry_run = saved_dry;
+        max_h
+    }
+
     pub(crate) fn render_table(
-        &self,
+        &mut self,
         headers: &[Vec<DocSpan>],
         alignments: &[Align],
         rows: &[Vec<Vec<DocSpan>>],
@@ -120,36 +152,36 @@ impl<'a> PaintCtx<'a> {
             cx += w;
         }
         let table_right = cx.min(left + max_w);
-        let row_h = self.line_h + scale_dp(10, self.dpi);
+        let header_h = self.measure_row_height(headers, &col_widths, Some(self.fonts.bold));
 
         // Header row
-        self.fill_box(left, y, table_right, y + row_h, self.palette.surface_bg);
+        self.fill_box(left, y, table_right, y + header_h, self.palette.surface_bg);
         for (c, cell) in headers.iter().enumerate().take(cols) {
-            let txt = spans_plain_text(cell);
             let align = alignments.get(c).copied().unwrap_or(Align::Left);
-            self.draw_cell(
+            self.draw_rich_cell(
                 RECT {
                     left: col_x[c],
                     top: y,
                     right: (col_x[c] + col_widths[c]).min(table_right),
-                    bottom: y + row_h,
+                    bottom: y + header_h,
                 },
-                &txt,
-                self.fonts.bold,
+                cell,
+                Some(self.fonts.bold),
                 align,
             );
         }
         self.fill_box(
             left,
-            y + row_h - 1,
+            y + header_h - 1,
             table_right,
-            y + row_h,
+            y + header_h,
             self.palette.border,
         );
-        y += row_h;
+        y += header_h;
 
-        // Body rows (striped)
+        // Body rows (striped, dynamic wrapped height with rich spans)
         for (r_idx, row) in rows.iter().enumerate() {
+            let row_h = self.measure_row_height(row, &col_widths, None);
             let sy = y - self.scroll_y;
             if sy <= self.view_h && sy + row_h >= 0 {
                 if r_idx % 2 == 1 {
@@ -162,17 +194,16 @@ impl<'a> PaintCtx<'a> {
                     );
                 }
                 for (c, cell) in row.iter().enumerate().take(cols) {
-                    let txt = spans_plain_text(cell);
                     let align = alignments.get(c).copied().unwrap_or(Align::Left);
-                    self.draw_cell(
+                    self.draw_rich_cell(
                         RECT {
                             left: col_x[c],
                             top: y,
                             right: (col_x[c] + col_widths[c]).min(table_right),
                             bottom: y + row_h,
                         },
-                        &txt,
-                        self.fonts.body,
+                        cell,
+                        None,
                         align,
                     );
                 }
@@ -187,6 +218,59 @@ impl<'a> PaintCtx<'a> {
             y += row_h;
         }
         y
+    }
+
+    fn draw_rich_cell(
+        &mut self,
+        cell_doc: RECT,
+        spans: &[DocSpan],
+        override_font: Option<HFONT>,
+        align: Align,
+    ) {
+        if self.dry_run {
+            return;
+        }
+        let sy = cell_doc.top - self.scroll_y;
+        let h = cell_doc.bottom - cell_doc.top;
+        if sy + h < 0 || sy > self.view_h {
+            return;
+        }
+        let txt = spans_plain_text(spans);
+        if self.palette.status_pill_colors(&txt).is_some() {
+            self.draw_cell(
+                cell_doc,
+                &txt,
+                override_font.unwrap_or(self.fonts.body),
+                align,
+            );
+            return;
+        }
+        let pad_x = scale_dp(6, self.dpi);
+        let pad_y = scale_dp(5, self.dpi);
+        let inner_w = (cell_doc.right - cell_doc.left - pad_x * 2).max(scale_dp(24, self.dpi));
+        let is_plain = spans.iter().all(|s| {
+            !s.style.bold
+                && !s.style.italic
+                && !s.style.code
+                && !s.style.strike
+                && s.style.link.is_none()
+        });
+        let font = override_font.unwrap_or(self.fonts.body);
+        if is_plain && align != Align::Left && self.find_query.is_empty() {
+            let (tw, _) = self.measure(&txt, font);
+            if tw <= inner_w {
+                self.draw_cell(cell_doc, &txt, font, align);
+                return;
+            }
+        }
+        self.render_spans(
+            spans,
+            cell_doc.left + pad_x,
+            cell_doc.top + pad_y,
+            inner_w,
+            override_font,
+            self.palette.text_primary,
+        );
     }
 
     fn draw_cell(&self, cell_doc: RECT, text: &str, font: HFONT, align: Align) {

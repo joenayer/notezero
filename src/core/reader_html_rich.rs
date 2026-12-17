@@ -82,27 +82,43 @@ pub(crate) fn render_rich_blocks(
                 out.push_str("</div>");
             }
             DocBlock::List { items } => {
-                out.push_str("<ul style=\"margin:8px 0;padding-left:22px;\">");
+                let mut stack: Vec<(bool, u8)> = Vec::new();
                 for item in items {
-                    let indent = usize::from(item.depth) * 20;
-                    if item.task.is_some() || item.ordered {
-                        out.push_str(&format!(
-                            "<li style=\"margin-left:{indent}px;list-style-type:none;\">"
-                        ));
-                    } else if indent > 0 {
-                        out.push_str(&format!("<li style=\"margin-left:{indent}px;\">"));
-                    } else {
-                        out.push_str("<li>");
+                    while let Some(&(ord, depth)) = stack.last() {
+                        if depth > item.depth || (depth == item.depth && ord != item.ordered) {
+                            stack.pop();
+                            out.push_str(if ord { "</ol>" } else { "</ul>" });
+                        } else {
+                            break;
+                        }
+                    }
+                    if stack.last().is_none_or(|&(_, d)| d < item.depth) {
+                        if item.ordered {
+                            if item.index != 1 {
+                                out.push_str(&format!(
+                                    "<ol start=\"{}\" style=\"margin:6px 0;padding-left:22px;\">",
+                                    item.index
+                                ));
+                            } else {
+                                out.push_str("<ol style=\"margin:6px 0;padding-left:22px;\">");
+                            }
+                        } else {
+                            out.push_str("<ul style=\"margin:6px 0;padding-left:22px;\">");
+                        }
+                        stack.push((item.ordered, item.depth));
                     }
                     if let Some(checked) = item.task {
+                        out.push_str("<li style=\"list-style-type:none;\">");
                         out.push_str(if checked { "&#9745; " } else { "&#9744; " });
-                    } else if item.ordered {
-                        out.push_str(&format!("{}. ", item.index));
+                    } else {
+                        out.push_str("<li>");
                     }
                     render_rich_spans(&item.spans, out, code_bg, border);
                     out.push_str("</li>");
                 }
-                out.push_str("</ul>");
+                while let Some((ord, _)) = stack.pop() {
+                    out.push_str(if ord { "</ol>" } else { "</ul>" });
+                }
             }
             DocBlock::Table {
                 headers,

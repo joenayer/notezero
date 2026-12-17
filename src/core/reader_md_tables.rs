@@ -1,6 +1,6 @@
 //! Markdown frontmatter, GFM Callout Alert, and GFM table helper parsers.
 
-use crate::core::reader::{AlertKind, Align, DocBlock};
+use crate::core::reader::{AlertKind, Align, DocBlock, DocSpan, SpanStyle};
 
 pub(crate) fn extract_frontmatter(text: &str) -> (Option<Vec<(String, String)>>, &str, usize) {
     let rest = if let Some(r) = text.strip_prefix("---\r\n") {
@@ -267,4 +267,125 @@ pub(crate) fn try_html_entity(input: &str, start: usize) -> Option<(String, usiz
         _ => return None,
     };
     Some((decoded.to_owned(), next))
+}
+
+fn is_valid_footnote_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Parses an inline GFM footnote reference `[^id]` (not followed by `(` or `:`).
+pub(crate) fn try_footnote_ref(input: &str, start: usize) -> Option<(&str, usize)> {
+    let rest = input.get(start..)?.strip_prefix("[^")?;
+    let cap = rest.len().min(33);
+    let close = rest[..cap].find(']')?;
+    let id = &rest[..close];
+    if !is_valid_footnote_id(id) {
+        return None;
+    }
+    let next = start + 2 + close + 1;
+    let trailing = input.as_bytes().get(next).copied();
+    if matches!(trailing, Some(b'(' | b':')) {
+        return None;
+    }
+    Some((id, next))
+}
+
+/// Extracts top-level `[^id]: body` GFM footnote definitions outside fenced code blocks,
+/// returning `(content_lines, footnotes)`.
+pub(crate) fn extract_footnotes<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(String, String)>) {
+    let mut out_lines: Vec<&'a str> = Vec::with_capacity(lines.len());
+    let mut notes: Vec<(String, String)> = Vec::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some((fc, flen)) = in_fence {
+            if indent <= 3
+                && trimmed.bytes().take_while(|&b| b == fc).count() >= flen
+                && trimmed.trim_end().bytes().all(|b| b == fc)
+            {
+                in_fence = None;
+            }
+            out_lines.push(line);
+            i += 1;
+            continue;
+        }
+        if indent <= 3 {
+            let first = trimmed.as_bytes().first().copied();
+            if matches!(first, Some(b'`' | b'~')) {
+                let fc = first.unwrap_or(b'`');
+                let run = trimmed.bytes().take_while(|&b| b == fc).count();
+                if run >= 3 && (fc == b'~' || !trimmed[run..].contains('`')) {
+                    in_fence = Some((fc, run));
+                    out_lines.push(line);
+                    i += 1;
+                    continue;
+                }
+            }
+            if let Some(after) = trimmed.strip_prefix("[^") {
+                if let Some(colon_idx) = after.find("]:") {
+                    let id = &after[..colon_idx];
+                    if is_valid_footnote_id(id) {
+                        let mut body = after[colon_idx + 2..].trim().to_owned();
+                        i += 1;
+                        while i < lines.len() {
+                            let cont = lines[i];
+                            if cont.starts_with("  ") || cont.starts_with('\t') {
+                                if !body.is_empty() {
+                                    body.push(' ');
+                                }
+                                body.push_str(cont.trim());
+                                i += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        notes.push((id.to_owned(), body));
+                        continue;
+                    }
+                }
+            }
+        }
+        out_lines.push(line);
+        i += 1;
+    }
+    (out_lines, notes)
+}
+
+/// Appends a rendered Footnotes list section when GFM footnote definitions were collected.
+pub(crate) fn append_footnote_blocks(
+    footnotes: &[(String, String)],
+    defs: &[(String, String)],
+    blocks: &mut Vec<DocBlock>,
+) {
+    if footnotes.is_empty() {
+        return;
+    }
+    blocks.push(DocBlock::ThematicBreak);
+    let mut items = Vec::with_capacity(footnotes.len());
+    for (idx, (id, body)) in footnotes.iter().enumerate() {
+        let mut spans = vec![DocSpan {
+            text: format!("[{id}] "),
+            style: SpanStyle {
+                bold: true,
+                ..SpanStyle::default()
+            },
+        }];
+        crate::core::reader_md_inline::parse_inlines(body, defs, &SpanStyle::default(), &mut spans);
+        items.push(crate::core::reader::ListItem {
+            ordered: true,
+            index: (idx + 1) as u64,
+            task: None,
+            depth: 0,
+            source_line: 0,
+            spans,
+        });
+    }
+    blocks.push(DocBlock::List { items });
 }

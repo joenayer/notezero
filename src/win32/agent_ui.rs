@@ -31,9 +31,12 @@ pub(crate) struct ClosedTab {
     pub(crate) encoding: Encoding,
     pub(crate) line_ending: LineEnding,
     pub(crate) follow_tail: bool,
+    pub(crate) dirty: bool,
+    pub(crate) cursor_byte: usize,
+    pub(crate) reader_scroll_y: i32,
 }
 
-/// Restores the most recently closed tab (`Ctrl+Shift+T`).
+/// Restores the most recently closed tab (`Ctrl+Shift+T`), preserving dirty text and scroll/caret.
 pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     let Some(snap) = state.closed_tabs.pop() else {
         state.status_notice = Some(StatusNotice::info("No recently closed tabs"));
@@ -41,14 +44,19 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
         return;
     };
 
-    if let Some(ref p) = snap.path {
-        if std::path::Path::new(p).exists() {
-            if state.open_file(p, Some(snap.encoding)) {
-                state.tab_mut().follow_tail = snap.follow_tail;
-                state.refresh_menus();
-                state.invalidate();
+    if !snap.dirty {
+        if let Some(ref p) = snap.path {
+            if std::path::Path::new(p).exists() {
+                if state.open_file(p, Some(snap.encoding)) {
+                    let tab = state.tab_mut();
+                    tab.follow_tail = snap.follow_tail;
+                    tab.cursor_byte = snap.cursor_byte.min(tab.text.len());
+                    tab.reader.scroll_y = snap.reader_scroll_y.max(0);
+                    state.refresh_menus();
+                    state.invalidate();
+                }
+                return;
             }
-            return;
         }
     }
 
@@ -67,13 +75,18 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     } else {
         UndoStack::new(snap.text.clone())
     };
+    let reader = ReaderViewState {
+        scroll_y: snap.reader_scroll_y.max(0),
+        ..ReaderViewState::default()
+    };
+    let restored_cursor = snap.cursor_byte.min(snap.text.len());
     let restored = TabState {
         path: snap.path.clone(),
         title: snap.title,
         text: snap.text,
         encoding: snap.encoding,
         line_ending: snap.line_ending,
-        dirty: snap.path.is_none(),
+        dirty: snap.dirty || snap.path.is_none(),
         editor_dirty: false,
         editor_hydrated_bytes: 0,
         undo,
@@ -82,14 +95,14 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
         doc_gen: 1,
         outline,
         stats,
-        reader: ReaderViewState::default(),
+        reader,
         file_stamp: snap.path.as_deref().and_then(FileStamp::read_from_path),
         conflict_notified_stamp: None,
         missing_notified: false,
         follow_tail: snap.follow_tail,
         read_only: false,
         bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
-        cursor_byte: 0,
+        cursor_byte: restored_cursor,
         cursor_line: 1,
         cursor_col: 1,
     };

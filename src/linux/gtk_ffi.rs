@@ -13,6 +13,7 @@ pub type GCallback = extern "C" fn();
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
 pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
 pub const GTK_ORIENTATION_VERTICAL: c_int = 1;
+pub const GTK_WRAP_NONE: c_int = 0;
 pub const GTK_WRAP_WORD: c_int = 2;
 pub const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: c_uint = 600;
 pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
@@ -23,6 +24,7 @@ pub const GTK_RESPONSE_YES: c_int = -8;
 pub const GTK_RESPONSE_NO: c_int = -9;
 pub const GDK_CONTROL_MASK: c_uint = 1 << 2;
 pub const GDK_SHIFT_MASK: c_uint = 1 << 0;
+pub const GDK_MOD1_MASK: c_uint = 1 << 3;
 
 const RTLD_LAZY: c_int = 1;
 const RTLD_LOCAL: c_int = 0;
