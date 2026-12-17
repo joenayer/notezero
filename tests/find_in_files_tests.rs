@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use notezero::core::find_in_files::{
-    glob_match, is_likely_binary, parse_glob_filters, search_directory, FindInFilesOptions,
+    glob_match, is_likely_binary, parse_glob_filters, search_directory,
+    search_directory_cancellable, FindInFilesOptions,
 };
 use notezero::core::search::SearchMode;
 
@@ -101,6 +103,32 @@ fn search_directory_supports_regex_and_match_caps() {
     assert!(res.truncated);
     assert_eq!(res.matches[0].line_1based, 1);
     assert_eq!(res.matches[1].line_1based, 2);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn search_directory_cancellable_stops_immediately_when_cancelled() {
+    let root = temp_test_dir("cancel");
+    for i in 0..8 {
+        let _ = fs::write(
+            root.join(format!("file_{i}.rs")),
+            "let needle = 1;\nlet needle = 2;\n",
+        );
+    }
+    let opts = FindInFilesOptions::new(root.clone(), "needle");
+
+    let pre_cancelled = AtomicBool::new(true);
+    let aborted = search_directory_cancellable(&opts, &[], &pre_cancelled);
+    assert!(aborted.cancelled);
+    assert_eq!(aborted.files_searched, 0);
+    assert!(aborted.matches.is_empty());
+
+    let active = AtomicBool::new(false);
+    let completed = search_directory_cancellable(&opts, &[], &active);
+    assert!(!completed.cancelled);
+    assert_eq!(completed.files_matched, 8);
+    assert_eq!(completed.matches.len(), 16);
 
     let _ = fs::remove_dir_all(&root);
 }

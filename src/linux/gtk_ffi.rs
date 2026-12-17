@@ -108,6 +108,12 @@ pub struct GtkLib {
     pub gtk_text_buffer_get_end_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_iter_at_offset:
         unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, c_int),
+    pub gtk_text_buffer_get_selection_bounds:
+        unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, *mut GtkTextIter) -> c_int,
+    pub gtk_text_buffer_get_insert: unsafe extern "C" fn(GtkTextBuffer) -> GPointer,
+    pub gtk_text_buffer_get_iter_at_mark:
+        unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, GPointer),
+    pub gtk_text_iter_get_offset: unsafe extern "C" fn(*const GtkTextIter) -> c_int,
     pub gtk_text_buffer_select_range:
         unsafe extern "C" fn(GtkTextBuffer, *const GtkTextIter, *const GtkTextIter),
     pub gtk_text_buffer_get_char_count: unsafe extern "C" fn(GtkTextBuffer) -> c_int,
@@ -289,6 +295,20 @@ impl GtkLib {
                     b"gtk_text_buffer_get_iter_at_offset\0",
                 )
                 .ok_or("gtk_text_buffer_get_iter_at_offset")?,
+                gtk_text_buffer_get_selection_bounds: load_sym(
+                    handle,
+                    b"gtk_text_buffer_get_selection_bounds\0",
+                )
+                .ok_or("gtk_text_buffer_get_selection_bounds")?,
+                gtk_text_buffer_get_insert: load_sym(handle, b"gtk_text_buffer_get_insert\0")
+                    .ok_or("gtk_text_buffer_get_insert")?,
+                gtk_text_buffer_get_iter_at_mark: load_sym(
+                    handle,
+                    b"gtk_text_buffer_get_iter_at_mark\0",
+                )
+                .ok_or("gtk_text_buffer_get_iter_at_mark")?,
+                gtk_text_iter_get_offset: load_sym(handle, b"gtk_text_iter_get_offset\0")
+                    .ok_or("gtk_text_iter_get_offset")?,
                 gtk_text_buffer_select_range: load_sym(handle, b"gtk_text_buffer_select_range\0")
                     .ok_or("gtk_text_buffer_select_range")?,
                 gtk_text_buffer_get_char_count: load_sym(

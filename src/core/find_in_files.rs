@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::encoding::decode_bytes;
 use crate::core::search::{find_all_mode, SearchMode, SearchOptions};
@@ -69,6 +70,7 @@ pub struct FindInFilesSummary {
     pub files_skipped_binary: usize,
     pub files_skipped_large: usize,
     pub truncated: bool,
+    pub cancelled: bool,
 }
 
 /// Checks if a byte slice looks like a binary file.
@@ -229,7 +231,22 @@ pub fn search_directory(
     opts: &FindInFilesOptions,
     open_buffers: &[(PathBuf, String)],
 ) -> FindInFilesSummary {
+    let never_cancel = AtomicBool::new(false);
+    search_directory_cancellable(opts, open_buffers, &never_cancel)
+}
+
+/// Cancellable variant of [`search_directory`] for off-UI-thread background workers.
+/// Checks `cancel` at directory, file, and per-match boundaries so large trees stop promptly.
+pub fn search_directory_cancellable(
+    opts: &FindInFilesOptions,
+    open_buffers: &[(PathBuf, String)],
+    cancel: &AtomicBool,
+) -> FindInFilesSummary {
     let mut summary = FindInFilesSummary::default();
+    if cancel.load(Ordering::Relaxed) {
+        summary.cancelled = true;
+        return summary;
+    }
     if opts.query.is_empty() || !opts.root.exists() {
         return summary;
     }
@@ -242,6 +259,10 @@ pub fn search_directory(
 
     let mut stack = vec![opts.root.clone()];
     while let Some(dir) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            summary.cancelled = true;
+            break;
+        }
         if summary.truncated {
             break;
         }
@@ -254,6 +275,10 @@ pub fn search_directory(
         // Push subdirectories in reverse so pop() visits them in sorted order.
         let mut subdirs = Vec::new();
         for path in entries {
+            if cancel.load(Ordering::Relaxed) {
+                summary.cancelled = true;
+                break;
+            }
             if summary.truncated {
                 break;
             }
@@ -339,7 +364,10 @@ pub fn search_directory(
             };
 
             summary.files_searched += 1;
-            collect_file_matches(&path, &rel, content, opts, &mut summary);
+            collect_file_matches(&path, &rel, content, opts, cancel, &mut summary);
+        }
+        if summary.cancelled {
+            break;
         }
         for sd in subdirs.into_iter().rev() {
             stack.push(sd);
@@ -353,6 +381,7 @@ fn collect_file_matches(
     rel_path: &str,
     content: &str,
     opts: &FindInFilesOptions,
+    cancel: &AtomicBool,
     summary: &mut FindInFilesSummary,
 ) {
     let spans = find_all_mode(content, &opts.query, opts.search_opts, opts.mode);
@@ -368,6 +397,10 @@ fn collect_file_matches(
     }
 
     for (per_file, span) in spans.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            summary.cancelled = true;
+            break;
+        }
         if per_file >= opts.max_matches_per_file {
             break;
         }
