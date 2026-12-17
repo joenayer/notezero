@@ -52,6 +52,34 @@ fn main() -> ExitCode {
             attach_parent_console();
             run_export_html(&input, &output, theme)
         }
+        CliCommand::FindInFiles {
+            root,
+            query,
+            include,
+            exclude,
+            case_sensitive,
+            whole_word,
+            regex,
+            extended,
+        } => {
+            attach_parent_console();
+            let mut opts = notezero::core::find_in_files::FindInFilesOptions::new(
+                std::path::PathBuf::from(&root),
+                &query,
+            );
+            opts.include_globs = include;
+            opts.exclude_globs = exclude;
+            opts.search_opts.case_sensitive = case_sensitive;
+            opts.search_opts.whole_word = whole_word;
+            opts.mode = if regex {
+                notezero::core::search::SearchMode::Regex
+            } else if extended {
+                notezero::core::search::SearchMode::Extended
+            } else {
+                notezero::core::search::SearchMode::Normal
+            };
+            run_find_in_files(&opts)
+        }
         CliCommand::LaunchGui(gui_args) => {
             #[cfg(windows)]
             {
@@ -111,5 +139,23 @@ fn run_export_html(
         eprintln!("Failed to write {out_path}: {err}");
         return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
+}
+
+fn run_find_in_files(opts: &notezero::core::find_in_files::FindInFilesOptions) -> ExitCode {
+    let summary = notezero::core::find_in_files::search_directory(opts, &[]);
+    for m in &summary.matches {
+        println!(
+            "{}:{}:{}: {}",
+            m.rel_path, m.line_1based, m.col_1based, m.line_text
+        );
+    }
+    eprintln!(
+        "{} matches in {} files ({} searched{})",
+        summary.matches.len(),
+        summary.files_matched,
+        summary.files_searched,
+        if summary.truncated { ", truncated" } else { "" }
+    );
     ExitCode::SUCCESS
 }

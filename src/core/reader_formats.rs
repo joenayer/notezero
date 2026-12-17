@@ -126,7 +126,7 @@ pub fn parse_csv_doc(text: &str, delimiter: char) -> Document {
         for (c, is_num) in col_numeric.iter_mut().enumerate().take(col_count) {
             let val = rec.get(c).map_or("", String::as_str);
             let trimmed = val.trim();
-            if !trimmed.is_empty() && trimmed.replace([',', '$', '%'], "").parse::<f64>().is_err() {
+            if !trimmed.is_empty() && !is_numeric_cell(trimmed) {
                 *is_num = false;
             }
             cells.push(vec![DocSpan::plain(val)]);
@@ -353,4 +353,40 @@ pub fn parse_config_doc(text: &str, lang: &str, format: DocFormat) -> Document {
             },
         ],
     }
+}
+
+/// Returns true when a trimmed CSV cell represents a numeric/currency/percentage value
+/// without pulling `core::num::dec2flt`'s 10 KiB float-parsing tables into the binary.
+fn is_numeric_cell(s: &str) -> bool {
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    let mut saw_exp = false;
+    let mut expect_exp_digit = false;
+    let mut prev_was_exp = false;
+    let mut first = true;
+    for b in s.bytes() {
+        if matches!(b, b',' | b'$' | b'%') {
+            continue;
+        }
+        if matches!(b, b'+' | b'-') && (first || prev_was_exp) {
+            first = false;
+            prev_was_exp = false;
+            continue;
+        }
+        first = false;
+        prev_was_exp = false;
+        if b.is_ascii_digit() {
+            saw_digit = true;
+            expect_exp_digit = false;
+        } else if b == b'.' && !saw_dot && !saw_exp {
+            saw_dot = true;
+        } else if matches!(b, b'e' | b'E') && saw_digit && !saw_exp {
+            saw_exp = true;
+            expect_exp_digit = true;
+            prev_was_exp = true;
+        } else {
+            return false;
+        }
+    }
+    saw_digit && !expect_exp_digit
 }

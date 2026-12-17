@@ -89,6 +89,7 @@ pub(crate) struct TabState {
     pub(crate) missing_notified: bool,
     pub(crate) follow_tail: bool,
     pub(crate) read_only: bool,
+    pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
     pub(crate) cursor_byte: usize,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_col: usize,
@@ -117,6 +118,7 @@ impl TabState {
             missing_notified: false,
             follow_tail: false,
             read_only: false,
+            bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -157,6 +159,7 @@ pub(crate) struct AppState {
     pub(crate) parity: ParityState,
     pub(crate) closed_tabs: Vec<ClosedTab>,
     pub(crate) loader: AsyncLoadManager,
+    pub(crate) focus: crate::win32::focus_ui::FocusModeState,
 }
 
 impl AppState {
@@ -269,14 +272,19 @@ impl AppState {
         let moved = tab.cursor_line != line || tab.cursor_col != col;
         tab.cursor_line = line;
         tab.cursor_col = col;
+        let mut changed = moved;
         if !is_large_file(tab.text.len()) {
             let byte_pos = utf16_crlf_offset_in_lf(&tab.text, start_u16 as usize);
             if tab.cursor_byte != byte_pos {
                 tab.cursor_byte = byte_pos;
-                return true;
+                changed = true;
             }
         }
-        moved
+        if changed {
+            crate::win32::focus_ui::center_editor_typewriter(self);
+            crate::win32::focus_ui::update_focus_overlays(self);
+        }
+        changed
     }
 
     pub(crate) fn sync_from_editor(&mut self) {
@@ -403,6 +411,8 @@ impl AppState {
                 follow_tail: t.follow_tail,
                 read_only: t.read_only,
                 has_closed_tabs: !self.closed_tabs.is_empty(),
+                focus_mode: self.focus.focus_enabled,
+                typewriter_mode: self.focus.typewriter_enabled,
             },
         );
     }
@@ -527,6 +537,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         parity: ParityState::default(),
         closed_tabs: Vec::new(),
         loader: AsyncLoadManager::new(),
+        focus: crate::win32::focus_ui::FocusModeState::default(),
     });
     if opts.files.iter().any(|p| {
         std::fs::metadata(p)

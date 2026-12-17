@@ -28,6 +28,16 @@ pub enum CliCommand {
         output: String,
         theme: ThemeMode,
     },
+    FindInFiles {
+        root: String,
+        query: String,
+        include: String,
+        exclude: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        regex: bool,
+        extended: bool,
+    },
     LaunchGui(GuiLaunchArgs),
     Error(String),
 }
@@ -52,6 +62,7 @@ pub fn help_text() -> String {
            -n, --new-window              Open a separate window instead of reusing the running instance\n\
            --portable                    Store settings & session next to the executable (zero registry)\n\
            --export-html <IN> <OUT>      Export any supported file to standalone offline HTML5\n\
+           --find-in-files <DIR> <Q>     Search folder recursively (options: --include --exclude --case --regex --extended --whole-word)\n\
            --dark                        Use Dark Mica palette with --export-html\n\
            --theme <system|light|dark|paper>\n\
                                          Override theme palette for GUI launch or --export-html\n\
@@ -120,6 +131,58 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             input: input.clone(),
             output: output.clone(),
             theme,
+        };
+    }
+
+    // Pass 2b: check headless `--find-in-files <dir> <query> [--include ...] [--exclude ...]`.
+    if let Some(pos) = args.iter().position(|a| a == "--find-in-files") {
+        let Some(root) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
+            return CliCommand::Error("Missing <dir> path for --find-in-files".to_string());
+        };
+        let Some(query) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
+            return CliCommand::Error("Missing <query> for --find-in-files".to_string());
+        };
+        let (mut include, mut exclude) = (String::new(), String::new());
+        let (mut case_sensitive, mut whole_word, mut regex, mut extended) =
+            (false, false, false, false);
+        let mut i = 0;
+        while i < args.len() {
+            if i == pos {
+                i += 3;
+                continue;
+            }
+            match args[i].as_str() {
+                "--include" => {
+                    let Some(v) = args.get(i + 1) else {
+                        return CliCommand::Error("Missing value for --include".to_string());
+                    };
+                    include = v.clone();
+                    i += 1;
+                }
+                "--exclude" => {
+                    let Some(v) = args.get(i + 1) else {
+                        return CliCommand::Error("Missing value for --exclude".to_string());
+                    };
+                    exclude = v.clone();
+                    i += 1;
+                }
+                "--case" => case_sensitive = true,
+                "--whole-word" => whole_word = true,
+                "--regex" => regex = true,
+                "--extended" => extended = true,
+                _ => {}
+            }
+            i += 1;
+        }
+        return CliCommand::FindInFiles {
+            root: root.clone(),
+            query: query.clone(),
+            include,
+            exclude,
+            case_sensitive,
+            whole_word,
+            regex,
+            extended,
         };
     }
 

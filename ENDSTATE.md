@@ -22,9 +22,9 @@
 
 ## P0 — Highest-Priority Remaining Core Parity Features
 
-- [ ] **Find in Files (`Ctrl+Shift+F`)**: Recursive workspace/folder search with glob include/exclude filters, case/regex/extended toggles, and click-to-open `file:line` in a new tab.
-- [ ] **Line Bookmarks (`Ctrl+F2` / `F2` / `Shift+F2`)**: Gutter indicators, next/prev bookmark navigation, bookmark list, and cut/copy/delete bookmarked lines.
-- [ ] **Typora Focus Mode & Typewriter Mode (`F8` / `F9`)**: Dim non-active paragraphs and keep the active cursor line vertically centered.
+- [x] **Find in Files (`Ctrl+Shift+F`)**: Recursive workspace/folder search with glob include/exclude filters, case/regex/extended toggles, open-buffer priority, headless CLI (`--find-in-files`), and native Win32 modal results dialog with click/Enter-to-open `file:line:col` (`tests/find_in_files_tests.rs`, `tests/cli_contract_tests.rs`)
+- [x] **Line Bookmarks (`Ctrl+F2` / `F2` / `Shift+F2`)**: Left gutter bookmark indicators, wrap-around next/prev navigation, clear/invert bookmarks, and cut/copy/delete bookmarked & unbookmarked lines (`tests/bookmarks_tests.rs`)
+- [x] **Typora Focus Mode & Typewriter Mode (`F8` / `F9`)**: Active-paragraph click-through dim overlays (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) and reentrancy-safe vertical cursor centering (`tests/focus_mode_tests.rs`)
 
 ## P1 — Power-User Editing & Agentic MCP Capabilities
 

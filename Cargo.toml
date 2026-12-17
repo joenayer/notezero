@@ -11,7 +11,7 @@ keywords = ["windows", "notepad", "win32", "markdown", "fluent"]
 categories = ["text-editors", "gui"]
 
 [dependencies]
-pulldown-cmark = { version = "0.12", default-features = false, features = ["simd"] }
+pulldown-cmark = { version = "0.12", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

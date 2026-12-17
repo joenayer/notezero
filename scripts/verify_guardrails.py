@@ -562,6 +562,74 @@ def check_citation_and_corpus_provenance(errors: list[str]) -> None:
             )
 
 
+def check_win32_menu_reachability(errors: list[str]) -> None:
+    """Rule 23: Every `pub const IDM_*` in src/win32/mod.rs must be reachable from a Win32 UI surface."""
+    mod_rs = ROOT / "src" / "win32" / "mod.rs"
+    if not mod_rs.is_file():
+        return
+    ui_surfaces = [
+        p
+        for p in sorted((ROOT / "src" / "win32").glob("*.rs"))
+        if p.name not in {"mod.rs", "commands.rs"}
+    ]
+    ui_corpus = "\n".join(
+        strip_comments_and_strings(p.read_text(encoding="utf-8")) for p in ui_surfaces
+    )
+    for idx, line in enumerate(mod_rs.read_text(encoding="utf-8").splitlines(), start=1):
+        m = WIN32_IDM_DECL_RE.search(line)
+        if not m:
+            continue
+        idm = m.group(1)
+        if not re.search(rf"\b{re.escape(idm)}\b", ui_corpus):
+            errors.append(
+                f"src/win32/mod.rs:{idx}: `{idm}` is never referenced in any Win32 UI surface (Rule 23)"
+            )
+
+
+def check_core_isolation_and_p0_tests(errors: list[str]) -> None:
+    """Rule 24: src/core/ must not import UI/OS layers, and P0 core parity modules must have dedicated tests."""
+    forbidden_re = re.compile(r"\b(?:crate::win32|crate::linux_ui|windows_sys)\b")
+    for path in sorted((ROOT / "src" / "core").glob("*.rs")):
+        cleaned = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+        m = forbidden_re.search(cleaned)
+        if m:
+            rel = path.relative_to(ROOT).as_posix()
+            errors.append(
+                f"{rel}: forbidden UI/OS import {m.group(0)!r} inside platform-independent src/core/ (Rule 24)"
+            )
+    required_p0_tests = [
+        ("src/core/find_in_files.rs", "tests/find_in_files_tests.rs"),
+        ("src/core/bookmarks.rs", "tests/bookmarks_tests.rs"),
+        ("src/core/focus_mode.rs", "tests/focus_mode_tests.rs"),
+    ]
+    for src_rel, test_rel in required_p0_tests:
+        if (ROOT / src_rel).is_file() and not (ROOT / test_rel).is_file():
+            errors.append(f"{src_rel}: missing dedicated P0 integration test {test_rel} (Rule 24)")
+
+
+def check_ci_woodpecker_parity(errors: list[str]) -> None:
+    """Rule 25: .github/workflows/ci.yml and .woodpecker.yml must both enforce core CI gates."""
+    ci_files = [
+        ROOT / ".github" / "workflows" / "ci.yml",
+        ROOT / ".woodpecker.yml",
+    ]
+    required_tokens = (
+        "verify_guardrails.py",
+        "cargo test",
+        "x86_64-pc-windows-gnu",
+        "1048576",
+    )
+    for path in ci_files:
+        rel = path.relative_to(ROOT).as_posix()
+        if not path.is_file():
+            errors.append(f"{rel}: missing CI pipeline file (Rule 25)")
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in required_tokens:
+            if token not in text:
+                errors.append(f"{rel}: missing required CI gate token {token!r} (Rule 25)")
+
+
 def check_stale_brands(errors: list[str]) -> int:
     tracked = list_tracked_files()
     scanned = 0
@@ -647,6 +715,9 @@ def main() -> int:
     check_public_oss_readiness(errors)
     check_zero_tracked_clutter(errors)
     check_citation_and_corpus_provenance(errors)
+    check_win32_menu_reachability(errors)
+    check_core_isolation_and_p0_tests(errors)
+    check_ci_woodpecker_parity(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -656,16 +727,17 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (22/22): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (25/25): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
         f"Cargo.toml/notezero.rc/CITATION.cff version synced, PowerShell wildcard registry safety verified, "
-        f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired, "
+        f"0 panic/unwrap/todo in src/core/ production code, all IDM_* commands wired & reachable, "
         f"Rule 14 temp safety, Rule 15 Go To dialog, Rule 16 zero unwrap/expect in src/, "
         f"Rule 17 GlobalFree cleanup, Rule 18 ENDSTATE.md verified paths, "
         f"Rule 19 zero private data/secrets, Rule 20 public OSS readiness, "
-        f"Rule 21 zero tracked clutter, Rule 22 corpus provenance)."
+        f"Rule 21 zero tracked clutter, Rule 22 corpus provenance, "
+        f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, Rule 25 CI/Woodpecker parity)."
     )
     return 0
 

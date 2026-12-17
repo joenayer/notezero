@@ -2,7 +2,8 @@
 
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_DOWN, VK_F3, VK_F5, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB, VK_UP,
+    VK_DOWN, VK_F2, VK_F3, VK_F5, VK_F8, VK_F9, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_TAB,
+    VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CreateAcceleratorTableW, CreatePopupMenu, DestroyMenu,
@@ -13,24 +14,27 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::win32::command_bar::CommandMenu;
 use crate::win32::{
-    to_wide, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER, IDM_EDIT_CLEAN_AI,
-    IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT,
+    to_wide, IDM_BOOKMARK_CLEAR, IDM_BOOKMARK_COPY, IDM_BOOKMARK_CUT, IDM_BOOKMARK_DELETE,
+    IDM_BOOKMARK_DELETE_UNBOOKMARKED, IDM_BOOKMARK_INVERT, IDM_BOOKMARK_NEXT, IDM_BOOKMARK_PREV,
+    IDM_BOOKMARK_TOGGLE, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER,
+    IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT,
     IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE, IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND,
-    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
-    IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC, IDM_EDIT_MOVE_LINE_DOWN,
-    IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REDO,
-    IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
-    IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING,
-    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
-    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
-    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE,
-    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT, IDM_VIEW_ACCENT_PRESET,
-    IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
-    IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
-    IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
-    IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN,
-    IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    IDM_EDIT_FIND_IN_FILES, IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT,
+    IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO, IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC,
+    IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
+    IDM_EDIT_READ_ONLY, IDM_EDIT_REDO, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
+    IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC,
+    IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
+    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
+    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
+    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
+    IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
+    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL,
+    IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
+    IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_TYPEWRITER_MODE, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
+    IDM_VIEW_ZOOM_RESET,
 };
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
@@ -65,6 +69,8 @@ pub struct MenuTabState {
     pub follow_tail: bool,
     pub read_only: bool,
     pub has_closed_tabs: bool,
+    pub focus_mode: bool,
+    pub typewriter_mode: bool,
 }
 
 impl PopupMenus {
@@ -113,6 +119,11 @@ impl PopupMenus {
             add_item(edit, IDM_EDIT_DELETE, "De&lete\tDel");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FIND, "&Find...\tCtrl+F");
+            add_item(
+                edit,
+                IDM_EDIT_FIND_IN_FILES,
+                "Find in F&iles...\tCtrl+Shift+F",
+            );
             add_item(edit, IDM_EDIT_FIND_NEXT, "Find &next\tF3");
             add_item(edit, IDM_EDIT_FIND_PREV, "Find &previous\tShift+F3");
             add_item(edit, IDM_EDIT_REPLACE, "&Replace...\tCtrl+H");
@@ -163,6 +174,24 @@ impl PopupMenus {
                     (IDM_EDIT_MD_CODE, "Inline Code\tCtrl+Shift+E"),
                 ],
             );
+            add_sub(
+                "&Bookmarks",
+                &[
+                    (IDM_BOOKMARK_TOGGLE, "Toggle Bookmark\tCtrl+F2"),
+                    (IDM_BOOKMARK_NEXT, "Next Bookmark\tF2"),
+                    (IDM_BOOKMARK_PREV, "Previous Bookmark\tShift+F2"),
+                    (IDM_BOOKMARK_CLEAR, "Clear All Bookmarks"),
+                    (IDM_BOOKMARK_INVERT, "Invert Bookmarks"),
+                    (0, ""),
+                    (IDM_BOOKMARK_COPY, "Copy Bookmarked Lines"),
+                    (IDM_BOOKMARK_CUT, "Cut Bookmarked Lines"),
+                    (IDM_BOOKMARK_DELETE, "Delete Bookmarked Lines"),
+                    (
+                        IDM_BOOKMARK_DELETE_UNBOOKMARKED,
+                        "Delete Unbookmarked Lines",
+                    ),
+                ],
+            );
             add_item(edit, IDM_EDIT_READ_ONLY, "Read-&Only");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
@@ -188,10 +217,12 @@ impl PopupMenus {
             add_item(view, IDM_VIEW_STATUS_BAR, "&Status bar");
             add_item(view, IDM_VIEW_WORD_WRAP, "&Word wrap\tAlt+Z");
             add_item(view, IDM_VIEW_SYNC_SCROLL, "Sync Split S&croll");
+            add_item(view, IDM_VIEW_FOCUS_MODE, "Foc&us Mode\tF8");
+            add_item(view, IDM_VIEW_TYPEWRITER_MODE, "T&ypewriter Mode\tF9");
             add_item(
                 view,
                 IDM_VIEW_FOLLOW_TAIL,
-                "&Follow File (Tail)\tCtrl+Shift+F",
+                "&Follow File (Tail)\tCtrl+Alt+F",
             );
             add_sep(view);
 
@@ -272,6 +303,8 @@ impl PopupMenus {
         set(self.view, IDM_VIEW_OUTLINE, settings.show_outline);
         set(self.view, IDM_VIEW_WORD_WRAP, settings.word_wrap);
         set(self.view, IDM_VIEW_SYNC_SCROLL, settings.sync_scroll);
+        set(self.view, IDM_VIEW_FOCUS_MODE, tab.focus_mode);
+        set(self.view, IDM_VIEW_TYPEWRITER_MODE, tab.typewriter_mode);
         set(self.view, IDM_VIEW_FOLLOW_TAIL, tab.follow_tail);
         set(
             self.view,
@@ -402,7 +435,13 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL | FSHIFT, b'E' as u16, IDM_EDIT_MD_CODE),
         mk(FCONTROL, b'K' as u16, IDM_EDIT_COMMAND_PALETTE),
         mk(FCONTROL | FSHIFT, b'P' as u16, IDM_EDIT_COMMAND_PALETTE),
-        mk(FCONTROL | FSHIFT, b'F' as u16, IDM_VIEW_FOLLOW_TAIL),
+        mk(FCONTROL | FSHIFT, b'F' as u16, IDM_EDIT_FIND_IN_FILES),
+        mk(FCONTROL | FALT, b'F' as u16, IDM_VIEW_FOLLOW_TAIL),
+        mk(FCONTROL, VK_F2, IDM_BOOKMARK_TOGGLE),
+        mk(0, VK_F2, IDM_BOOKMARK_NEXT),
+        mk(FSHIFT, VK_F2, IDM_BOOKMARK_PREV),
+        mk(0, VK_F8, IDM_VIEW_FOCUS_MODE),
+        mk(0, VK_F9, IDM_VIEW_TYPEWRITER_MODE),
         mk(FCONTROL, b'F' as u16, IDM_EDIT_FIND),
         mk(0, VK_F3, IDM_EDIT_FIND_NEXT),
         mk(FSHIFT, VK_F3, IDM_EDIT_FIND_PREV),

@@ -88,6 +88,7 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
         missing_notified: false,
         follow_tail: snap.follow_tail,
         read_only: false,
+        bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
         cursor_byte: 0,
         cursor_line: 1,
         cursor_col: 1,
