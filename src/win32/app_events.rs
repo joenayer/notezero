@@ -475,6 +475,7 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
         }
     }
     save_settings(&state.settings);
+    state.focus.destroy_bands();
     unsafe {
         DestroyWindow(hwnd);
     }

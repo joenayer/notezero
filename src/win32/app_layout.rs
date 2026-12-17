@@ -83,6 +83,7 @@ impl AppState {
         }
         self.ui_fonts = new_ui_fonts;
         self.reader_fonts = new_reader_fonts;
+        crate::win32::focus_ui::refresh_band_brushes(self);
     }
 
     pub(crate) fn client_rect(&self) -> RECT {
@@ -223,6 +224,40 @@ impl AppState {
         }
     }
 
+    pub(crate) fn bookmark_gutter_rect(&self) -> Option<RECT> {
+        if self.settings.reader_mode == ReaderMode::Reader {
+            return None;
+        }
+        let gw = crate::win32::bookmarks_ui::bookmark_gutter_width(self);
+        if gw <= 0 {
+            return None;
+        }
+        let area = self.main_pane_rect();
+        Some(RECT {
+            left: area.left,
+            top: area.top,
+            right: (area.left + gw).min(area.right),
+            bottom: area.bottom,
+        })
+    }
+
+    pub(crate) fn editor_pane_rect(&self) -> RECT {
+        let area = self.main_pane_rect();
+        let left = self.bookmark_gutter_rect().map_or(area.left, |g| g.right);
+        let right = match self.settings.reader_mode {
+            ReaderMode::Split => self
+                .split_divider_rect()
+                .map_or((area.left + area.right) / 2, |d| d.left),
+            _ => area.right,
+        };
+        RECT {
+            left,
+            top: area.top,
+            right: right.max(left + 1),
+            bottom: area.bottom,
+        }
+    }
+
     pub(crate) fn layout_children(&mut self) {
         let cr = self.client_rect();
         let slots = visible_tab_slots(self.tab_bar_rect(), self.tabs.len(), &self.metrics);
@@ -243,18 +278,12 @@ impl AppState {
         }
         let area = self.main_pane_rect();
         let h = (area.bottom - area.top).max(1);
-        let w = (area.right - area.left).max(1);
+        let ed = self.editor_pane_rect();
+        let ed_w = (ed.right - ed.left).max(1);
         unsafe {
             match self.settings.reader_mode {
-                ReaderMode::Source => {
-                    MoveWindow(self.editor, area.left, area.top, w, h, 1);
-                    ShowWindow(self.editor, SW_SHOW);
-                }
-                ReaderMode::Split => {
-                    let editor_w = self
-                        .split_divider_rect()
-                        .map_or(w / 2, |d| (d.left - area.left).max(1));
-                    MoveWindow(self.editor, area.left, area.top, editor_w, h, 1);
+                ReaderMode::Source | ReaderMode::Split => {
+                    MoveWindow(self.editor, ed.left, ed.top, ed_w, h, 1);
                     ShowWindow(self.editor, SW_SHOW);
                 }
                 ReaderMode::Reader => {
@@ -263,6 +292,7 @@ impl AppState {
             }
         }
         self.tab_mut().reader.clamp_scroll(h);
+        crate::win32::focus_ui::update_focus_overlays(self);
     }
 
     pub(crate) fn invalidate(&self) {

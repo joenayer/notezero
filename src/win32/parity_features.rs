@@ -381,6 +381,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         missing_notified: false,
         follow_tail: false,
         read_only: false,
+        bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
         cursor_byte: 0,
         cursor_line: 1,
         cursor_col: 1,

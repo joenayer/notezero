@@ -27,6 +27,10 @@ use crate::win32::app::{
     AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC,
 };
 use crate::win32::app_events::{ensure_editor_hydrated, ensure_editor_hydrated_to};
+use crate::win32::bookmarks_ui::{
+    clear_bookmarks, copy_bookmarks, cut_bookmarks, delete_bookmarks, invert_bookmarks,
+    jump_bookmark, toggle_bookmark_current_line,
+};
 use crate::win32::commands_file::{
     byte_offset_of_line, copy_rich_to_clipboard, copy_text_to_clipboard, read_text_from_clipboard,
 };
@@ -36,6 +40,10 @@ pub(crate) use crate::win32::commands_file::{
 use crate::win32::dialogs::{
     atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
     save_file_dialog, show_info,
+};
+use crate::win32::find_in_files_dialog::show_find_in_files_dialog;
+use crate::win32::focus_ui::{
+    center_editor_typewriter, toggle_focus_mode, toggle_typewriter_mode, update_focus_overlays,
 };
 use crate::win32::goto_dialog::show_goto_line_dialog;
 use crate::win32::large_file::{is_large_file, parse_reader_document};
@@ -49,29 +57,7 @@ use crate::win32::text_actions::{
     close_other_tabs, close_tabs_to_right, copy_tab_path, open_tab_folder, open_tab_in_new_window,
     run_text_action, toggle_read_only, TextAction,
 };
-use crate::win32::{
-    to_wide, IDC_EDITOR, IDC_FIND_CLOSE, IDC_FIND_EXTENDED, IDC_FIND_INPUT, IDC_FIND_NEXT,
-    IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_NEXT,
-    IDC_WRAP_AROUND, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER,
-    IDM_EDIT_CLEAN_AI, IDM_EDIT_COMMAND_PALETTE, IDM_EDIT_COPY, IDM_EDIT_COPY_RICH, IDM_EDIT_CUT,
-    IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DELETE, IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND,
-    IDM_EDIT_FIND_NEXT, IDM_EDIT_FIND_PREV, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
-    IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_ITALIC, IDM_EDIT_MOVE_LINE_DOWN,
-    IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REDO,
-    IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE, IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS,
-    IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING,
-    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
-    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE,
-    IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK,
-    IDM_FILE_COPY_PATH, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_MOVE_TAB_NEW_WINDOW,
-    IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT,
-    IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
-    IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
-    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK,
-    IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
-    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
-};
+use crate::win32::*;
 
 impl TabState {
     pub(crate) fn reparse(&mut self, parse_now: bool) {
@@ -214,6 +200,10 @@ impl AppState {
     pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
         if cmd_id == IDC_EDITOR && notify == EN_VSCROLL as u16 {
             sync_editor_to_reader(self);
+            update_focus_overlays(self);
+            if !self.tab().bookmarks.is_empty() {
+                self.invalidate();
+            }
             return;
         }
         if cmd_id == IDC_EDITOR && notify == EN_CHANGE as u16 && !self.suppress_change {
@@ -248,6 +238,8 @@ impl AppState {
                 return;
             }
             self.sync_from_editor();
+            center_editor_typewriter(self);
+            update_focus_overlays(self);
             self.update_window_title();
             self.invalidate();
             return;
@@ -472,7 +464,19 @@ impl AppState {
             }
             IDM_VIEW_WORD_WRAP => self.toggle_word_wrap(),
             IDM_VIEW_SYNC_SCROLL => toggle_sync_scroll(self),
+            IDM_VIEW_FOCUS_MODE => toggle_focus_mode(self),
+            IDM_VIEW_TYPEWRITER_MODE => toggle_typewriter_mode(self),
             IDM_VIEW_FOLLOW_TAIL => toggle_follow_tail(self),
+            IDM_EDIT_FIND_IN_FILES => show_find_in_files_dialog(self),
+            IDM_BOOKMARK_TOGGLE => toggle_bookmark_current_line(self),
+            IDM_BOOKMARK_NEXT => jump_bookmark(self, true),
+            IDM_BOOKMARK_PREV => jump_bookmark(self, false),
+            IDM_BOOKMARK_CLEAR => clear_bookmarks(self),
+            IDM_BOOKMARK_INVERT => invert_bookmarks(self),
+            IDM_BOOKMARK_COPY => copy_bookmarks(self),
+            IDM_BOOKMARK_CUT => cut_bookmarks(self),
+            IDM_BOOKMARK_DELETE => delete_bookmarks(self, false),
+            IDM_BOOKMARK_DELETE_UNBOOKMARKED => delete_bookmarks(self, true),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
@@ -503,21 +507,11 @@ impl AppState {
             IDM_EOL_CRLF => self.set_line_ending(LineEnding::Crlf),
             IDM_EOL_LF => self.set_line_ending(LineEnding::Lf),
             IDM_EOL_CR => self.set_line_ending(LineEnding::Cr),
-            IDM_HELP_ABOUT => {
-                show_info(
-                    self.hwnd,
-                    "About NoteZero",
-                    concat!(
-                        "NoteZero ",
-                        env!("CARGO_PKG_VERSION"),
-                        "\nThe sub-1 MB native Rust + Win32 Windows 11 Notepad for the agentic era —\n",
-                        "zero bloat, zero Electron, zero telemetry, zero unsafe.\n\n",
-                        "Fluent 2 Mica UI, Collapsible Document Outline,\n",
-                        "1-Click Copy Rich Text (CF_HTML), Multi-Format Reader View,\n",
-                        "and CVE-2026-20841 Link Guard."
-                    ),
-                );
-            }
+            IDM_HELP_ABOUT => show_info(
+                self.hwnd,
+                "About NoteZero",
+                concat!("NoteZero ", env!("CARGO_PKG_VERSION"), "\nSub-1 MiB native Rust + Win32 Notepad & 19-Format Reader — zero bloat, zero Electron, zero telemetry."),
+            ),
             _ => {}
         }
     }

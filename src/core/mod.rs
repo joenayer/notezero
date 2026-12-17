@@ -1,6 +1,7 @@
 //! 100% safe Rust core for NoteZero (zero `unsafe` code).
 
 pub mod agent_tools;
+pub mod bookmarks;
 pub mod checkbox;
 pub mod cli;
 pub mod command_palette;
@@ -8,6 +9,8 @@ pub mod design_tokens;
 pub mod diff_engine;
 pub mod encoding;
 pub mod file_watch;
+pub mod find_in_files;
+pub mod focus_mode;
 pub(crate) mod json_fmt;
 pub mod load_progress;
 pub mod reader;

@@ -88,6 +88,10 @@ impl AppState {
             }
         }
 
+        if let Some(gr) = self.bookmark_gutter_rect() {
+            crate::win32::bookmarks_ui::paint_bookmark_gutter(hdc, gr, self.editor, self);
+        }
+
         let loading_label = self.loader.loading_label();
         if let Some(rr) = self.reader_rect() {
             let query = if self.find_bar.visible {
