@@ -278,9 +278,10 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
     );
 }
 
-/// Opens the native fuzzy Quick Open file switcher (`Ctrl+Alt+O`) over the workspace tree.
+/// Opens the native fuzzy Quick Open file switcher (`Ctrl+Alt+O`) over the workspace tree,
+/// including lightweight `#tag` and open `todo:` PKM rollups (zero SQLite).
 pub(crate) fn show_quick_open_palette(app: &mut AppState) {
-    let entries: Vec<PaletteEntry> = app
+    let mut entries: Vec<PaletteEntry> = app
         .parity
         .workspace
         .tree
@@ -293,8 +294,18 @@ pub(crate) fn show_quick_open_palette(app: &mut AppState) {
             })
         })
         .collect();
+    if let Some(root) = app.parity.workspace.tree.root() {
+        for item in notezero::core::wikilinks::scan_workspace_pkm_index(root, 400) {
+            if let Some(p) = item.full_path.to_str() {
+                entries.push(PaletteEntry {
+                    label: item.label,
+                    action: PaletteAction::OpenRecent(p.to_owned()),
+                });
+            }
+        }
+    }
     let title = format!(
-        "Quick Open — {} ({} files)",
+        "Quick Open — {} ({} items; type #tag or todo:)",
         app.parity.workspace.tree.root_name(),
         entries.len()
     );

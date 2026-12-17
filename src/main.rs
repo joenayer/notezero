@@ -80,7 +80,18 @@ fn main() -> ExitCode {
             };
             run_find_in_files(&opts)
         }
-        CliCommand::McpServer => run_mcp_stdio(),
+        CliCommand::Completions(shell) => {
+            attach_parent_console();
+            print!(
+                "{}",
+                notezero::core::command_spec::generate_completions(shell)
+            );
+            ExitCode::SUCCESS
+        }
+        CliCommand::McpServer {
+            read_roots,
+            write_roots,
+        } => run_mcp_stdio(&read_roots, &write_roots),
         CliCommand::LaunchGui(gui_args) => {
             #[cfg(windows)]
             {
@@ -161,8 +172,16 @@ fn run_find_in_files(opts: &notezero::core::find_in_files::FindInFilesOptions) -
     ExitCode::SUCCESS
 }
 
-fn run_mcp_stdio() -> ExitCode {
+fn run_mcp_stdio(read_roots: &[String], write_roots: &[String]) -> ExitCode {
     use std::io::{BufRead, Write};
+    let jail = match notezero::core::mcp_jail::McpPathJail::from_roots(read_roots, write_roots) {
+        Ok(j) => j,
+        Err(e) => {
+            attach_parent_console();
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -170,7 +189,8 @@ fn run_mcp_stdio() -> ExitCode {
         let Ok(line) = line else {
             break;
         };
-        if let Some(resp) = notezero::core::mcp_server::handle_jsonrpc_line(&line) {
+        if let Some(resp) = notezero::core::mcp_server::handle_jsonrpc_line_with_jail(&line, &jail)
+        {
             if writeln!(out, "{resp}").is_err() || out.flush().is_err() {
                 break;
             }

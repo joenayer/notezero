@@ -10,7 +10,7 @@ use crate::win32::reader_view::PaintCtx;
 use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::inline_diff::{pair_hunk_lines, InlineDiffSpan};
-use notezero::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
+use notezero::core::reader::{AlertKind, DiffLineKind, DocBlock, DocSpan};
 use notezero::core::syntax::{tokenize_code_line, SyntaxTokenKind};
 
 const GLYPH_CHECKMARK: &str = "\u{E73E}";
@@ -440,17 +440,7 @@ impl<'a> PaintCtx<'a> {
                     y += scale_dp(18, dpi);
                 }
                 DocBlock::Frontmatter { entries } => {
-                    let headers = vec![
-                        vec![DocSpan::plain("Property")],
-                        vec![DocSpan::plain("Value")],
-                    ];
-                    let aligns = vec![Align::Left, Align::Left];
-                    let rows: Vec<Vec<Vec<DocSpan>>> = entries
-                        .iter()
-                        .map(|(k, v)| vec![vec![DocSpan::plain(k)], vec![DocSpan::plain(v)]])
-                        .collect();
-                    y = self.render_table(&headers, &aligns, &rows, left, y, max_w);
-                    y += scale_dp(10, dpi);
+                    y = self.render_frontmatter(entries, left, y, max_w);
                 }
                 DocBlock::Badge { label, ok, detail } => {
                     let raw = format!("{label} — {detail}");

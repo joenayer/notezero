@@ -144,6 +144,43 @@ pub(crate) fn update_selection_inspector(app: &mut AppState, start_u16: u32, end
     }
 }
 
+/// Opens a clicked Reader View link: resolves `[[WikiLinks]]` internally into a NoteZero
+/// tab, or opens safe external links via `ShellExecuteW` (blocking CVE-2026-20841 schemes).
+pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
+    if let Some(target) = url.strip_prefix(notezero::core::wikilinks::WIKILINK_SCHEME) {
+        let active_path = app.tab().path.as_deref().map(std::path::Path::new);
+        let ws_root = app.parity.workspace.tree.root();
+        if let Some(resolved) =
+            notezero::core::wikilinks::resolve_wikilink(target, active_path, ws_root)
+        {
+            if let Some(s) = resolved.to_str() {
+                let _ = app.open_file(s, None);
+            }
+        } else {
+            app.status_notice = Some(StatusNotice::warn(format!("Note not found: [[{target}]]")));
+            app.invalidate();
+        }
+    } else if notezero::core::security::is_safe_link(url) {
+        let verb = crate::win32::to_wide("open");
+        let target = crate::win32::to_wide(url);
+        unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                app.hwnd,
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW,
+            );
+        }
+    } else {
+        app.status_notice = Some(StatusNotice::warn(
+            "Blocked untrusted link (CVE-2026-20841)",
+        ));
+        app.invalidate();
+    }
+}
+
 fn utf16_crlf_to_utf8_lf(text: &str, target_u16: usize) -> usize {
     let mut u16_pos = 0usize;
     for (byte_idx, ch) in text.char_indices() {

@@ -3,7 +3,7 @@
 
 use crate::core::reader::{push_text_with_autolinks, DocSpan, SpanStyle};
 use crate::core::reader_md_tables::{
-    try_autolink, try_footnote_ref, try_html_entity, unescape_url,
+    parse_inline_dest, try_autolink, try_footnote_ref, try_html_entity,
 };
 use crate::core::security::is_safe_link;
 
@@ -167,6 +167,27 @@ fn parse_inlines_inner(
                 continue;
             }
         }
+        // `[[WikiLink]]` or `[[target|alias]]`
+        if depth < 8 && b == b'[' && i + 1 < len && bytes[i + 1] == b'[' {
+            if let Some((display, target, next_i)) =
+                crate::core::wikilinks::parse_wikilink_at(input, i)
+            {
+                flush_buf(&mut buf, style, out);
+                let mut wl = style.clone();
+                wl.link_safe = true;
+                wl.link = Some(format!(
+                    "{}{}",
+                    crate::core::wikilinks::WIKILINK_SCHEME,
+                    target
+                ));
+                out.push(DocSpan {
+                    text: display,
+                    style: wl,
+                });
+                i = next_i;
+                continue;
+            }
+        }
         // Image `![alt](url)` or Link `[text](url)`
         if depth < 8 && (b == b'[' || (b == b'!' && i + 1 < len && bytes[i + 1] == b'[')) {
             let is_image = b == b'!';
@@ -176,10 +197,11 @@ fn parse_inlines_inner(
                 link_style.link_safe = is_safe_link(&url);
                 link_style.link = Some(url);
                 if is_image {
-                    let display = if label.trim().is_empty() {
+                    let t = label.trim();
+                    let display = if t.is_empty() {
                         "[img]".to_owned()
                     } else {
-                        format!("[img: {}]", label.trim())
+                        format!("[img: {t}]")
                     };
                     out.push(DocSpan {
                         text: display,
@@ -509,79 +531,6 @@ fn try_link_or_image<'a>(
         return Some((label, url.to_owned(), after));
     }
     None
-}
-
-fn parse_inline_dest(input: &str, open_paren: usize) -> Option<(String, usize)> {
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-    let mut pos = open_paren + 1;
-    while pos < len && bytes[pos].is_ascii_whitespace() {
-        pos += 1;
-    }
-    if pos >= len {
-        return None;
-    }
-    let url = if bytes[pos] == b'<' {
-        let start = pos + 1;
-        let mut end = start;
-        while end < len && bytes[end] != b'>' && bytes[end] != b'\n' {
-            end += 1;
-        }
-        if end >= len || bytes[end] != b'>' {
-            return None;
-        }
-        pos = end + 1;
-        input[start..end].to_owned()
-    } else {
-        let start = pos;
-        let mut paren_depth = 0usize;
-        while pos < len {
-            match bytes[pos] {
-                b'\\' if pos + 1 < len => pos += 2,
-                b'(' => {
-                    paren_depth += 1;
-                    pos += 1;
-                }
-                b')' => {
-                    if paren_depth == 0 {
-                        break;
-                    }
-                    paren_depth -= 1;
-                    pos += 1;
-                }
-                c if c.is_ascii_whitespace() => break,
-                _ => pos += 1,
-            }
-        }
-        unescape_url(&input[start..pos])
-    };
-    while pos < len && bytes[pos].is_ascii_whitespace() {
-        pos += 1;
-    }
-    // Skip optional quoted title `"..."` or `'...'`
-    if pos < len && (bytes[pos] == b'"' || bytes[pos] == b'\'') {
-        let quote = bytes[pos];
-        pos += 1;
-        while pos < len && bytes[pos] != quote {
-            if bytes[pos] == b'\\' && pos + 1 < len {
-                pos += 2;
-            } else {
-                pos += 1;
-            }
-        }
-        if pos >= len {
-            return None;
-        }
-        pos += 1;
-        while pos < len && bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        }
-    }
-    if pos < len && bytes[pos] == b')' {
-        Some((url, pos + 1))
-    } else {
-        None
-    }
 }
 
 fn coalesce_into(spans: Vec<DocSpan>, out: &mut Vec<DocSpan>) {

@@ -340,3 +340,80 @@ pub(crate) unsafe fn paint_empty_reader_state(
         SelectObject(mem_dc, old_f);
     }
 }
+
+impl<'a> super::reader_view::PaintCtx<'a> {
+    pub(crate) fn render_frontmatter(
+        &mut self,
+        entries: &[(String, String)],
+        left: i32,
+        mut y: i32,
+        max_w: i32,
+    ) -> i32 {
+        let dpi = self.dpi;
+        let (pills, extra) = notezero::core::wikilinks::split_frontmatter_pills(entries);
+        if !pills.is_empty() {
+            let pad_x = scale_dp(8, dpi);
+            let pad_y = scale_dp(3, dpi);
+            let gap = scale_dp(6, dpi);
+            let mut cx = left;
+            let mut row_h = scale_dp(20, dpi);
+            for (label, is_tag) in &pills {
+                let clipped = self.clip_with_ellipsis(
+                    label,
+                    self.fonts.small,
+                    (max_w - pad_x * 2).max(scale_dp(40, dpi)),
+                );
+                let (tw, th) = self.measure(&clipped, self.fonts.small);
+                let (pw, ph) = (tw + pad_x * 2, th + pad_y * 2);
+                if cx > left && cx + pw > left + max_w {
+                    cx = left;
+                    y += row_h + gap;
+                }
+                row_h = row_h.max(ph);
+                let fg = if *is_tag {
+                    self.palette.accent
+                } else {
+                    self.palette.text_muted
+                };
+                self.draw_round_card(
+                    cx,
+                    y,
+                    cx + pw,
+                    y + ph,
+                    self.palette.surface_bg,
+                    self.palette.border,
+                );
+                self.draw_text_at(cx + pad_x, y + pad_y, &clipped, self.fonts.small, fg);
+                cx += pw + gap;
+            }
+            y += row_h + scale_dp(10, dpi);
+        }
+        if !extra.is_empty() {
+            let headers = vec![
+                vec![notezero::core::reader::DocSpan::plain("Property")],
+                vec![notezero::core::reader::DocSpan::plain("Value")],
+            ];
+            let rows: Vec<Vec<Vec<notezero::core::reader::DocSpan>>> = extra
+                .into_iter()
+                .map(|(k, v)| {
+                    vec![
+                        vec![notezero::core::reader::DocSpan::plain(k)],
+                        vec![notezero::core::reader::DocSpan::plain(v)],
+                    ]
+                })
+                .collect();
+            y = self.render_table(
+                &headers,
+                &[
+                    notezero::core::reader::Align::Left,
+                    notezero::core::reader::Align::Left,
+                ],
+                &rows,
+                left,
+                y,
+                max_w,
+            ) + scale_dp(10, dpi);
+        }
+        y
+    }
+}
