@@ -9,6 +9,7 @@ use notezero::core::settings::ReaderMode;
 #[derive(Debug, Clone)]
 pub struct TabSummary {
     pub title: String,
+    pub full_path: Option<String>,
     pub badge: &'static str,
     pub dirty: bool,
     pub active: bool,
@@ -33,6 +34,8 @@ pub struct TabBarState {
     pub scroll_offset: usize,
     pub hover: TabHit,
     pub pressed: TabHit,
+    pub drag_tab: Option<(usize, i32, i32)>,
+    pub drag_tear_off: bool,
 }
 
 impl TabBarState {
@@ -360,7 +363,10 @@ pub fn tab_bar_tooltip(hit: TabHit, tabs: &[TabSummary]) -> Option<String> {
         TabHit::ScrollLeft => Some("Scroll tabs left".to_owned()),
         TabHit::ScrollRight => Some("Scroll tabs right".to_owned()),
         TabHit::CloseTab(i) => tabs.get(i).map(|t| format!("Close {}", t.title)),
-        TabHit::SelectTab(i) => tabs.get(i).map(|t| t.title.clone()),
+        TabHit::SelectTab(i) => tabs.get(i).map(|t| match t.full_path.as_deref() {
+            Some(p) if !p.is_empty() => format!("{}\n{p}", t.title),
+            _ => format!("{} (unsaved)", t.title),
+        }),
         TabHit::SetMode(ReaderMode::Reader) => Some("Reader View (Ctrl+1)".to_owned()),
         TabHit::SetMode(ReaderMode::Split) => Some("Split View (Ctrl+2)".to_owned()),
         TabHit::SetMode(ReaderMode::Source) => Some("Source View (Ctrl+3)".to_owned()),

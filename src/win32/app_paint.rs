@@ -28,6 +28,7 @@ impl AppState {
             .enumerate()
             .map(|(i, t)| TabSummary {
                 title: t.title.clone(),
+                full_path: t.path.clone(),
                 badge: t.format.badge(),
                 dirty: t.dirty,
                 active: i == self.active,

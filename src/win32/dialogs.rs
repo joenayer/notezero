@@ -35,7 +35,9 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     CHOOSEFONTW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows_sys::Win32::UI::Controls::{
-    TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
+    TTDT_INITIAL, TTF_IDISHWND, TTF_SUBCLASS, TTM_ACTIVATE, TTM_ADDTOOLW, TTM_POP,
+    TTM_SETDELAYTIME, TTM_SETMAXTIPWIDTH, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    TTTOOLINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, MessageBoxW, SendMessageW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
@@ -289,7 +291,7 @@ pub(crate) fn create_tooltip_window(hwnd: HWND, hinst: HINSTANCE) -> HWND {
             0,
             cls.as_ptr(),
             std::ptr::null(),
-            WS_POPUP,
+            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
             0,
             0,
             0,
@@ -310,6 +312,8 @@ pub(crate) fn create_tooltip_window(hwnd: HWND, hinst: HINSTANCE) -> HWND {
         ti.lpszText = empty.as_mut_ptr();
         unsafe {
             SendMessageW(tt, TTM_ADDTOOLW, 0, (&mut ti as *mut TTTOOLINFOW) as LPARAM);
+            SendMessageW(tt, TTM_SETMAXTIPWIDTH, 0, 480);
+            SendMessageW(tt, TTM_SETDELAYTIME, TTDT_INITIAL as usize, 300);
         }
     }
     tt
@@ -324,11 +328,17 @@ pub(crate) fn update_tooltip_text(hwnd: HWND, tooltip_hwnd: HWND, text: &str) {
     ti.uId = hwnd as usize;
     ti.lpszText = wide.as_mut_ptr();
     unsafe {
-        SendMessageW(
-            tooltip_hwnd,
-            TTM_UPDATETIPTEXTW,
-            0,
-            (&mut ti as *mut TTTOOLINFOW) as LPARAM,
-        );
+        SendMessageW(tooltip_hwnd, TTM_POP, 0, 0);
+        if text.is_empty() {
+            SendMessageW(tooltip_hwnd, TTM_ACTIVATE, 0, 0);
+        } else {
+            SendMessageW(
+                tooltip_hwnd,
+                TTM_UPDATETIPTEXTW,
+                0,
+                (&mut ti as *mut TTTOOLINFOW) as LPARAM,
+            );
+            SendMessageW(tooltip_hwnd, TTM_ACTIVATE, 1, 0);
+        }
     }
 }

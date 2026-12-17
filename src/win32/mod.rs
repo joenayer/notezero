@@ -56,6 +56,7 @@ pub const IDM_FILE_CLOSE_OTHERS: usize = 1014;
 pub const IDM_FILE_CLOSE_RIGHT: usize = 1015;
 pub const IDM_FILE_COPY_PATH: usize = 1016;
 pub const IDM_FILE_OPEN_FOLDER: usize = 1017;
+pub const IDM_FILE_MOVE_TAB_NEW_WINDOW: usize = 1018;
 
 pub const IDM_EDIT_UNDO: usize = 2001;
 pub const IDM_EDIT_REDO: usize = 2002;
