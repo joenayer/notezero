@@ -1,10 +1,13 @@
 //! Scroll, anchor, hit-region state, and token splitting for `reader_view`.
 
 use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::Graphics::Gdi::{
+    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
+};
 
 use crate::win32::fluent_draw::fill_round_rect;
-use crate::win32::theme::Palette;
+use crate::win32::theme::{Palette, ReaderFonts};
+use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::OutlineEntry;
 use notezero::core::reader_cache::IncrementalReaderCache;
@@ -22,6 +25,7 @@ pub enum ReaderHit {
     Link(String),
     TaskCheckbox(usize),
     CopyCode { code: String, lang: String },
+    SecretPill { id: usize, raw: String },
 }
 
 #[derive(Clone)]
@@ -57,6 +61,8 @@ pub struct ReaderViewState {
     pub(crate) last_find_query: String,
     pub(crate) last_find_idx: Option<usize>,
     pub(crate) ast_cache: IncrementalReaderCache,
+    pub(crate) revealed_secrets: Vec<usize>,
+    pub(crate) unmask_secrets: bool,
 }
 
 impl ReaderViewState {
@@ -236,4 +242,101 @@ pub(crate) fn split_tokens(text: &str) -> Vec<&str> {
         out.push(&text[start..]);
     }
     out
+}
+
+/// Geometry inputs for `paint_empty_reader_state`.
+pub(crate) struct EmptyReaderLayout {
+    pub(crate) col_left: i32,
+    pub(crate) col_w: i32,
+    pub(crate) h: i32,
+    pub(crate) base_line_h: i32,
+    pub(crate) dpi: u32,
+}
+
+/// Paints the calm Fluent 2 skeleton loading state or centered 0-byte empty state.
+pub(crate) unsafe fn paint_empty_reader_state(
+    mem_dc: HDC,
+    lay: EmptyReaderLayout,
+    palette: &Palette,
+    fonts: &ReaderFonts,
+    loading_label: Option<&str>,
+) {
+    let EmptyReaderLayout {
+        col_left,
+        col_w,
+        h,
+        base_line_h,
+        dpi,
+    } = lay;
+    if let Some(loading_text) = loading_label {
+        let skel_top = (h / 4).max(scale_dp(36, dpi));
+        let radius = scale_dp(4, dpi).max(2);
+        let title_w = (col_w * 42 / 100).max(scale_dp(120, dpi));
+        let title_h = scale_dp(18, dpi);
+        fill_round_rect(
+            mem_dc,
+            RECT {
+                left: col_left,
+                top: skel_top,
+                right: col_left + title_w,
+                bottom: skel_top + title_h,
+            },
+            palette.surface_bg,
+            radius,
+        );
+        let line_h_sk = scale_dp(11, dpi);
+        let line_gap = scale_dp(10, dpi);
+        for (idx, pct) in [88, 96, 72].iter().enumerate() {
+            let ly = skel_top + title_h + scale_dp(18, dpi) + (idx as i32) * (line_h_sk + line_gap);
+            let lw = (col_w * pct / 100).max(scale_dp(80, dpi));
+            fill_round_rect(
+                mem_dc,
+                RECT {
+                    left: col_left,
+                    top: ly,
+                    right: col_left + lw,
+                    bottom: ly + line_h_sk,
+                },
+                palette.surface_bg,
+                radius,
+            );
+        }
+        let lbl_top =
+            skel_top + title_h + scale_dp(18, dpi) + 3 * (line_h_sk + line_gap) + scale_dp(12, dpi);
+        let mut lbl_r = RECT {
+            left: col_left,
+            top: lbl_top,
+            right: col_left + col_w,
+            bottom: lbl_top + base_line_h,
+        };
+        let old_f = SelectObject(mem_dc, fonts.small);
+        SetTextColor(mem_dc, palette.text_muted);
+        let msg = to_wide(loading_text);
+        DrawTextW(
+            mem_dc,
+            msg.as_ptr(),
+            -1,
+            &mut lbl_r,
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(mem_dc, old_f);
+    } else {
+        let mut empty_r = RECT {
+            left: col_left,
+            top: (h / 3).max(scale_dp(24, dpi)),
+            right: col_left + col_w,
+            bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
+        };
+        let old_f = SelectObject(mem_dc, fonts.body);
+        SetTextColor(mem_dc, palette.text_muted);
+        let msg = to_wide("Empty document — switch to Source or Split view to start writing");
+        DrawTextW(
+            mem_dc,
+            msg.as_ptr(),
+            -1,
+            &mut empty_r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(mem_dc, old_f);
+    }
 }

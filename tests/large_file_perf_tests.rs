@@ -275,8 +275,8 @@ fn parse_reader_document_cached_caps_large_files_and_reuses_chunks() {
         ));
     }
     let mut cache = notezero::core::reader_cache::IncrementalReaderCache::new();
-    let d1 = large_file::parse_reader_document_cached(&mut cache, &big, Some("huge.md"));
-    let d2 = large_file::parse_reader_document_cached(&mut cache, &big, Some("huge.md"));
+    let d1 = large_file::parse_reader_document_cached_opts(&mut cache, &big, Some("huge.md"), true);
+    let d2 = large_file::parse_reader_document_cached_opts(&mut cache, &big, Some("huge.md"), true);
     assert_eq!(d1, d2);
     assert!(cache.stats().chunks_reused > 0);
     assert!(matches!(

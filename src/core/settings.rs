@@ -93,6 +93,7 @@ pub struct Settings {
     pub sync_scroll: bool,
     pub zero_prompt_session: bool,
     pub spellcheck_enabled: bool,
+    pub mask_secrets: bool,
     pub scratchpad_recovery_ms: u32,
     pub theme: ThemeMode,
     pub accent_mode: AccentMode,
@@ -120,6 +121,7 @@ impl Default for Settings {
             sync_scroll: true,
             zero_prompt_session: true,
             spellcheck_enabled: true,
+            mask_secrets: true,
             scratchpad_recovery_ms: 500,
             theme: ThemeMode::System,
             accent_mode: AccentMode::System,
@@ -188,6 +190,9 @@ impl Settings {
                 "spellcheck_enabled" => {
                     s.spellcheck_enabled = parse_bool(val, s.spellcheck_enabled);
                 }
+                "mask_secrets" => {
+                    s.mask_secrets = parse_bool(val, s.mask_secrets);
+                }
                 "scratchpad_recovery_ms" => {
                     if let Ok(n) = val.parse::<u32>() {
                         s.scratchpad_recovery_ms = n.clamp(100, 30_000);
@@ -251,6 +256,7 @@ impl Settings {
             self.zero_prompt_session
         ));
         out.push_str(&format!("spellcheck_enabled={}\n", self.spellcheck_enabled));
+        out.push_str(&format!("mask_secrets={}\n", self.mask_secrets));
         out.push_str(&format!(
             "scratchpad_recovery_ms={}\n",
             self.scratchpad_recovery_ms.clamp(100, 30_000)

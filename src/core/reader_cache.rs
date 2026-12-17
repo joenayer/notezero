@@ -5,11 +5,14 @@
 use std::time::Instant;
 
 use crate::core::compact_sort_by;
-use crate::core::reader::{detect_format, parse_document, DocBlock, DocFormat, Document};
+use crate::core::reader::{
+    detect_format, parse_document_with_options, DocBlock, DocFormat, Document,
+};
 use crate::core::reader_markdown::{
     collect_link_defs, extract_frontmatter, is_closing_fence, is_indented_code, parse_atx_heading,
     parse_list_marker, parse_markdown_body_slice, parse_opening_fence, parse_setext_underline,
 };
+use crate::core::secret_shield::apply_secret_shield;
 
 const TARGET_CHUNK_LINES: usize = 48;
 const HEADING_SPLIT_MIN_LINES: usize = 16;
@@ -37,7 +40,7 @@ struct CachedChunk {
 /// Non-Markdown formats delegate directly to `parse_document`.
 #[derive(Default)]
 pub struct IncrementalReaderCache {
-    last_globals: Option<(u64, u64)>,
+    last_globals: Option<(u64, u64, bool)>,
     chunks: Vec<CachedChunk>,
     stats: CacheStats,
 }
@@ -63,10 +66,20 @@ impl IncrementalReaderCache {
     /// Incrementally parses `text` into a `Document`, reusing AST blocks for unchanged
     /// top-level Markdown chunks and shifting their `source_line` offsets cleanly.
     pub fn parse_document(&mut self, text: &str, filename: Option<&str>) -> Document {
+        self.parse_document_with_options(text, filename, true)
+    }
+
+    /// Incrementally parses `text` with explicit Secret Shield control (`mask_secrets`).
+    pub fn parse_document_with_options(
+        &mut self,
+        text: &str,
+        filename: Option<&str>,
+        mask_secrets: bool,
+    ) -> Document {
         let start = Instant::now();
         let format = detect_format(filename, text);
         if format != DocFormat::Markdown {
-            let doc = parse_document(text, filename);
+            let doc = parse_document_with_options(text, filename, mask_secrets);
             self.stats.chunks_total = 0;
             self.stats.chunks_reused = 0;
             self.stats.chunks_reparsed = 0;
@@ -86,7 +99,7 @@ impl IncrementalReaderCache {
                 .iter()
                 .any(|l| l.trim_start().starts_with("[^") && l.contains("]:"))
         {
-            let doc = parse_document(text, filename);
+            let doc = parse_document_with_options(text, filename, mask_secrets);
             self.stats.chunks_total = 1;
             self.stats.chunks_reused = 0;
             self.stats.chunks_reparsed = 1;
@@ -95,7 +108,7 @@ impl IncrementalReaderCache {
         }
         let defs = collect_link_defs(&lines);
         let defs_hash = hash_link_defs(&defs);
-        let globals = (fm_hash, defs_hash);
+        let globals = (fm_hash, defs_hash, mask_secrets);
 
         if self.last_globals != Some(globals) {
             if self.last_globals.is_some() {
@@ -169,10 +182,14 @@ impl IncrementalReaderCache {
         self.stats.chunks_reparsed = reparsed;
         self.stats.last_parse_us = start.elapsed().as_micros() as u64;
 
-        Document {
+        let mut doc = Document {
             format: DocFormat::Markdown,
             blocks,
+        };
+        if mask_secrets {
+            apply_secret_shield(&mut doc, true);
         }
+        doc
     }
 }
 

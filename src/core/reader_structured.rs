@@ -55,13 +55,63 @@ fn strip_matching_quotes(s: &str) -> &str {
     }
 }
 
-/// Parses `.env`, `.ini`, `.conf`, `.properties`, and `.cfg` files into:
-/// - A top summary `DocBlock::Badge` (`ENV — N keys · M secrets masked`)
-/// - `[Section]` headers as `DocBlock::Heading` (level 2, feeding the Document Outline)
-/// - `KEY=VALUE` / `key: value` pairs as 2-column `DocBlock::Table` (`Key | Value`)
-/// - Comment lines preserved cleanly as italic `DocBlock::Paragraph` blocks
-/// - Smart secret masking for sensitive keys (raw secrets never appear in AST blocks)
+fn strip_inline_comment(val: &str) -> &str {
+    let trimmed = val.trim();
+    if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+        let quote = trimmed.as_bytes()[0];
+        let bytes = trimmed.as_bytes();
+        let mut i = 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && quote == b'"' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == quote {
+                return &trimmed[..=i];
+            }
+            i += 1;
+        }
+        return trimmed;
+    }
+    for (idx, ch) in trimmed.char_indices() {
+        if matches!(ch, '#' | ';') && idx > 0 && trimmed.as_bytes()[idx - 1].is_ascii_whitespace() {
+            return trimmed[..idx].trim_end();
+        }
+    }
+    trimmed
+}
+
+fn has_unclosed_quote(val: &str) -> Option<char> {
+    let trimmed = val.trim();
+    let quote = if trimmed.starts_with('"') {
+        '"'
+    } else if trimmed.starts_with('\'') {
+        '\''
+    } else {
+        return None;
+    };
+    let bytes = trimmed.as_bytes();
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && quote == '"' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == quote as u8 {
+            return None;
+        }
+        i += 1;
+    }
+    Some(quote)
+}
+
+/// Parses `.env`, `.ini`, `.conf`, `.properties`, and `.cfg` files (masking secrets by default).
 pub fn parse_env_config_doc(text: &str) -> Document {
+    parse_env_config_doc_with_options(text, true)
+}
+
+/// Parses `.env`, `.ini`, `.conf`, `.properties`, and `.cfg` files with explicit masking control.
+pub fn parse_env_config_doc_with_options(text: &str, mask_secrets: bool) -> Document {
     let mut body_blocks: Vec<DocBlock> = Vec::new();
     let mut pending_rows: Vec<Vec<Vec<DocSpan>>> = Vec::new();
     let mut pending_table_line: usize = 1;
@@ -90,10 +140,14 @@ pub fn parse_env_config_doc(text: &str) -> Document {
             });
         };
 
-    for (idx, raw_line) in text.lines().enumerate() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut idx = 0usize;
+    while idx < lines.len() {
         let source_line = idx + 1;
+        let raw_line = lines[idx];
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
+            idx += 1;
             continue;
         }
 
@@ -107,6 +161,7 @@ pub fn parse_env_config_doc(text: &str) -> Document {
                     style: comment_style.clone(),
                 }],
             });
+            idx += 1;
             continue;
         }
 
@@ -120,29 +175,44 @@ pub fn parse_env_config_doc(text: &str) -> Document {
                     source_line,
                     spans: vec![DocSpan::plain(section)],
                 });
+                idx += 1;
                 continue;
             }
         }
 
         // Key-value pair (`export KEY=VAL`, `KEY=VAL`, or `.properties` `key: val`)
-        if let Some((key, val)) = split_env_kv(trimmed) {
+        if let Some((key, raw_val)) = split_env_kv(trimmed) {
+            let mut full_val = raw_val.trim().to_owned();
+            if let Some(open_quote) = has_unclosed_quote(&full_val) {
+                while idx + 1 < lines.len() {
+                    idx += 1;
+                    full_val.push('\n');
+                    full_val.push_str(lines[idx]);
+                    if lines[idx].contains(open_quote) {
+                        break;
+                    }
+                }
+            }
+            let cleaned_val = strip_inline_comment(&full_val);
             if pending_rows.is_empty() {
                 pending_table_line = source_line;
             }
             total_keys += 1;
-            let unquoted = strip_matching_quotes(val.trim());
-            let (display_val, val_style) = if !unquoted.is_empty() && is_secret_key(key) {
-                masked_secrets += 1;
-                (
-                    mask_secret_value(val),
-                    SpanStyle {
-                        code: true,
-                        ..SpanStyle::default()
-                    },
-                )
-            } else {
-                (val.trim().to_owned(), SpanStyle::default())
-            };
+            let unquoted = strip_matching_quotes(cleaned_val);
+            let (display_val, val_style) =
+                if mask_secrets && !unquoted.is_empty() && is_secret_key(key) {
+                    masked_secrets += 1;
+                    (
+                        mask_secret_value(cleaned_val),
+                        SpanStyle {
+                            code: true,
+                            secret_raw: Some(unquoted.to_owned()),
+                            ..SpanStyle::default()
+                        },
+                    )
+                } else {
+                    (cleaned_val.to_owned(), SpanStyle::default())
+                };
 
             pending_rows.push(vec![
                 vec![DocSpan {
@@ -154,6 +224,7 @@ pub fn parse_env_config_doc(text: &str) -> Document {
                     style: val_style,
                 }],
             ]);
+            idx += 1;
             continue;
         }
 
@@ -163,6 +234,7 @@ pub fn parse_env_config_doc(text: &str) -> Document {
             source_line,
             spans: vec![DocSpan::plain(trimmed)],
         });
+        idx += 1;
     }
 
     flush_table(&mut body_blocks, &mut pending_rows, pending_table_line);
@@ -232,4 +304,110 @@ fn split_env_kv(line: &str) -> Option<(&str, &str)> {
         }
         (None, None) => None,
     }
+}
+
+/// Renders an Apple XML `<plist>` `<dict>` as a clean `Key | Value` table with a `PLIST` badge.
+pub(crate) fn try_parse_plist(tokens: &[crate::core::reader_xml::XmlToken]) -> Option<Document> {
+    use crate::core::reader_xml::XmlToken;
+    let key_style = SpanStyle {
+        code: true,
+        ..SpanStyle::default()
+    };
+    let mut rows: Vec<Vec<Vec<DocSpan>>> = Vec::new();
+    let mut first_line = 1usize;
+    let mut i = 0;
+    while i < tokens.len() {
+        if let XmlToken::OpenTag { name, line, .. } = &tokens[i] {
+            if name.eq_ignore_ascii_case("key") {
+                if let (
+                    Some(XmlToken::Text { text: key_txt, .. }),
+                    Some(XmlToken::CloseTag { .. }),
+                ) = (tokens.get(i + 1), tokens.get(i + 2))
+                {
+                    let mut j = i + 3;
+                    while matches!(tokens.get(j), Some(XmlToken::Text { text, .. }) if text.trim().is_empty())
+                    {
+                        j += 1;
+                    }
+                    let val_str = match tokens.get(j) {
+                        Some(XmlToken::OpenTag {
+                            name: vn,
+                            self_closing: true,
+                            ..
+                        }) if vn.eq_ignore_ascii_case("true")
+                            || vn.eq_ignore_ascii_case("false") =>
+                        {
+                            j += 1;
+                            vn.to_ascii_lowercase()
+                        }
+                        Some(XmlToken::OpenTag { name: vn, .. })
+                            if matches!(
+                                vn.to_ascii_lowercase().as_str(),
+                                "string" | "integer" | "real" | "date" | "data"
+                            ) =>
+                        {
+                            if let (
+                                Some(XmlToken::Text { text: vt, .. }),
+                                Some(XmlToken::CloseTag { .. }),
+                            ) = (tokens.get(j + 1), tokens.get(j + 2))
+                            {
+                                j += 3;
+                                let t = vt.trim();
+                                if t.len() > 96 {
+                                    format!(
+                                        "{}… ({} chars)",
+                                        t.chars().take(64).collect::<String>(),
+                                        t.len()
+                                    )
+                                } else {
+                                    t.to_owned()
+                                }
+                            } else {
+                                j += 1;
+                                String::new()
+                            }
+                        }
+                        Some(XmlToken::OpenTag { name: vn, .. }) => {
+                            j += 1;
+                            format!("<{vn}>")
+                        }
+                        _ => String::new(),
+                    };
+                    if rows.is_empty() {
+                        first_line = *line;
+                    }
+                    rows.push(vec![
+                        vec![DocSpan {
+                            text: key_txt.trim().to_owned(),
+                            style: key_style.clone(),
+                        }],
+                        vec![DocSpan::plain(val_str)],
+                    ]);
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let count = rows.len();
+    Some(Document {
+        format: DocFormat::XmlMarkup,
+        blocks: vec![
+            DocBlock::Badge {
+                label: "PLIST".to_owned(),
+                ok: true,
+                detail: format!("{count} keys"),
+            },
+            DocBlock::Table {
+                headers: vec![vec![DocSpan::plain("Key")], vec![DocSpan::plain("Value")]],
+                alignments: vec![Align::Left, Align::Left],
+                rows,
+                source_line: first_line,
+            },
+        ],
+    })
 }

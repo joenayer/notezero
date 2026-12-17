@@ -384,27 +384,31 @@ fn reader_log_diff_yaml_toml() {
     assert_eq!(diff.format, DocFormat::Diff);
     assert!(matches!(
         &diff.blocks[0],
+        DocBlock::Badge { label, .. } if label == "DIFF"
+    ));
+    assert!(matches!(
+        &diff.blocks[1],
         DocBlock::DiffLine {
             kind: DiffLineKind::Header,
             ..
         }
     ));
     assert!(matches!(
-        &diff.blocks[1],
+        &diff.blocks[2],
         DocBlock::DiffLine {
             kind: DiffLineKind::Hunk,
             ..
         }
     ));
     assert!(matches!(
-        &diff.blocks[2],
+        &diff.blocks[3],
         DocBlock::DiffLine {
             kind: DiffLineKind::Removed,
             ..
         }
     ));
     assert!(matches!(
-        &diff.blocks[3],
+        &diff.blocks[4],
         DocBlock::DiffLine {
             kind: DiffLineKind::Added,
             ..

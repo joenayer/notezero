@@ -224,15 +224,17 @@ impl AppState {
             let tab = self.tab();
             let notice = if let Some(ref lbl) = loading_label {
                 Some((lbl.as_str(), StatusNoticeKind::Loading))
+            } else if let Some(ref n) = self.status_notice {
+                let kind = if n.warning {
+                    StatusNoticeKind::Warning
+                } else {
+                    StatusNoticeKind::Info
+                };
+                Some((n.text.as_str(), kind))
             } else {
-                self.status_notice.as_ref().map(|n| {
-                    let kind = if n.warning {
-                        StatusNoticeKind::Warning
-                    } else {
-                        StatusNoticeKind::Info
-                    };
-                    (n.text.as_str(), kind)
-                })
+                self.selection_hint
+                    .as_deref()
+                    .map(|h| (h, StatusNoticeKind::Info))
             };
             let info = StatusInfo {
                 line: tab.cursor_line,

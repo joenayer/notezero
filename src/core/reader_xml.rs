@@ -7,7 +7,7 @@ const MAX_XML_HEADINGS: usize = 40;
 // --- Zero-dependency XML / SVG / HTML / Plist / Csproj literal-text structured reader ---
 
 #[derive(Debug)]
-enum XmlToken {
+pub(crate) enum XmlToken {
     Comment {
         raw: String,
         line: usize,
@@ -37,31 +37,11 @@ enum XmlToken {
     },
 }
 
-fn is_void_html_tag(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
-
 fn is_raw_text_html_tag(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), "script" | "style")
 }
 
-fn tokenize_xml_markup(input: &str) -> Vec<XmlToken> {
+pub(crate) fn tokenize_xml_markup(input: &str) -> Vec<XmlToken> {
     let mut tokens = Vec::new();
     let bytes = input.as_bytes();
     let len = bytes.len();
@@ -298,6 +278,17 @@ pub fn parse_xml_markup_doc(text: &str) -> Document {
     }
 
     let tokens = tokenize_xml_markup(text);
+    let root_tag = tokens.iter().find_map(|t| match t {
+        XmlToken::OpenTag { name, .. } => Some(name.to_ascii_lowercase()),
+        _ => None,
+    });
+    let is_svg = root_tag.as_deref() == Some("svg");
+    if root_tag.as_deref() == Some("plist") {
+        if let Some(plist_doc) = crate::core::reader_structured::try_parse_plist(&tokens) {
+            return plist_doc;
+        }
+    }
+
     let element_count = tokens
         .iter()
         .filter(|t| matches!(t, XmlToken::OpenTag { .. }))
@@ -308,8 +299,13 @@ pub fn parse_xml_markup_doc(text: &str) -> Document {
     } else {
         "elements"
     };
+    let badge_label = if is_svg {
+        "SVG".to_owned()
+    } else {
+        DocFormat::XmlMarkup.badge().to_owned()
+    };
     let mut blocks: Vec<DocBlock> = vec![DocBlock::Badge {
-        label: DocFormat::XmlMarkup.badge().to_owned(),
+        label: badge_label,
         ok: true,
         detail: format!("{element_count} {elem_word}"),
     }];
@@ -423,8 +419,13 @@ pub fn parse_xml_markup_doc(text: &str) -> Document {
                     code_start_line = *line;
                 }
 
+                let display_raw = if is_svg {
+                    collapse_svg_geometry_raw(raw)
+                } else {
+                    raw.clone()
+                };
+
                 let is_leaf_inline = !*self_closing
-                    && !is_void_html_tag(name)
                     && matches!(
                         (tokens.get(i + 1), tokens.get(i + 2)),
                         (
@@ -442,7 +443,7 @@ pub fn parse_xml_markup_doc(text: &str) -> Document {
                     ) = (tokens.get(i + 1), tokens.get(i + 2))
                     {
                         push_indent(&mut code_buf, depth);
-                        code_buf.push_str(raw);
+                        code_buf.push_str(&display_raw);
                         code_buf.push_str(t);
                         code_buf.push_str("</");
                         code_buf.push_str(cn);
@@ -453,9 +454,9 @@ pub fn parse_xml_markup_doc(text: &str) -> Document {
                 }
 
                 push_indent(&mut code_buf, depth);
-                code_buf.push_str(raw);
+                code_buf.push_str(&display_raw);
                 code_buf.push('\n');
-                if !*self_closing && !is_void_html_tag(name) {
+                if !*self_closing {
                     depth = depth.saturating_add(1).min(32);
                 }
                 i += 1;
@@ -475,4 +476,48 @@ fn push_indent(out: &mut String, depth: usize) {
     for _ in 0..depth.saturating_mul(2) {
         out.push(' ');
     }
+}
+
+fn collapse_svg_geometry_raw(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(256));
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &raw[i..];
+        let mut matched_attr: Option<(&str, u8)> = None;
+        for attr in [
+            " d=\"",
+            " d='",
+            " points=\"",
+            " points='",
+            " transform=\"",
+            " transform='",
+        ] {
+            if rest.len() >= attr.len() && rest[..attr.len()].eq_ignore_ascii_case(attr) {
+                matched_attr = Some((attr, attr.as_bytes()[attr.len() - 1]));
+                break;
+            }
+        }
+        if let Some((attr, quote)) = matched_attr {
+            let val_start = i + attr.len();
+            if let Some(rel_end) = raw[val_start..].find(quote as char) {
+                let val = &raw[val_start..val_start + rel_end];
+                out.push_str(&raw[i..val_start]);
+                if val.len() > 80 {
+                    let head: String = val.chars().take(48).collect();
+                    out.push_str(&head);
+                    out.push_str(&format!("… ({} chars)", val.len()));
+                } else {
+                    out.push_str(val);
+                }
+                out.push(quote as char);
+                i = val_start + rel_end + 1;
+                continue;
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

@@ -44,7 +44,7 @@ use crate::win32::focus_ui::{
     center_editor_typewriter, toggle_focus_mode, toggle_typewriter_mode, update_focus_overlays,
 };
 use crate::win32::goto_dialog::show_goto_line_dialog;
-use crate::win32::large_file::{is_large_file, parse_reader_document_cached};
+use crate::win32::large_file::{is_large_file, parse_reader_document_cached_opts};
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
 };
@@ -70,8 +70,10 @@ impl TabState {
         self.doc_gen = self.doc_gen.wrapping_add(1);
         self.reader.invalidate_layout();
         if parse_now {
+            let mask = !self.reader.unmask_secrets;
             let p = &mut self.reader.ast_cache;
-            let parsed = parse_reader_document_cached(p, &self.text, self.path.as_deref());
+            let parsed =
+                parse_reader_document_cached_opts(p, &self.text, self.path.as_deref(), mask);
             self.outline = extract_outline(&parsed);
             self.doc = Some(parsed);
         } else {
@@ -82,8 +84,10 @@ impl TabState {
 
     pub(crate) fn ensure_doc(&mut self) -> &Document {
         if self.doc.is_none() {
+            let mask = !self.reader.unmask_secrets;
             let p = &mut self.reader.ast_cache;
-            let parsed = parse_reader_document_cached(p, &self.text, self.path.as_deref());
+            let parsed =
+                parse_reader_document_cached_opts(p, &self.text, self.path.as_deref(), mask);
             self.format = parsed.format;
             self.outline = extract_outline(&parsed);
             self.doc_gen = self.doc_gen.wrapping_add(1);
@@ -358,6 +362,7 @@ impl AppState {
                 }
             }
             IDM_EDIT_COPY_RICH => self.copy_rich_text(),
+            IDM_EDIT_COPY_REDACTED => crate::win32::secret_ui::copy_redacted_active_tab(self),
             IDM_EDIT_PASTE => unsafe {
                 SendMessageW(self.editor, WM_PASTE, 0, 0);
             },
@@ -538,6 +543,7 @@ impl AppState {
             IDM_VIEW_ACCENT_SYSTEM => self.apply_accent_mode(AccentMode::System),
             IDM_VIEW_ACCENT_PRESET => self.apply_accent_mode(AccentMode::Preset),
             IDM_VIEW_OUTLINE => self.toggle_outline(),
+            IDM_VIEW_MASK_SECRETS => crate::win32::secret_ui::toggle_mask_secrets(self),
             IDM_VIEW_NEXT_TAB => {
                 let next = (self.active + 1) % self.tabs.len();
                 self.select_tab(next);

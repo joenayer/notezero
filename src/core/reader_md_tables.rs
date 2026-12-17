@@ -28,6 +28,24 @@ pub(crate) fn extract_frontmatter(text: &str) -> (Option<Vec<(String, String)>>,
         if clean.is_empty() || clean.starts_with('#') {
             continue;
         }
+        if let Some(item) = clean.strip_prefix("- ") {
+            if let Some((_, last_val)) = entries.last_mut() {
+                if !last_val.is_empty() {
+                    last_val.push_str(", ");
+                }
+                last_val.push_str(item.trim().trim_matches(['"', '\'']));
+                continue;
+            }
+        }
+        if (trimmed.starts_with(' ') || trimmed.starts_with('\t')) && !entries.is_empty() {
+            if let Some((_, last_val)) = entries.last_mut() {
+                if !last_val.is_empty() {
+                    last_val.push(' ');
+                }
+                last_val.push_str(clean);
+                continue;
+            }
+        }
         if let Some((k, v)) = clean.split_once(':') {
             entries.push((k.trim().to_owned(), v.trim().trim_matches('"').to_owned()));
         } else {

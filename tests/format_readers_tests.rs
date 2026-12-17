@@ -93,22 +93,24 @@ fn detect_format_recognizes_env_config_and_xml_markup_extensions_and_heuristics(
     assert_eq!(DocFormat::EnvConfig.badge(), "ENV");
     assert!(DocFormat::EnvConfig.supports_reader_default());
 
-    for name in [
-        "pom.xml",
-        "logo.svg",
-        "NoteZero.csproj",
-        "Info.plist",
-        "index.html",
-        "page.htm",
-    ] {
+    for name in ["pom.xml", "logo.svg", "NoteZero.csproj", "Info.plist"] {
         assert_eq!(
             detect_format(Some(name), "<root/>"),
             DocFormat::XmlMarkup,
             "expected XmlMarkup for {name}"
         );
     }
+    for name in ["index.html", "page.htm", "doc.xhtml"] {
+        assert_eq!(
+            detect_format(Some(name), "<html/>"),
+            DocFormat::Html,
+            "expected Html for {name}"
+        );
+    }
     assert_eq!(DocFormat::XmlMarkup.badge(), "XML");
     assert!(DocFormat::XmlMarkup.supports_reader_default());
+    assert_eq!(DocFormat::Html.badge(), "HTML");
+    assert!(DocFormat::Html.supports_reader_default());
 
     assert_eq!(
         detect_format(None, "<?xml version=\"1.0\"?><note/>"),
@@ -116,7 +118,7 @@ fn detect_format_recognizes_env_config_and_xml_markup_extensions_and_heuristics(
     );
     assert_eq!(
         detect_format(None, "<!DOCTYPE html><html><body>Hi</body></html>"),
-        DocFormat::XmlMarkup
+        DocFormat::Html
     );
     assert_eq!(
         detect_format(None, "<svg viewBox=\"0 0 10 10\"></svg>"),
@@ -262,33 +264,28 @@ fn xml_and_html_render_strictly_as_literal_escaped_text_with_outline() {
 </html>
 ";
     let doc = parse_document(html_input, Some("index.html"));
-    assert_eq!(doc.format, DocFormat::XmlMarkup);
+    assert_eq!(doc.format, DocFormat::Html);
 
     assert!(matches!(
         &doc.blocks[0],
-        DocBlock::Badge { label, ok: true, detail } if label == "XML" && detail == "7 elements"
+        DocBlock::Badge { label, ok: true, .. } if label == "HTML"
     ));
 
-    let outline = extract_outline(&doc);
-    let titles: Vec<&str> = outline.iter().map(|e| e.title.as_str()).collect();
-    assert!(titles.contains(&"<html>"));
-    assert!(titles.contains(&"<head>"));
-    assert!(titles.contains(&"<body>"));
-
-    // Script tag is preserved verbatim in AST literal text (never silently dropped).
+    // Script & onerror XSS payloads are stripped/escaped (never executable).
     let ast_text = collect_all_block_text(&doc.blocks);
-    assert!(ast_text.contains("<script>alert(1)</script>"));
-    assert!(ast_text.contains("onerror=\"alert(2)\""));
+    assert!(!ast_text.contains("<script>alert(1)</script>"));
+    assert!(!ast_text.contains("onerror=\"alert(2)\""));
+    assert!(ast_text.contains("Hello & welcome"));
 
-    // Exported HTML and CF_HTML strictly escape all tags (zero executable XSS).
+    // Exported HTML and CF_HTML never emit executable XSS.
     let exported = export_html(&doc, "index.html", false);
     assert!(!exported.contains("<script>alert(1)</script>"));
-    assert!(exported.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(!exported.contains("<img src=\"x\" onerror=\"alert(2)\">"));
 
     let cf_html = format_cf_html(&doc, false);
     assert!(!cf_html.contains("<script>alert(1)</script>"));
-    assert!(cf_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(!cf_html.contains("alert(1)"));
+    assert!(cf_html.contains("Hello &amp; welcome"));
 
     // `.csproj` XML extracts root attributes and major section headings.
     let csproj = "\

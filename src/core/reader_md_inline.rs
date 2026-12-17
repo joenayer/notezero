@@ -169,21 +169,30 @@ fn parse_inlines_inner(
         }
         // Image `![alt](url)` or Link `[text](url)`
         if depth < 8 && (b == b'[' || (b == b'!' && i + 1 < len && bytes[i + 1] == b'[')) {
+            let is_image = b == b'!';
             if let Some((label, url, next_i)) = try_link_or_image(input, i, defs, &mut budget) {
                 flush_buf(&mut buf, style, out);
                 let mut link_style = style.clone();
                 link_style.link_safe = is_safe_link(&url);
                 link_style.link = Some(url);
-                if label.is_empty() {
-                    // Preserve empty-alt image/link without emitting blank span
-                } else {
+                if is_image {
+                    let display = if label.trim().is_empty() {
+                        "[img]".to_owned()
+                    } else {
+                        format!("[img: {}]", label.trim())
+                    };
+                    out.push(DocSpan {
+                        text: display,
+                        style: link_style,
+                    });
+                } else if !label.is_empty() {
                     parse_inlines_inner(label, defs, &link_style, out, depth + 1);
                 }
                 i = next_i;
                 continue;
             }
         }
-        // Autolink `<https://...>` or `<user@host>`
+        // Autolink `<https://...>`, `<user@host>`, `<br>`, or `<!-- comment -->`
         if b == b'<' {
             if let Some((display, url, next_i)) = try_autolink(input, i) {
                 flush_buf(&mut buf, style, out);
@@ -195,6 +204,31 @@ fn parse_inlines_inner(
                     style: link_style,
                 });
                 i = next_i;
+                continue;
+            }
+            let rest = &input[i..];
+            if rest.starts_with("<!--") {
+                if let Some(end_rel) = rest.find("-->") {
+                    i += end_rel + 3;
+                    continue;
+                }
+            }
+            let br_len = if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("<br>") {
+                Some(4)
+            } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("<br/>") {
+                Some(5)
+            } else if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("<br />") {
+                Some(6)
+            } else {
+                None
+            };
+            if let Some(n) = br_len {
+                flush_buf(&mut buf, style, out);
+                out.push(DocSpan {
+                    text: "\n".to_owned(),
+                    style: style.clone(),
+                });
+                i += n;
                 continue;
             }
         }
@@ -555,12 +589,10 @@ fn coalesce_into(spans: Vec<DocSpan>, out: &mut Vec<DocSpan>) {
         if span.text.is_empty() {
             continue;
         }
-        if let Some(last) = out.last_mut() {
-            if last.style == span.style {
-                last.text.push_str(&span.text);
-                continue;
-            }
+        if let Some(last) = out.last_mut().filter(|l| l.style == span.style) {
+            last.text.push_str(&span.text);
+        } else {
+            out.push(span);
         }
-        out.push(span);
     }
 }

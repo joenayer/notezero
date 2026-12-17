@@ -47,25 +47,14 @@ if (Test-Path -LiteralPath $ExePath) {
 }
 
 $supportedTypes = @(
-    ".txt",
-    ".md",
-    ".markdown",
-    ".csv",
-    ".tsv",
-    ".json",
-    ".jsonl",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".xml",
-    ".html",
-    ".htm",
-    ".env",
-    ".ini",
-    ".conf",
-    ".diff",
-    ".patch",
-    ".log"
+    ".txt", ".md", ".markdown", ".mdown", ".mkd", ".mdx",
+    ".html", ".htm", ".xhtml",
+    ".json", ".jsonl", ".ndjson", ".jsonc", ".geojson", ".har", ".webmanifest",
+    ".csv", ".tsv", ".log", ".diff", ".patch",
+    ".yaml", ".yml", ".toml",
+    ".env", ".ini", ".conf", ".properties", ".cfg",
+    ".xml", ".svg", ".csproj", ".plist", ".xaml", ".axaml",
+    ".props", ".targets", ".nuspec", ".resx", ".rss", ".atom"
 )
 
 $shellKey = "HKCU:\Software\Classes\*\shell\NoteZero"

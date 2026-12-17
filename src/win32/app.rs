@@ -148,9 +148,10 @@ pub(crate) struct AppState {
     pub(crate) find_bar: FindBar,
     pub(crate) outline_bar: OutlineBarState,
     pub(crate) status_notice: Option<StatusNotice>,
+    pub(crate) selection_hint: Option<String>,
     pub(crate) session_dirty: bool,
     pub(crate) suppress_change: bool,
-    pub(crate) last_cursor_u16: u32,
+    pub(crate) last_sel_range: (u32, u32),
     pub(crate) split_ratio: f32,
     pub(crate) split_hover: bool,
     pub(crate) split_dragging: bool,
@@ -261,10 +262,12 @@ impl AppState {
                 (&mut end_u16 as *mut u32) as LPARAM,
             );
         }
-        if start_u16 == self.last_cursor_u16 {
+        if (start_u16, end_u16) == self.last_sel_range {
             return false;
         }
-        self.last_cursor_u16 = start_u16;
+        self.last_sel_range = (start_u16, end_u16);
+        let hint_changed =
+            crate::win32::secret_ui::update_selection_inspector(self, start_u16, end_u16);
         let (line, col) = self.editor_line_col(start_u16);
         let tab = self.tab_mut();
         let moved = tab.cursor_line != line || tab.cursor_col != col;
@@ -287,7 +290,7 @@ impl AppState {
             crate::win32::focus_ui::center_editor_typewriter(self);
             crate::win32::focus_ui::update_focus_overlays(self);
         }
-        changed
+        changed || hint_changed
     }
 
     pub(crate) fn sync_from_editor(&mut self) {
@@ -305,7 +308,7 @@ impl AppState {
                 (&mut end_u16 as *mut u32) as LPARAM,
             );
         }
-        self.last_cursor_u16 = start_u16;
+        self.last_sel_range = (start_u16, end_u16);
         let (line, col) = self.editor_line_col(start_u16);
         if !modified && !self.tab().editor_dirty {
             let tab = self.tab_mut();
@@ -385,7 +388,8 @@ impl AppState {
             }
         }
         self.suppress_change = false;
-        self.last_cursor_u16 = 0;
+        self.last_sel_range = (0, 0);
+        self.selection_hint = None;
         let tab = self.tab_mut();
         tab.editor_dirty = false;
         tab.editor_hydrated_bytes = initial_end;
@@ -523,9 +527,10 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         find_bar,
         outline_bar: OutlineBarState::default(),
         status_notice: None,
+        selection_hint: None,
         session_dirty: false,
         suppress_change: false,
-        last_cursor_u16: 0,
+        last_sel_range: (0, 0),
         split_ratio: 0.5,
         split_hover: false,
         split_dragging: false,
@@ -564,23 +569,20 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         SetTimer(hwnd, TIMER_RECOVERY, RECOVERY_POLL_MS, None);
         SetTimer(hwnd, TIMER_CARET_SYNC, 150, None);
     }
-    if !opts.benchmark_exit && !opts.files.is_empty() {
+    if !opts.benchmark_exit {
         let state = unsafe { &mut *state_ptr };
         for path in &opts.files {
             state.open_file_async(path, opts.force_encoding);
         }
     }
+    let haccel = build_accelerators();
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         if opts.benchmark_exit {
             PostQuitMessage(0);
         }
-    }
-
-    let haccel = build_accelerators();
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
-    unsafe {
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             if !crate::win32::find_bar::handle_message(&mut *state_ptr, &msg)
                 && TranslateAcceleratorW(hwnd, haccel, &msg) == 0

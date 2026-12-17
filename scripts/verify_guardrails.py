@@ -726,6 +726,7 @@ def main() -> int:
     check_v082_perf_reader_linux_craft(errors)
     check_v083_async_fif_linux_replace_session(errors)
     check_v084_linux_fif_and_win32_match_badge(errors)
+    check_wave_a_html_secret_shield_and_installer_sync(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -735,7 +736,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (34/34): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (35/35): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1009,6 +1010,45 @@ def check_v084_linux_fif_and_win32_match_badge(errors: list[str]) -> None:
         if "search_directory(" in cleaned:
             errors.append(
                 "Rule 34: src/linux/find_in_files_dialog.rs must not call synchronous search_directory() on the GTK UI thread"
+            )
+
+
+def check_wave_a_html_secret_shield_and_installer_sync(errors: list[str]) -> None:
+    """Rule 35: Lock in Semantic HTML Reader (DocFormat::Html), deterministic Secret Shield
+    (auto-mask + click pill + Copy Redacted + View toggle), Status-Bar Selection Inspector,
+    and mechanical sync between detect_format() extensions and Windows installer scripts."""
+    required_tokens = [
+        ("src/core/reader_html_doc.rs", "pub fn parse_html_doc"),
+        ("src/core/reader.rs", "DocFormat::Html"),
+        ("src/core/reader.rs", "pub fn parse_document_with_options"),
+        ("src/core/secret_shield.rs", "pub fn apply_secret_shield"),
+        ("src/core/secret_shield.rs", "pub fn redact_text"),
+        ("src/core/status_inspector.rs", "pub fn inspect_selection"),
+        ("src/core/settings.rs", "pub mask_secrets: bool"),
+        ("src/win32/secret_ui.rs", "handle_secret_pill_click"),
+        ("src/win32/secret_ui.rs", "copy_redacted_active_tab"),
+        ("src/win32/secret_ui.rs", "toggle_mask_secrets"),
+        ("src/win32/secret_ui.rs", "update_selection_inspector"),
+        ("src/win32/mod.rs", "IDM_EDIT_COPY_REDACTED"),
+        ("src/win32/mod.rs", "IDM_VIEW_MASK_SECRETS"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 35: {rel} must contain {token!r}")
+
+    reader_rs = (ROOT / "src" / "core" / "reader.rs").read_text(encoding="utf-8")
+    m = re.search(r"match ext \{(.*?)\n\s*_\s*=>\s*\{\}", reader_rs, re.S)
+    if not m:
+        errors.append("Rule 35: could not locate `match ext` block in src/core/reader.rs")
+        return
+    exts = sorted(set(re.findall(r'"([a-z0-9]+)"', m.group(1))))
+    for script_rel in ("scripts/install_notezero.ps1", "scripts/install_context_menu.ps1"):
+        txt = (ROOT / script_rel).read_text(encoding="utf-8")
+        missing = [f".{e}" for e in exts if f'".{e}"' not in txt]
+        if missing:
+            errors.append(
+                f"Rule 35: {script_rel} is missing extensions from detect_format(): {missing}"
             )
 
 

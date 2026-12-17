@@ -244,3 +244,99 @@ pub(crate) fn parse_and_format_json(input: &str) -> Result<String, String> {
     }
     Ok(out)
 }
+
+/// Strips JSONC `//` line comments, `/* ... */` block comments, and trailing commas
+/// before `]` / `}` outside string literals so `tsconfig.json` & `.vscode/*.json` format cleanly.
+pub(crate) fn strip_jsonc(input: &str) -> String {
+    let mut no_comments = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            let ch = input[i..].chars().next().unwrap_or(' ');
+            no_comments.push(ch);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                let esc = input[i..].chars().next().unwrap_or(' ');
+                no_comments.push(esc);
+                i += esc.len_utf8();
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            no_comments.push('"');
+            i += 1;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    no_comments.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else {
+            let ch = input[i..].chars().next().unwrap_or(' ');
+            no_comments.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    let mut out = String::with_capacity(no_comments.len());
+    let nb = no_comments.as_bytes();
+    let mut j = 0;
+    in_str = false;
+    while j < nb.len() {
+        let b = nb[j];
+        if in_str {
+            let ch = no_comments[j..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            if b == b'\\' && j + 1 < nb.len() {
+                j += 1;
+                let esc = no_comments[j..].chars().next().unwrap_or(' ');
+                out.push(esc);
+                j += esc.len_utf8();
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            j += ch.len_utf8();
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push('"');
+            j += 1;
+        } else if b == b',' {
+            let mut k = j + 1;
+            while k < nb.len() && matches!(nb[k], b' ' | b'\t' | b'\r' | b'\n') {
+                k += 1;
+            }
+            if k < nb.len() && matches!(nb[k], b']' | b'}') {
+                j += 1;
+                continue;
+            }
+            out.push(',');
+            j += 1;
+        } else {
+            let ch = no_comments[j..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            j += ch.len_utf8();
+        }
+    }
+    out
+}
