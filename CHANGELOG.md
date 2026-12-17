@@ -5,6 +5,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+## [0.8.2-beta] - 2026-12-17
+
+### Added
+- **Win32 Wrapped Rich Reader Tables (PR #49)**:
+  - Upgraded `PaintCtx::render_table` with dynamic wrapped row height measurement (`measure_row_height`) and rich cell rendering (`draw_rich_cell`), supporting multi-line wrapping, **bold**, *italic*, `code`, clickable `[links](url)`, and Find highlights inside tables while preserving status pills and alignment.
+- **Core GFM Footnotes & Semantic Nested HTML Lists (PR #49)**:
+  - Added zero-crate GFM footnotes (`[^id]` inline references + multi-line `[^id]: body` definitions) with 100% `IncrementalReaderCache` equivalence.
+  - Upgraded standalone HTML export and `CF_HTML` rich clipboard output from flat `<ul>` with manual `"1. "` prefixes to semantic nested `<ol>` / `<ul>` lists.
+- **Linux GTK 3 Daily-Driver Parity (PR #49)**:
+  - Added 3-theme cycle (`Dark → Light → Paper`), live zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`), tab cycling (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+PageUp`/`PageDown`), `Shift+Enter` Find Prev, `Alt+Z` Word Wrap toggle, and semantic `diff_add`, `diff_del`, `diff_hunk`, and `log_warn` text tags.
+- **Guardrail #32**: Codified Win32 single-pass sync, wrapped rich tables, `WM_MBUTTONDOWN` tab safety, HTML `<ol>`, footnotes, and Linux GTK 3 parity invariants (`32/32` guardrails, `178/178` tests, `840.5 KiB` Win64 PE, `593.8 KiB` Linux ELF, `11/11` Drive D E2E @ `50 ms` cold start).
+
+### Improved & Fixed
+- **Win32 Large-File Edit Sync & Tab Safety (PR #49)**:
+  - Replaced double-allocation `read_edit_text` + `convert_line_ending` + $O(N)$ `utf16_offset_to_utf8_lf` in `sync_from_editor()` with single-pass `read_edit_text_lf(hwnd)` and `resolve_caret_byte`.
+  - Required matching `WM_MBUTTONDOWN`/`WM_MBUTTONUP` tab hit before middle-click close, and preserved `dirty` text, `cursor_byte`, and `reader_scroll_y` in `ClosedTab` (`Ctrl+Shift+T`).
+
 ## [0.8.1-beta] - 2026-12-17
 
 ### Fixed
