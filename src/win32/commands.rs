@@ -44,7 +44,7 @@ use crate::win32::focus_ui::{
     center_editor_typewriter, toggle_focus_mode, toggle_typewriter_mode, update_focus_overlays,
 };
 use crate::win32::goto_dialog::show_goto_line_dialog;
-use crate::win32::large_file::{is_large_file, parse_reader_document};
+use crate::win32::large_file::{is_large_file, parse_reader_document_cached};
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
 };
@@ -70,7 +70,8 @@ impl TabState {
         self.doc_gen = self.doc_gen.wrapping_add(1);
         self.reader.invalidate_layout();
         if parse_now {
-            let parsed = parse_reader_document(&self.text, self.path.as_deref());
+            let p = &mut self.reader.ast_cache;
+            let parsed = parse_reader_document_cached(p, &self.text, self.path.as_deref());
             self.outline = extract_outline(&parsed);
             self.doc = Some(parsed);
         } else {
@@ -81,15 +82,18 @@ impl TabState {
 
     pub(crate) fn ensure_doc(&mut self) -> &Document {
         if self.doc.is_none() {
-            let parsed = parse_reader_document(&self.text, self.path.as_deref());
+            let p = &mut self.reader.ast_cache;
+            let parsed = parse_reader_document_cached(p, &self.text, self.path.as_deref());
             self.format = parsed.format;
             self.outline = extract_outline(&parsed);
             self.doc_gen = self.doc_gen.wrapping_add(1);
             self.reader.invalidate_layout();
             return self.doc.insert(parsed);
         }
-        self.doc
-            .get_or_insert_with(|| parse_reader_document(&self.text, self.path.as_deref()))
+        self.doc.get_or_insert_with(|| Document {
+            format: self.format,
+            blocks: Vec::new(),
+        })
     }
 }
 

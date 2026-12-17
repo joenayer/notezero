@@ -1,60 +1,12 @@
-//! CommonMark + GFM Markdown parser (tables, strikethrough, tasklists, YAML frontmatter,
-//! GFM Callout Alerts, native Unicode math pre-processing, and Mermaid diagram cards).
+//! Pure-Rust zero-dependency CommonMark + GFM Markdown parser (tables, strikethrough,
+//! tasklists, YAML frontmatter, GFM Callout Alerts, native Unicode math, and Mermaid cards).
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-
-use crate::core::reader::{
-    push_text_with_autolinks, AlertKind, Align, DocBlock, DocFormat, DocSpan, Document, ListItem,
-    SpanStyle,
+use crate::core::reader::{DocBlock, DocFormat, DocSpan, Document, ListItem, SpanStyle};
+use crate::core::reader_md_inline::{normalize_ref_label, parse_inlines};
+pub(crate) use crate::core::reader_md_tables::extract_frontmatter;
+use crate::core::reader_md_tables::{
+    maybe_convert_alert, parse_table_delimiter, split_table_cells,
 };
-use crate::core::security::is_safe_link;
-
-fn build_newline_offsets(text: &str) -> Vec<usize> {
-    text.as_bytes()
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, &b)| (b == b'\n').then_some(idx))
-        .collect()
-}
-
-fn line_number_at(newline_offsets: &[usize], byte_offset: usize) -> usize {
-    newline_offsets.partition_point(|&pos| pos < byte_offset) + 1
-}
-
-fn extract_frontmatter(text: &str) -> (Option<Vec<(String, String)>>, &str, usize) {
-    let rest = if let Some(r) = text.strip_prefix("---\r\n") {
-        r
-    } else if let Some(r) = text.strip_prefix("---\n") {
-        r
-    } else {
-        return (None, text, 0);
-    };
-
-    let mut entries = Vec::new();
-    let mut offset = 0;
-    let mut lines_consumed = 1;
-    for line in rest.split_inclusive('\n') {
-        lines_consumed += 1;
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        offset += line.len();
-        if trimmed == "---" || trimmed == "..." {
-            if entries.is_empty() {
-                return (None, text, 0);
-            }
-            return (Some(entries), &rest[offset..], lines_consumed);
-        }
-        let clean = trimmed.trim();
-        if clean.is_empty() || clean.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = clean.split_once(':') {
-            entries.push((k.trim().to_owned(), v.trim().trim_matches('"').to_owned()));
-        } else {
-            return (None, text, 0);
-        }
-    }
-    (None, text, 0)
-}
 
 /// Parses CommonMark + GFM Markdown (with YAML frontmatter and GFM Callout Alerts).
 pub fn parse_markdown(text: &str) -> Document {
@@ -63,415 +15,528 @@ pub fn parse_markdown(text: &str) -> Document {
     if let Some(entries) = frontmatter {
         blocks.push(DocBlock::Frontmatter { entries });
     }
-
     let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
-    let body = processed_body.as_str();
-    let newline_offsets = build_newline_offsets(body);
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let parser = Parser::new_ext(body, opts).into_offset_iter();
-
-    let mut style = SpanStyle::default();
-    let mut current_spans: Vec<DocSpan> = Vec::new();
-    let mut heading_level: Option<(u8, usize)> = None;
-    let mut para_line: Option<usize> = None;
-    let mut html_block_line: Option<usize> = None;
-    let mut code_block: Option<(String, String, usize)> = None;
-
-    // Quote nesting stack: each frame holds (blocks, source_line)
-    let mut quote_stack: Vec<(Vec<DocBlock>, usize)> = Vec::new();
-    // List stack: each frame holds (ordered, next_index)
-    let mut list_stack: Vec<(bool, u64)> = Vec::new();
-    let mut list_items: Vec<ListItem> = Vec::new();
-    let mut active_item: Option<ListItem> = None;
-
-    // Table state
-    let mut table_state: Option<TableBuilder> = None;
-
-    let push_block = |blk: DocBlock,
-                      quote_stack: &mut Vec<(Vec<DocBlock>, usize)>,
-                      top_blocks: &mut Vec<DocBlock>| {
-        if let Some((q_blocks, _)) = quote_stack.last_mut() {
-            q_blocks.push(blk);
-        } else {
-            top_blocks.push(blk);
-        }
-    };
-
-    for (event, range) in parser {
-        let src_line = line_number_at(&newline_offsets, range.start) + line_bias;
-        match event {
-            Event::Start(tag) => match tag {
-                Tag::Heading { level, .. } => {
-                    let lvl = match level {
-                        HeadingLevel::H1 => 1,
-                        HeadingLevel::H2 => 2,
-                        HeadingLevel::H3 => 3,
-                        HeadingLevel::H4 => 4,
-                        HeadingLevel::H5 => 5,
-                        HeadingLevel::H6 => 6,
-                    };
-                    heading_level = Some((lvl, src_line));
-                    current_spans.clear();
-                }
-                Tag::Paragraph => {
-                    if active_item.is_none() {
-                        para_line = Some(src_line);
-                        current_spans.clear();
-                    }
-                }
-                Tag::HtmlBlock => {
-                    if active_item.is_none() {
-                        html_block_line = Some(src_line);
-                        current_spans.clear();
-                    }
-                }
-                Tag::CodeBlock(kind) => {
-                    let lang = match kind {
-                        CodeBlockKind::Fenced(l) => {
-                            l.split_whitespace().next().unwrap_or("").to_owned()
-                        }
-                        CodeBlockKind::Indented => String::new(),
-                    };
-                    code_block = Some((lang, String::new(), src_line));
-                }
-                Tag::BlockQuote(_) => {
-                    quote_stack.push((Vec::new(), src_line));
-                }
-                Tag::List(start_num) => {
-                    if let Some(mut item) = active_item.take() {
-                        item.spans.append(&mut current_spans);
-                        list_items.push(item);
-                    }
-                    match start_num {
-                        Some(n) => list_stack.push((true, n)),
-                        None => list_stack.push((false, 0)),
-                    }
-                }
-                Tag::Item => {
-                    let depth = list_stack.len().saturating_sub(1) as u8;
-                    let (ordered, idx) = if let Some((ord, next_idx)) = list_stack.last_mut() {
-                        let cur = *next_idx;
-                        if *ord {
-                            *next_idx += 1;
-                        }
-                        (*ord, cur)
-                    } else {
-                        (false, 0)
-                    };
-                    active_item = Some(ListItem {
-                        depth,
-                        ordered,
-                        index: idx,
-                        task: None,
-                        source_line: src_line,
-                        spans: Vec::new(),
-                    });
-                    current_spans.clear();
-                }
-                Tag::Table(aligns) => {
-                    let alignments = aligns
-                        .into_iter()
-                        .map(|a| match a {
-                            Alignment::Center => Align::Center,
-                            Alignment::Right => Align::Right,
-                            Alignment::Left | Alignment::None => Align::Left,
-                        })
-                        .collect();
-                    table_state = Some(TableBuilder {
-                        alignments,
-                        headers: Vec::new(),
-                        rows: Vec::new(),
-                        current_row: Vec::new(),
-                        in_head: false,
-                        source_line: src_line,
-                    });
-                }
-                Tag::TableHead => {
-                    if let Some(tb) = table_state.as_mut() {
-                        tb.in_head = true;
-                        tb.current_row.clear();
-                    }
-                }
-                Tag::TableRow => {
-                    if let Some(tb) = table_state.as_mut() {
-                        tb.in_head = false;
-                        tb.current_row.clear();
-                    }
-                }
-                Tag::TableCell => {
-                    current_spans.clear();
-                }
-                Tag::Strong => style.bold = true,
-                Tag::Emphasis => style.italic = true,
-                Tag::Strikethrough => style.strike = true,
-                Tag::Link { dest_url, .. } => {
-                    let url = dest_url.into_string();
-                    style.link_safe = is_safe_link(&url);
-                    style.link = Some(url);
-                }
-                Tag::Image { dest_url, .. } => {
-                    let url = dest_url.into_string();
-                    style.link_safe = is_safe_link(&url);
-                    style.link = Some(url);
-                }
-                _ => {}
-            },
-            Event::End(tag_end) => match tag_end {
-                TagEnd::Heading(_) => {
-                    if let Some((level, line)) = heading_level.take() {
-                        let spans = std::mem::take(&mut current_spans);
-                        push_block(
-                            DocBlock::Heading {
-                                level,
-                                source_line: line,
-                                spans,
-                            },
-                            &mut quote_stack,
-                            &mut blocks,
-                        );
-                    }
-                }
-                TagEnd::Paragraph => {
-                    if let Some(item) = active_item.as_mut() {
-                        if !item.spans.is_empty() && !current_spans.is_empty() {
-                            item.spans.push(DocSpan::plain(" "));
-                        }
-                        item.spans.append(&mut current_spans);
-                    } else if let Some(line) = para_line.take() {
-                        let spans = std::mem::take(&mut current_spans);
-                        push_block(
-                            DocBlock::Paragraph {
-                                source_line: line,
-                                spans,
-                            },
-                            &mut quote_stack,
-                            &mut blocks,
-                        );
-                    }
-                }
-                TagEnd::HtmlBlock => {
-                    if let Some(last) = current_spans.last_mut() {
-                        let trimmed = last.text.trim_end_matches(['\r', '\n']);
-                        if trimmed.len() != last.text.len() {
-                            last.text = trimmed.to_owned();
-                        }
-                    }
-                    while current_spans.last().is_some_and(|s| s.text.is_empty()) {
-                        current_spans.pop();
-                    }
-                    if let Some(item) = active_item.as_mut() {
-                        if !item.spans.is_empty() && !current_spans.is_empty() {
-                            item.spans.push(DocSpan::plain(" "));
-                        }
-                        item.spans.append(&mut current_spans);
-                    } else if let Some(line) = html_block_line.take() {
-                        let spans = std::mem::take(&mut current_spans);
-                        if !spans.is_empty() {
-                            push_block(
-                                DocBlock::Paragraph {
-                                    source_line: line,
-                                    spans,
-                                },
-                                &mut quote_stack,
-                                &mut blocks,
-                            );
-                        }
-                    }
-                }
-                TagEnd::CodeBlock => {
-                    if let Some((lang, code, line)) = code_block.take() {
-                        let blk = if lang.eq_ignore_ascii_case("mermaid") {
-                            crate::core::reader_math::parse_mermaid_card(&code, line)
-                        } else {
-                            DocBlock::CodeBlock {
-                                lang,
-                                code,
-                                source_line: line,
-                            }
-                        };
-                        push_block(blk, &mut quote_stack, &mut blocks);
-                    }
-                }
-                TagEnd::BlockQuote(_) => {
-                    if let Some((q_blocks, line)) = quote_stack.pop() {
-                        let depth = (quote_stack.len() + 1) as u8;
-                        let blk = maybe_convert_alert(q_blocks, depth, line);
-                        push_block(blk, &mut quote_stack, &mut blocks);
-                    }
-                }
-                TagEnd::Item => {
-                    if let Some(mut item) = active_item.take() {
-                        item.spans.append(&mut current_spans);
-                        list_items.push(item);
-                    }
-                }
-                TagEnd::List(_) => {
-                    list_stack.pop();
-                    if list_stack.is_empty() && !list_items.is_empty() {
-                        let items = std::mem::take(&mut list_items);
-                        push_block(DocBlock::List { items }, &mut quote_stack, &mut blocks);
-                    }
-                }
-                TagEnd::TableCell => {
-                    if let Some(tb) = table_state.as_mut() {
-                        tb.current_row.push(std::mem::take(&mut current_spans));
-                    }
-                }
-                TagEnd::TableHead => {
-                    if let Some(tb) = table_state.as_mut() {
-                        tb.headers = std::mem::take(&mut tb.current_row);
-                        tb.in_head = false;
-                    }
-                }
-                TagEnd::TableRow => {
-                    if let Some(tb) = table_state.as_mut() {
-                        let row = std::mem::take(&mut tb.current_row);
-                        if !row.is_empty() {
-                            tb.rows.push(row);
-                        }
-                    }
-                }
-                TagEnd::Table => {
-                    if let Some(tb) = table_state.take() {
-                        push_block(
-                            DocBlock::Table {
-                                headers: tb.headers,
-                                alignments: tb.alignments,
-                                rows: tb.rows,
-                                source_line: tb.source_line,
-                            },
-                            &mut quote_stack,
-                            &mut blocks,
-                        );
-                    }
-                }
-                TagEnd::Strong => style.bold = false,
-                TagEnd::Emphasis => style.italic = false,
-                TagEnd::Strikethrough => style.strike = false,
-                TagEnd::Link | TagEnd::Image => {
-                    style.link = None;
-                    style.link_safe = false;
-                }
-                _ => {}
-            },
-            Event::Text(t) => {
-                if let Some((_, ref mut code, _)) = code_block {
-                    code.push_str(&t);
-                } else if style.link.is_some() {
-                    current_spans.push(DocSpan {
-                        text: t.into_string(),
-                        style: style.clone(),
-                    });
-                } else {
-                    push_text_with_autolinks(&mut current_spans, &t, &style);
-                }
-            }
-            Event::Code(c) => {
-                let mut code_style = style.clone();
-                code_style.code = true;
-                current_spans.push(DocSpan {
-                    text: c.into_string(),
-                    style: code_style,
-                });
-            }
-            Event::Html(h) | Event::InlineHtml(h) => {
-                // Treat raw HTML strictly as escaped plain text (never executable HTML).
-                current_spans.push(DocSpan {
-                    text: h.into_string(),
-                    style: style.clone(),
-                });
-            }
-            Event::SoftBreak => {
-                current_spans.push(DocSpan {
-                    text: " ".to_owned(),
-                    style: style.clone(),
-                });
-            }
-            Event::HardBreak => {
-                current_spans.push(DocSpan {
-                    text: "\n".to_owned(),
-                    style: style.clone(),
-                });
-            }
-            Event::Rule => {
-                push_block(DocBlock::ThematicBreak, &mut quote_stack, &mut blocks);
-            }
-            Event::TaskListMarker(checked) => {
-                if let Some(item) = active_item.as_mut() {
-                    item.task = Some(checked);
-                }
-            }
-            _ => {}
-        }
-    }
-
+    let lines: Vec<&str> = processed_body
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let defs = collect_link_defs(&lines);
+    let mut body_blocks = parse_blocks(&lines, line_bias, &defs, 0);
+    blocks.append(&mut body_blocks);
     Document {
         format: DocFormat::Markdown,
         blocks,
     }
 }
 
-struct TableBuilder {
-    alignments: Vec<Align>,
-    headers: Vec<Vec<DocSpan>>,
-    rows: Vec<Vec<Vec<DocSpan>>>,
-    current_row: Vec<Vec<DocSpan>>,
-    in_head: bool,
-    source_line: usize,
+/// Parses a single pre-sliced Markdown chunk (used by `IncrementalReaderCache`).
+pub(crate) fn parse_markdown_body_slice(
+    body: &str,
+    line_bias: usize,
+    defs: &[(String, String)],
+) -> Vec<DocBlock> {
+    let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
+    let lines: Vec<&str> = processed_body
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    parse_blocks(&lines, line_bias, defs, 0)
 }
 
-fn maybe_convert_alert(mut q_blocks: Vec<DocBlock>, depth: u8, source_line: usize) -> DocBlock {
-    if depth == 1 {
-        if let Some(DocBlock::Paragraph { spans, .. }) = q_blocks.first_mut() {
-            coalesce_spans(spans);
-            if let Some(first) = spans.first_mut() {
-                let trimmed = first.text.trim_start();
-                let alerts: [(&str, AlertKind); 5] = [
-                    ("[!NOTE]", AlertKind::Note),
-                    ("[!TIP]", AlertKind::Tip),
-                    ("[!IMPORTANT]", AlertKind::Important),
-                    ("[!WARNING]", AlertKind::Warning),
-                    ("[!CAUTION]", AlertKind::Caution),
-                ];
-                for (marker, kind) in alerts {
-                    if let Some(after) = trimmed.strip_prefix(marker) {
-                        first.text = after.trim_start().to_owned();
-                        if first.text.is_empty() {
-                            spans.remove(0);
+/// Scans top-level `[label]: url` link reference definitions outside fenced code blocks.
+pub(crate) fn collect_link_defs(lines: &[&str]) -> Vec<(String, String)> {
+    let mut defs: Vec<(String, String)> = Vec::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    for &line in lines {
+        if let Some((fc, flen)) = in_fence {
+            if is_closing_fence(line, fc, flen) {
+                in_fence = None;
+            }
+            continue;
+        }
+        if let Some((fc, flen, _)) = parse_opening_fence(line) {
+            in_fence = Some((fc, flen));
+            continue;
+        }
+        if let Some((label, url)) = parse_link_def_line(line) {
+            if !defs.iter().any(|(k, _)| k == &label) {
+                defs.push((label, url));
+            }
+        }
+    }
+    defs
+}
+
+pub(crate) fn parse_link_def_line(line: &str) -> Option<(String, String)> {
+    let (indent, rest) = strip_up_to_3_spaces(line)?;
+    let _ = indent;
+    let rest = rest.strip_prefix('[')?;
+    if rest.starts_with('^') {
+        return None;
+    }
+    let close = rest.find("]:")?;
+    let raw_label = &rest[..close];
+    if raw_label.trim().is_empty() || raw_label.contains('[') {
+        return None;
+    }
+    let after = rest[close + 2..].trim();
+    if after.is_empty() {
+        return None;
+    }
+    let url = if let Some(inner) = after.strip_prefix('<') {
+        let end = inner.find('>')?;
+        inner[..end].to_owned()
+    } else {
+        after.split_whitespace().next()?.to_owned()
+    };
+    let key = normalize_ref_label(raw_label);
+    if key.is_empty() {
+        return None;
+    }
+    Some((key, url))
+}
+
+fn strip_up_to_3_spaces(line: &str) -> Option<(usize, &str)> {
+    let bytes = line.as_bytes();
+    let mut n = 0usize;
+    while n < bytes.len() && bytes[n] == b' ' {
+        n += 1;
+    }
+    if n >= 4 {
+        return None;
+    }
+    Some((n, &line[n..]))
+}
+
+pub(crate) fn parse_opening_fence(line: &str) -> Option<(u8, usize, String)> {
+    let (_, rest) = strip_up_to_3_spaces(line)?;
+    let bytes = rest.as_bytes();
+    let fc = *bytes.first()?;
+    if fc != b'`' && fc != b'~' {
+        return None;
+    }
+    let mut flen = 0usize;
+    while flen < bytes.len() && bytes[flen] == fc {
+        flen += 1;
+    }
+    if flen < 3 {
+        return None;
+    }
+    let info = rest[flen..].trim();
+    if fc == b'`' && info.contains('`') {
+        return None;
+    }
+    let lang = info.split_whitespace().next().unwrap_or("").to_owned();
+    Some((fc, flen, lang))
+}
+
+pub(crate) fn is_closing_fence(line: &str, fc: u8, min_len: usize) -> bool {
+    let Some((_, rest)) = strip_up_to_3_spaces(line) else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    let mut flen = 0usize;
+    while flen < bytes.len() && bytes[flen] == fc {
+        flen += 1;
+    }
+    flen >= min_len && rest[flen..].trim().is_empty()
+}
+
+pub(crate) fn parse_atx_heading(line: &str) -> Option<(u8, &str)> {
+    let (_, rest) = strip_up_to_3_spaces(line)?;
+    let bytes = rest.as_bytes();
+    let mut level = 0usize;
+    while level < bytes.len() && level < 6 && bytes[level] == b'#' {
+        level += 1;
+    }
+    if level == 0 {
+        return None;
+    }
+    if level < bytes.len() && !matches!(bytes[level], b' ' | b'\t') {
+        return None;
+    }
+    let mut content = rest[level..].trim();
+    let trimmed_end = content.trim_end_matches('#');
+    if trimmed_end.len() < content.len()
+        && (trimmed_end.is_empty() || trimmed_end.ends_with([' ', '\t']))
+    {
+        content = trimmed_end.trim_end();
+    }
+    Some((level as u8, content))
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let Some((_, rest)) = strip_up_to_3_spaces(line) else {
+        return false;
+    };
+    let mut marker: Option<u8> = None;
+    let mut count = 0usize;
+    for b in rest.bytes() {
+        if matches!(b, b' ' | b'\t') {
+            continue;
+        }
+        if !matches!(b, b'-' | b'*' | b'_') {
+            return false;
+        }
+        match marker {
+            None => {
+                marker = Some(b);
+                count = 1;
+            }
+            Some(m) if m == b => count += 1,
+            _ => return false,
+        }
+    }
+    count >= 3
+}
+
+pub(crate) fn parse_setext_underline(line: &str) -> Option<u8> {
+    let (_, rest) = strip_up_to_3_spaces(line)?;
+    let trimmed = rest.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let first = trimmed.as_bytes()[0];
+    if (first == b'=' || first == b'-') && trimmed.bytes().all(|b| b == first) {
+        Some(if first == b'=' { 1 } else { 2 })
+    } else {
+        None
+    }
+}
+
+fn is_blockquote_line(line: &str) -> bool {
+    strip_up_to_3_spaces(line).is_some_and(|(_, r)| r.starts_with('>'))
+}
+
+fn strip_blockquote_prefix(line: &str) -> &str {
+    let Some((_, rest)) = strip_up_to_3_spaces(line) else {
+        return line;
+    };
+    if let Some(after) = rest.strip_prefix('>') {
+        after.strip_prefix(' ').unwrap_or(after)
+    } else {
+        line
+    }
+}
+
+pub(crate) struct ParsedListMarker<'a> {
+    indent: usize,
+    ordered: bool,
+    index: u64,
+    task: Option<bool>,
+    content: &'a str,
+}
+
+pub(crate) fn parse_list_marker(line: &str) -> Option<ParsedListMarker<'_>> {
+    let bytes = line.as_bytes();
+    let mut indent = 0usize;
+    while indent < bytes.len() && bytes[indent] == b' ' {
+        indent += 1;
+    }
+    let rest = &line[indent..];
+    let rbytes = rest.as_bytes();
+    if rbytes.len() >= 2
+        && matches!(rbytes[0], b'-' | b'*' | b'+')
+        && matches!(rbytes[1], b' ' | b'\t')
+    {
+        let (task, content) = parse_task_prefix(rest[2..].trim_start());
+        return Some(ParsedListMarker {
+            indent,
+            ordered: false,
+            index: 0,
+            task,
+            content,
+        });
+    }
+    let mut d = 0usize;
+    while d < rbytes.len() && d < 9 && rbytes[d].is_ascii_digit() {
+        d += 1;
+    }
+    if d > 0
+        && d + 1 < rbytes.len()
+        && matches!(rbytes[d], b'.' | b')')
+        && matches!(rbytes[d + 1], b' ' | b'\t')
+    {
+        let idx = rest[..d].parse::<u64>().unwrap_or(1);
+        let (task, content) = parse_task_prefix(rest[d + 2..].trim_start());
+        return Some(ParsedListMarker {
+            indent,
+            ordered: true,
+            index: idx,
+            task,
+            content,
+        });
+    }
+    None
+}
+
+fn parse_task_prefix(s: &str) -> (Option<bool>, &str) {
+    if let Some(after) = s.strip_prefix("[ ] ") {
+        (Some(false), after)
+    } else if let Some(after) = s.strip_prefix("[x] ").or_else(|| s.strip_prefix("[X] ")) {
+        (Some(true), after)
+    } else if s == "[ ]" {
+        (Some(false), "")
+    } else if s == "[x]" || s == "[X]" {
+        (Some(true), "")
+    } else {
+        (None, s)
+    }
+}
+
+pub(crate) fn is_indented_code(line: &str) -> bool {
+    line.starts_with("    ") || line.starts_with('\t')
+}
+
+fn strip_indent_4(line: &str) -> &str {
+    if let Some(rest) = line.strip_prefix("    ") {
+        rest
+    } else if let Some(rest) = line.strip_prefix('\t') {
+        rest
+    } else {
+        line.trim_start()
+    }
+}
+
+fn interrupts_paragraph(line: &str) -> bool {
+    line.trim().is_empty()
+        || parse_opening_fence(line).is_some()
+        || parse_atx_heading(line).is_some()
+        || is_blockquote_line(line)
+        || is_thematic_break(line)
+        || parse_list_marker(line).is_some()
+}
+
+fn parse_blocks(
+    lines: &[&str],
+    line_bias: usize,
+    defs: &[(String, String)],
+    quote_depth: u8,
+) -> Vec<DocBlock> {
+    let mut blocks = Vec::new();
+    let mut i = 0usize;
+    let total = lines.len();
+
+    while i < total {
+        let line = lines[i];
+        let src_line = i + 1 + line_bias;
+
+        if line.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+        // Link reference definition (consumed, not emitted)
+        if parse_link_def_line(line).is_some() {
+            i += 1;
+            continue;
+        }
+        // Fenced code block
+        if let Some((fc, flen, lang)) = parse_opening_fence(line) {
+            i += 1;
+            let mut code = String::new();
+            while i < total && !is_closing_fence(lines[i], fc, flen) {
+                code.push_str(lines[i]);
+                code.push('\n');
+                i += 1;
+            }
+            if i < total {
+                i += 1;
+            }
+            let blk = if lang.eq_ignore_ascii_case("mermaid") {
+                crate::core::reader_math::parse_mermaid_card(&code, src_line)
+            } else {
+                DocBlock::CodeBlock {
+                    lang,
+                    code,
+                    source_line: src_line,
+                }
+            };
+            blocks.push(blk);
+            continue;
+        }
+        // ATX Heading
+        if let Some((level, content)) = parse_atx_heading(line) {
+            let mut spans = Vec::new();
+            parse_inlines(content, defs, &SpanStyle::default(), &mut spans);
+            blocks.push(DocBlock::Heading {
+                level,
+                source_line: src_line,
+                spans,
+            });
+            i += 1;
+            continue;
+        }
+        // Thematic break
+        if is_thematic_break(line) {
+            blocks.push(DocBlock::ThematicBreak);
+            i += 1;
+            continue;
+        }
+        // Blockquote / GFM Alert
+        if is_blockquote_line(line) {
+            let mut q_lines = Vec::new();
+            while i < total && is_blockquote_line(lines[i]) {
+                q_lines.push(strip_blockquote_prefix(lines[i]));
+                i += 1;
+            }
+            let inner = parse_blocks(&q_lines, src_line.saturating_sub(1), defs, quote_depth + 1);
+            blocks.push(maybe_convert_alert(inner, quote_depth + 1, src_line));
+            continue;
+        }
+        // GFM Table (header + delimiter row)
+        if i + 1 < total && line.contains('|') {
+            if let Some(alignments) = parse_table_delimiter(lines[i + 1]) {
+                let header_cells = split_table_cells(line);
+                if header_cells.len() == alignments.len() {
+                    let col_count = alignments.len();
+                    let headers: Vec<Vec<DocSpan>> = header_cells
+                        .into_iter()
+                        .map(|c| {
+                            let mut sp = Vec::new();
+                            parse_inlines(&c, defs, &SpanStyle::default(), &mut sp);
+                            sp
+                        })
+                        .collect();
+                    i += 2;
+                    let mut rows = Vec::new();
+                    while i < total && !lines[i].trim().is_empty() && lines[i].contains('|') {
+                        if parse_atx_heading(lines[i]).is_some()
+                            || parse_opening_fence(lines[i]).is_some()
+                            || is_blockquote_line(lines[i])
+                        {
+                            break;
                         }
-                        if spans.is_empty() {
-                            q_blocks.remove(0);
-                        }
-                        return DocBlock::Alert {
-                            kind,
-                            blocks: q_blocks,
-                            source_line,
-                        };
+                        let mut raw_cells = split_table_cells(lines[i]);
+                        raw_cells.resize(col_count, String::new());
+                        raw_cells.truncate(col_count);
+                        let row: Vec<Vec<DocSpan>> = raw_cells
+                            .into_iter()
+                            .map(|c| {
+                                let mut sp = Vec::new();
+                                parse_inlines(&c, defs, &SpanStyle::default(), &mut sp);
+                                sp
+                            })
+                            .collect();
+                        rows.push(row);
+                        i += 1;
                     }
+                    blocks.push(DocBlock::Table {
+                        headers,
+                        alignments,
+                        rows,
+                        source_line: src_line,
+                    });
+                    continue;
                 }
             }
         }
-    }
-    DocBlock::BlockQuote {
-        depth,
-        blocks: q_blocks,
-        source_line,
-    }
-}
-
-fn coalesce_spans(spans: &mut Vec<DocSpan>) {
-    if spans.len() < 2 {
-        return;
-    }
-    let mut merged: Vec<DocSpan> = Vec::with_capacity(spans.len());
-    for span in spans.drain(..) {
-        if let Some(last) = merged.last_mut() {
-            if last.style == span.style {
-                last.text.push_str(&span.text);
-                continue;
+        // List (unordered / ordered / tasklist / nested)
+        if parse_list_marker(line).is_some() {
+            let mut items: Vec<ListItem> = Vec::new();
+            let mut indent_levels: Vec<usize> = Vec::new();
+            while i < total {
+                if let Some(marker) = parse_list_marker(lines[i]) {
+                    while indent_levels.last().is_some_and(|&ind| ind > marker.indent) {
+                        indent_levels.pop();
+                    }
+                    if indent_levels.last().is_none_or(|&ind| ind < marker.indent) {
+                        indent_levels.push(marker.indent);
+                    }
+                    let depth = indent_levels.len().saturating_sub(1) as u8;
+                    let item_line = i + 1 + line_bias;
+                    let mut text = marker.content.to_owned();
+                    i += 1;
+                    while i < total
+                        && !lines[i].trim().is_empty()
+                        && parse_list_marker(lines[i]).is_none()
+                        && parse_atx_heading(lines[i]).is_none()
+                        && parse_opening_fence(lines[i]).is_none()
+                        && !is_thematic_break(lines[i])
+                        && !is_blockquote_line(lines[i])
+                    {
+                        text.push('\n');
+                        text.push_str(lines[i].trim_start());
+                        i += 1;
+                    }
+                    let mut spans = Vec::new();
+                    parse_inlines(&text, defs, &SpanStyle::default(), &mut spans);
+                    items.push(ListItem {
+                        depth,
+                        ordered: marker.ordered,
+                        index: marker.index,
+                        task: marker.task,
+                        source_line: item_line,
+                        spans,
+                    });
+                } else if lines[i].trim().is_empty()
+                    && i + 1 < total
+                    && parse_list_marker(lines[i + 1]).is_some()
+                {
+                    i += 1;
+                } else {
+                    break;
+                }
             }
+            if !items.is_empty() {
+                blocks.push(DocBlock::List { items });
+            }
+            continue;
         }
-        merged.push(span);
+        // Indented code block
+        if is_indented_code(line) {
+            let mut code = String::new();
+            while i < total && (is_indented_code(lines[i]) || lines[i].trim().is_empty()) {
+                if lines[i].trim().is_empty() {
+                    if i + 1 < total && is_indented_code(lines[i + 1]) {
+                        code.push('\n');
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    code.push_str(strip_indent_4(lines[i]));
+                    code.push('\n');
+                    i += 1;
+                }
+            }
+            blocks.push(DocBlock::CodeBlock {
+                lang: String::new(),
+                code,
+                source_line: src_line,
+            });
+            continue;
+        }
+        // Paragraph or Setext Heading
+        let mut para_lines: Vec<&str> = vec![line.trim_start()];
+        i += 1;
+        let mut setext_level: Option<u8> = None;
+        while i < total {
+            if let Some(lvl) = parse_setext_underline(lines[i]) {
+                setext_level = Some(lvl);
+                i += 1;
+                break;
+            }
+            if interrupts_paragraph(lines[i]) {
+                break;
+            }
+            para_lines.push(lines[i].trim_start());
+            i += 1;
+        }
+        let joined = para_lines.join("\n");
+        let mut spans = Vec::new();
+        parse_inlines(&joined, defs, &SpanStyle::default(), &mut spans);
+        if let Some(level) = setext_level {
+            blocks.push(DocBlock::Heading {
+                level,
+                source_line: src_line,
+                spans,
+            });
+        } else if !spans.is_empty() {
+            blocks.push(DocBlock::Paragraph {
+                source_line: src_line,
+                spans,
+            });
+        }
     }
-    *spans = merged;
+    blocks
 }

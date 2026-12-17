@@ -7,6 +7,7 @@ use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::theme::Palette;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::OutlineEntry;
+use notezero::core::reader_cache::IncrementalReaderCache;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScrollbarHit {
@@ -55,6 +56,7 @@ pub struct ReaderViewState {
     pub(crate) pending_scroll_block: Option<usize>,
     pub(crate) last_find_query: String,
     pub(crate) last_find_idx: Option<usize>,
+    pub(crate) ast_cache: IncrementalReaderCache,
 }
 
 impl ReaderViewState {

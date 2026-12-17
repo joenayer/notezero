@@ -228,17 +228,26 @@ pub fn remove_duplicate_lines(
     }
     let (start, end) = target_line_range(text, sel_start, sel_end);
     let slice = &text[start..end];
-    let mut seen = std::collections::HashSet::new();
-    let mut kept = Vec::new();
-    let mut removed = 0usize;
-    for line in slice.split('\n') {
-        if seen.insert(line) {
-            kept.push(line);
-        } else {
-            removed += 1;
+    let mut indexed: Vec<(usize, &str)> = slice.split('\n').enumerate().collect();
+    let total = indexed.len();
+    crate::core::compact_sort_by(&mut indexed, |a, b| {
+        a.1.cmp(b.1).then_with(|| a.0.cmp(&b.0))
+    });
+    let mut unique: Vec<(usize, &str)> = Vec::with_capacity(total);
+    for (idx, line) in indexed {
+        if unique.last().is_none_or(|prev| prev.1 != line) {
+            unique.push((idx, line));
         }
     }
-    let joined = kept.join("\n");
+    let removed = total.saturating_sub(unique.len());
+    crate::core::compact_sort_by(&mut unique, |a, b| a.0.cmp(&b.0));
+    let mut joined = String::with_capacity(slice.len());
+    for (pos, (_, line)) in unique.into_iter().enumerate() {
+        if pos > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(line);
+    }
     let mut out = String::with_capacity(text.len());
     out.push_str(&text[..start]);
     out.push_str(&joined);

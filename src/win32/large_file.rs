@@ -213,6 +213,31 @@ pub(crate) fn format_file_size(bytes: usize) -> String {
     }
 }
 
+/// Parses a `Document` for Reader View using the tab's `IncrementalReaderCache`,
+/// capping multi-MB files to `READER_PREVIEW_MAX_BYTES` with a subtle notice banner.
+pub(crate) fn parse_reader_document_cached(
+    cache: &mut notezero::core::reader_cache::IncrementalReaderCache,
+    text: &str,
+    path: Option<&str>,
+) -> Document {
+    if text.len() <= READER_PREVIEW_MAX_BYTES {
+        return cache.parse_document(text, path);
+    }
+    let prefix = slice_reader_prefix(text, READER_PREVIEW_MAX_BYTES);
+    let mut doc = cache.parse_document(prefix, path);
+    let size_label = format_file_size(text.len());
+    doc.blocks.insert(
+        0,
+        DocBlock::Badge {
+            label: format!("Large file ({size_label})"),
+            ok: false,
+            detail: "showing first 256 KB in Reader View; switch to Source for full file"
+                .to_owned(),
+        },
+    );
+    doc
+}
+
 /// Parses a `Document` for Reader View, capping multi-MB files to `READER_PREVIEW_MAX_BYTES`
 /// and prepending a subtle notice banner directing the user to Source view for the full file.
 pub(crate) fn parse_reader_document(text: &str, path: Option<&str>) -> Document {

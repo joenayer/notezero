@@ -721,6 +721,7 @@ def main() -> int:
     check_p1_mcp_macro_and_win32_size_hygiene(errors)
     check_p2_installer_and_e2e_harness(errors)
     check_storytold_g1_g4_and_sort_hygiene(errors)
+    check_p3_zero_crate_core_and_incremental_reader(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -730,7 +731,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (29/29): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (30/30): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -743,7 +744,8 @@ def main() -> int:
         f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, "
         f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32, "
         f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness, "
-        f"Rule 29 Storytold G1-G4 parity & zero driftsort/BTreeSet size bloat)."
+        f"Rule 29 Storytold G1-G4 parity & zero driftsort/BTreeSet size bloat, "
+        f"Rule 30 P3 zero-crate core, zero HashMap/HashSet PE bloat & incremental Reader AST cache)."
     )
     return 0
 
@@ -856,6 +858,37 @@ def check_storytold_g1_g4_and_sort_hygiene(errors: list[str]) -> None:
         if re.search(r"\.sort(_by|_by_key|_unstable|_unstable_by|_unstable_by_key)?\s*\(", cleaned):
             errors.append(
                 f"{rel}: use notezero::core::compact_sort_by instead of slice::sort* to avoid ~42 KiB driftsort/ipnsort bloat (Rule 29)"
+            )
+
+
+def check_p3_zero_crate_core_and_incremental_reader(errors: list[str]) -> None:
+    """Rule 30: Lock in P3 sub-900 KiB zero-crate core (no pulldown-cmark, no HashMap/HashSet in
+    src/) and verify IncrementalReaderCache is wired in both Win32 and Linux with dedicated tests."""
+    cargo_text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    if "pulldown-cmark" in cargo_text:
+        errors.append("Rule 30: Cargo.toml must not re-add pulldown-cmark (zero-crate core invariant)")
+    for req in (
+        "src/core/reader_cache.rs",
+        "src/core/reader_md_inline.rs",
+        "src/core/reader_md_tables.rs",
+        "tests/reader_cache_tests.rs",
+    ):
+        if not (ROOT / req).is_file():
+            errors.append(f"Rule 30: missing required P3 file {req}")
+    for rel, token in (
+        ("src/win32/reader_state.rs", "IncrementalReaderCache"),
+        ("src/win32/commands.rs", "parse_reader_document_cached"),
+        ("src/linux/mod.rs", "IncrementalReaderCache"),
+    ):
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 30: {rel} must wire {token}")
+    for path in sorted((ROOT / "src").rglob("*.rs")):
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(path.read_text(encoding="utf-8")))
+        rel = path.relative_to(ROOT).as_posix()
+        if re.search(r"\b(?:HashMap|HashSet)\b", cleaned):
+            errors.append(
+                f"{rel}: avoid HashMap/HashSet in src/ (pulls hashbrown/SipHasher PE bloat; use sorted Vec or linear scan; Rule 30)"
             )
 
 

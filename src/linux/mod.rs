@@ -9,7 +9,8 @@ use std::path::Path;
 use notezero::core::cli::GuiLaunchArgs;
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::encoding::{compute_stats, decode_bytes, encode_bytes, Encoding, LineEnding};
-use notezero::core::reader::{detect_format, document_plain_text, parse_document, DocFormat};
+use notezero::core::reader::{detect_format, document_plain_text, DocFormat};
+use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
 
 use gtk_ffi::{
@@ -33,6 +34,7 @@ struct LinuxTab {
     rdr_scroll: GtkWidget,
     src_view: GtkWidget,
     rdr_view: GtkWidget,
+    ast_cache: IncrementalReaderCache,
 }
 
 struct LinuxApp {
@@ -112,7 +114,7 @@ impl LinuxApp {
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(tab.src_view);
         let text = self.gtk.read_buffer(src_buf);
         tab.format = detect_format(tab.path.as_deref(), &text);
-        let doc = parse_document(&text, tab.path.as_deref());
+        let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
         let rendered = document_plain_text(&doc);
         let rdr_buf = (self.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
         self.gtk.write_buffer(rdr_buf, &rendered);
@@ -236,6 +238,7 @@ impl LinuxApp {
             rdr_scroll,
             src_view,
             rdr_view,
+            ast_cache: IncrementalReaderCache::new(),
         });
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
         self.apply_mode_to_all_tabs();
