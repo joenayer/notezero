@@ -39,6 +39,7 @@ pub const MCP_TOOL_NAMES: &[&str] = &[
     "notezero_column_edit",
 ];
 
+#[inline(never)]
 fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     JsonValue::Object(
         entries
@@ -48,29 +49,31 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
+#[inline(never)]
 fn s(val: &str) -> JsonValue {
     JsonValue::Str(val.to_string())
 }
 
+#[inline(never)]
 fn rpc_ok(id: JsonValue, result: JsonValue) -> String {
-    obj(vec![("jsonrpc", s("2.0")), ("id", id), ("result", result)]).to_json_string()
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+        id.to_json_string(),
+        result.to_json_string()
+    )
 }
 
+#[inline(never)]
 fn rpc_err(id: JsonValue, code: i64, message: &str) -> String {
-    obj(vec![
-        ("jsonrpc", s("2.0")),
-        ("id", id),
-        (
-            "error",
-            obj(vec![
-                ("code", JsonValue::Int(code)),
-                ("message", s(message)),
-            ]),
-        ),
-    ])
-    .to_json_string()
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":{},"message":{}}}}}"#,
+        id.to_json_string(),
+        code,
+        JsonValue::Str(message.to_string()).to_json_string()
+    )
 }
 
+#[inline(never)]
 fn tool_ok(text: String) -> JsonValue {
     obj(vec![
         (
@@ -84,6 +87,7 @@ fn tool_ok(text: String) -> JsonValue {
     ])
 }
 
+#[inline(never)]
 fn tool_err(msg: &str) -> JsonValue {
     obj(vec![
         (

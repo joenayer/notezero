@@ -5,7 +5,6 @@ edition = "2021"
 description = "NoteZero — The sub-1 MB Windows 11 Notepad for the agentic era: zero bloat, zero Electron, zero telemetry, zero unsafe"
 license = "MIT"
 repository = "https://github.com/joenayer/notezero"
-homepage = "https://github.com/joenayer/notezero"
 readme = "README.md"
 keywords = ["windows", "notepad", "win32", "markdown", "fluent"]
 categories = ["text-editors", "gui"]
