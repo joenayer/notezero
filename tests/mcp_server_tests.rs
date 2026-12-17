@@ -1,0 +1,178 @@
+//! TDD integration tests for NoteZero's headless JSON-RPC 2.0 MCP server (`src/core/mcp_server.rs`).
+
+use notezero::core::mcp_json::{parse_json, JsonValue};
+use notezero::core::mcp_server::{handle_jsonrpc_line, MCP_PROTOCOL_VERSION, MCP_TOOL_NAMES};
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("notezero_mcp_{tag}_{nanos}"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn call_rpc(req: &str) -> JsonValue {
+    let resp = handle_jsonrpc_line(req).expect("request with id must yield a response");
+    parse_json(&resp).expect("server response must be valid JSON")
+}
+
+#[test]
+fn mcp_lifecycle_initialize_ping_notifications_and_tools_list() {
+    let init = call_rpc(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#,
+    );
+    assert_eq!(init.get("id").and_then(JsonValue::as_i64), Some(1));
+    assert_eq!(
+        init.get("result")
+            .and_then(|r| r.get("protocolVersion"))
+            .and_then(JsonValue::as_str),
+        Some(MCP_PROTOCOL_VERSION)
+    );
+    assert_eq!(
+        init.get("result")
+            .and_then(|r| r.get("serverInfo"))
+            .and_then(|s| s.get("name"))
+            .and_then(JsonValue::as_str),
+        Some("notezero")
+    );
+
+    // Notification (no id) must return None (no response on stdio).
+    assert!(
+        handle_jsonrpc_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none()
+    );
+
+    // Ping (including UTF-8 BOM prefix as emitted by Windows PowerShell pipes)
+    let ping = call_rpc("\u{feff}{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"ping\"}");
+    assert!(ping.get("result").is_some());
+
+    // tools/list must expose all 10 tools with inputSchema and annotations
+    let list = call_rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+    let tools = list
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(JsonValue::as_array)
+        .expect("tools array");
+    assert_eq!(tools.len(), MCP_TOOL_NAMES.len());
+    assert_eq!(tools.len(), 10);
+    for tool in tools {
+        let name = tool.get("name").and_then(JsonValue::as_str).unwrap_or("");
+        assert!(MCP_TOOL_NAMES.contains(&name), "unexpected tool {name}");
+        assert!(tool.get("inputSchema").is_some());
+        assert!(tool.get("annotations").is_some());
+    }
+}
+
+#[test]
+fn mcp_tools_read_search_replace_diff_export_text_ops_outline_macro_stats_clean() {
+    let dir = temp_dir("tools");
+    let file_a = dir.join("alpha.md");
+    let file_b = dir.join("beta.md");
+    fs::write(&file_a, "# Title\n\nHello foo world\nSecond line\n").expect("write a");
+    fs::write(&file_b, "# Title\n\nHello bar world\nSecond line\n").expect("write b");
+
+    let pa = file_a.to_string_lossy().replace('\\', "\\\\");
+    let pb = file_b.to_string_lossy().replace('\\', "\\\\");
+    let pdir = dir.to_string_lossy().replace('\\', "\\\\");
+
+    // 1. read_file
+    let r1 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{{"name":"notezero_read_file","arguments":{{"path":"{pa}","start_line":1,"end_line":3}}}}}}"#
+    ));
+    let t1 = r1["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t1.contains("Hello foo world"));
+    assert!(!t1.contains("Second line"));
+
+    // 2. search_files
+    let r2 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{{"name":"notezero_search_files","arguments":{{"root":"{pdir}","query":"foo","include":"*.md"}}}}}}"#
+    ));
+    let t2 = r2["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t2.contains("alpha.md:3:7:"));
+
+    // 3. replace_in_file (dry_run default true -> does NOT modify disk)
+    let r3 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{pa}","query":"foo","replacement":"baz"}}}}}}"#
+    ));
+    let t3 = r3["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t3.contains("dry_run"));
+    assert!(fs::read_to_string(&file_a)
+        .unwrap_or_default()
+        .contains("foo"));
+
+    // 3b. replace_in_file (dry_run false -> atomically updates file)
+    let _r3b = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{pa}","query":"foo","replacement":"baz","dry_run":false}}}}}}"#
+    ));
+    assert!(fs::read_to_string(&file_a)
+        .unwrap_or_default()
+        .contains("baz"));
+
+    // 4. diff_files
+    let r4 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{{"name":"notezero_diff_files","arguments":{{"left_path":"{pa}","right_path":"{pb}"}}}}}}"#
+    ));
+    let t4 = r4["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t4.contains("-Hello baz world") && t4.contains("+Hello bar world"));
+
+    // 5. export_html
+    let r5 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{{"name":"notezero_export_html","arguments":{{"path":"{pa}","theme":"dark"}}}}}}"#
+    ));
+    let t5 = r5["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t5.contains("<!DOCTYPE html>") && t5.contains("Title"));
+
+    // 6. text_ops
+    let r6 = call_rpc(
+        r#"{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"notezero_text_ops","arguments":{"text":"b\na\na\n","op":"sort_asc"}}}"#,
+    );
+    let t6 = r6["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t6.starts_with("a\na\nb"));
+
+    // 7. document_outline
+    let r7 = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{{"name":"notezero_document_outline","arguments":{{"path":"{pa}"}}}}}}"#
+    ));
+    let t7 = r7["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t7.contains("Title"));
+
+    // 8. run_macro
+    let r8 = call_rpc(
+        r##"{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"notezero_run_macro","arguments":{"text":"  hello  \n\nworld","script":"# NoteZero Macro\nname=t\nline_op|trim_trailing\nline_op|remove_empty\ncase|upper\n"}}}"##,
+    );
+    let t8 = r8["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert_eq!(t8, "  HELLO\nWORLD");
+
+    // 9. stats
+    let r9 = call_rpc(
+        r#"{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"notezero_stats","arguments":{"text":"one two\nthree"}}}"#,
+    );
+    let t9 = r9["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t9.contains("lines: 2") && t9.contains("words: 3"));
+
+    // 10. clean_ai
+    let r10 = call_rpc(
+        r#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"notezero_clean_ai","arguments":{"text":"Sure! Here is the code:\n\n# Heading\u200B\n"}}}"#,
+    );
+    let t10 = r10["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(t10.contains("# Heading") && !t10.contains("Sure!"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_error_handling_parse_error_unknown_method_and_unknown_tool() {
+    let e1 = call_rpc("{not valid json");
+    assert_eq!(e1["error"]["code"].as_i64(), Some(-32700));
+
+    let e2 = call_rpc(r#"{"jsonrpc":"2.0","id":99,"method":"no/such/method"}"#);
+    assert_eq!(e2["error"]["code"].as_i64(), Some(-32601));
+
+    let e3 = call_rpc(
+        r#"{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#,
+    );
+    assert_eq!(e3["result"]["isError"].as_bool(), Some(true));
+}

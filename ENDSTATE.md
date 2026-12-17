@@ -29,9 +29,9 @@
 ## P1 — Power-User Editing & Agentic MCP Capabilities
 
 - [ ] **Multi-Cursor & Column Block Editing (`Alt+Shift+Arrows` / `Ctrl+Alt+Click`)**: Simultaneous multi-caret editing and rectangular selection copy/paste.
-- [ ] **Macro Record & Playback (`Ctrl+Shift+R`)**: Record/replay sequences of keystrokes, text_ops, and regex replacements; save named macros.
+- [x] **Macro Record & Playback (`Ctrl+Shift+R`)**: Record/replay sequences of text_ops, case conversions, Clean AI, JSON formatting, bookmark deletions, and normal/extended/regex Replace All; save/load portable `.nzmacro` files (`tests/macros_tests.rs`, `tests/mcp_server_tests.rs`)
 - [ ] **Split-View Two-Document Compare & Clone to Other View**: View two independent tabs side-by-side with live inline diff highlights and synchronized scroll.
-- [ ] **Headless MCP Server Mode (`notezero --mcp`)**: Stdio JSON-RPC server exposing safe read/search/replace/diff/export/text-ops tools for AI coding agents.
+- [x] **Headless MCP Server Mode (`notezero --mcp`)**: Zero-dependency stdio JSON-RPC 2.0 (`2025-03-26`) server exposing 10 safe tools (`notezero_read_file`, `notezero_search_files`, `notezero_replace_in_file` with `dry_run=true` default & atomic temp-file save, `notezero_diff_files`, `notezero_export_html`, `notezero_text_ops`, `notezero_document_outline`, `notezero_run_macro`, `notezero_stats`, `notezero_clean_ai`) (`tests/mcp_server_tests.rs`, `tests/cli_contract_tests.rs`)
 
 ## P2 — CI, Installer & Live Windows 11 Verification Hardening
 

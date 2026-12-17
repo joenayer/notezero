@@ -80,6 +80,7 @@ fn main() -> ExitCode {
             };
             run_find_in_files(&opts)
         }
+        CliCommand::McpServer => run_mcp_stdio(),
         CliCommand::LaunchGui(gui_args) => {
             #[cfg(windows)]
             {
@@ -157,5 +158,23 @@ fn run_find_in_files(opts: &notezero::core::find_in_files::FindInFilesOptions) -
         summary.files_searched,
         if summary.truncated { ", truncated" } else { "" }
     );
+    ExitCode::SUCCESS
+}
+
+fn run_mcp_stdio() -> ExitCode {
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if let Some(resp) = notezero::core::mcp_server::handle_jsonrpc_line(&line) {
+            if writeln!(out, "{resp}").is_err() || out.flush().is_err() {
+                break;
+            }
+        }
+    }
     ExitCode::SUCCESS
 }

@@ -718,6 +718,7 @@ def main() -> int:
     check_win32_menu_reachability(errors)
     check_core_isolation_and_p0_tests(errors)
     check_ci_woodpecker_parity(errors)
+    check_p1_mcp_macro_and_win32_size_hygiene(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -727,7 +728,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (25/25): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (26/26): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -737,9 +738,32 @@ def main() -> int:
         f"Rule 17 GlobalFree cleanup, Rule 18 ENDSTATE.md verified paths, "
         f"Rule 19 zero private data/secrets, Rule 20 public OSS readiness, "
         f"Rule 21 zero tracked clutter, Rule 22 corpus provenance, "
-        f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, Rule 25 CI/Woodpecker parity)."
+        f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, "
+        f"Rule 25 CI/Woodpecker parity, Rule 26 P1 MCP/Macros & zero std::process::Command in src/win32)."
     )
     return 0
+
+
+def check_p1_mcp_macro_and_win32_size_hygiene(errors: list[str]) -> None:
+    """Rule 26: P1 MCP & Macro modules must have dedicated integration tests,
+    and src/win32/ must not pull in std::process::Command (protects <1 MiB Win64 budget)."""
+    required_pairs = [
+        ("src/core/mcp_server.rs", "tests/mcp_server_tests.rs"),
+        ("src/core/macros.rs", "tests/macros_tests.rs"),
+    ]
+    for src_rel, test_rel in required_pairs:
+        if not (ROOT / src_rel).is_file():
+            errors.append(f"Rule 26: missing {src_rel}")
+        if not (ROOT / test_rel).is_file():
+            errors.append(f"Rule 26: missing dedicated integration test {test_rel} for {src_rel}")
+    for path in sorted((ROOT / "src" / "win32").rglob("*.rs")):
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(path.read_text(encoding="utf-8")))
+        if "std::process::Command" in cleaned or "process::Command::" in cleaned:
+            rel = path.relative_to(ROOT).as_posix()
+            errors.append(
+                f"{rel}: forbidden std::process::Command in src/win32/ — use ShellExecuteW "
+                f"via text_actions::spawn_self_window to protect the <1 MiB Win64 budget (Rule 26)"
+            )
 
 
 if __name__ == "__main__":

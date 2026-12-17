@@ -476,3 +476,38 @@ pub(crate) fn read_text_from_clipboard(hwnd: HWND) -> Option<String> {
         result
     }
 }
+
+impl AppState {
+    pub(crate) fn jump_to_source_line(&mut self, source_line: usize) {
+        use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
+        use windows_sys::Win32::UI::Controls::{EM_LINEINDEX, EM_SCROLLCARET, EM_SETSEL};
+        use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+        let target_line = source_line.max(1);
+        if let Some(rr) = self.reader_rect() {
+            let vh = (rr.bottom - rr.top).max(1);
+            self.tab_mut().reader.scroll_to_source_line(target_line, vh);
+        }
+        if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
+            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
+            crate::win32::app_events::ensure_editor_hydrated_to(self, byte_pos);
+            let line_idx = target_line.saturating_sub(1);
+            let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
+            if char_idx >= 0 {
+                unsafe {
+                    SendMessageW(
+                        self.editor,
+                        EM_SETSEL,
+                        char_idx as WPARAM,
+                        char_idx as LPARAM,
+                    );
+                    SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
+                }
+            }
+            let tab = self.tab_mut();
+            tab.cursor_byte = byte_pos;
+            tab.cursor_line = target_line;
+            tab.cursor_col = 1;
+        }
+        self.invalidate();
+    }
+}

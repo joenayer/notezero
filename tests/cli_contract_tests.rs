@@ -163,4 +163,5 @@ fn cli_find_in_files_parses_dir_query_filters_and_search_modes() {
         parse_cli_args(&args(&["--find-in-files", "src", "q", "--include"])),
         CliCommand::Error(_)
     ));
+    assert_eq!(parse_cli_args(&args(&["--mcp"])), CliCommand::McpServer);
 }

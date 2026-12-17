@@ -1,9 +1,7 @@
 //! Command dispatch, Find/Replace actions, and editor navigation for `AppState`.
 
-use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
-use windows_sys::Win32::UI::Controls::{
-    EM_LINEINDEX, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO,
-};
+use windows_sys::Win32::Foundation::LPARAM;
+use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT, WM_PASTE,
@@ -32,7 +30,7 @@ use crate::win32::bookmarks_ui::{
     jump_bookmark, toggle_bookmark_current_line,
 };
 use crate::win32::commands_file::{
-    byte_offset_of_line, copy_rich_to_clipboard, copy_text_to_clipboard, read_text_from_clipboard,
+    copy_rich_to_clipboard, copy_text_to_clipboard, read_text_from_clipboard,
 };
 pub(crate) use crate::win32::commands_file::{
     read_edit_text, utf16_offset_to_utf8_lf, utf8_lf_to_utf16_crlf,
@@ -47,6 +45,9 @@ use crate::win32::focus_ui::{
 };
 use crate::win32::goto_dialog::show_goto_line_dialog;
 use crate::win32::large_file::{is_large_file, parse_reader_document};
+use crate::win32::macro_ui::{
+    load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
+};
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
     compare_active_tab_with_disk, mark_content_edited, print_active_tab, sync_editor_to_reader,
@@ -182,6 +183,16 @@ impl AppState {
             return;
         }
         let (updated, count) = replace_all_mode(&self.tab().text, &query, &rep, opts, mode);
+        record_macro_step(
+            self,
+            notezero::core::macros::MacroStep::ReplaceAll {
+                query,
+                replacement: rep,
+                case_sensitive: opts.case_sensitive,
+                whole_word: opts.whole_word,
+                mode,
+            },
+        );
         if count > 0 {
             let parse_now = self.settings.reader_mode != ReaderMode::Source;
             let tab = self.tab_mut();
@@ -258,9 +269,7 @@ impl AppState {
         match cmd_id {
             IDM_FILE_NEW_TAB => self.new_tab(),
             IDM_FILE_NEW_WINDOW => {
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("--new-window").spawn();
-                }
+                let _ = text_actions::spawn_self_window(self.hwnd, None);
             }
             IDM_FILE_OPEN => {
                 if let Some(p) = open_file_dialog(self.hwnd) {
@@ -353,8 +362,14 @@ impl AppState {
             IDM_EDIT_PASTE => unsafe {
                 SendMessageW(self.editor, WM_PASTE, 0, 0);
             },
-            IDM_EDIT_CLEAN_AI => clean_active_tab_ai_output(self),
-            IDM_EDIT_FORMAT_JSON => pretty_print_active_json(self),
+            IDM_EDIT_CLEAN_AI => {
+                clean_active_tab_ai_output(self);
+                record_macro_step(self, notezero::core::macros::MacroStep::CleanAi);
+            }
+            IDM_EDIT_FORMAT_JSON => {
+                pretty_print_active_json(self);
+                record_macro_step(self, notezero::core::macros::MacroStep::FormatJson);
+            }
             IDM_EDIT_COMMAND_PALETTE => show_command_palette(self),
             IDM_EDIT_DUPLICATE_LINE => run_text_action(self, TextAction::DuplicateLine),
             IDM_EDIT_MOVE_LINE_UP => run_text_action(self, TextAction::MoveLineUp),
@@ -475,8 +490,24 @@ impl AppState {
             IDM_BOOKMARK_INVERT => invert_bookmarks(self),
             IDM_BOOKMARK_COPY => copy_bookmarks(self),
             IDM_BOOKMARK_CUT => cut_bookmarks(self),
-            IDM_BOOKMARK_DELETE => delete_bookmarks(self, false),
-            IDM_BOOKMARK_DELETE_UNBOOKMARKED => delete_bookmarks(self, true),
+            IDM_BOOKMARK_DELETE => {
+                delete_bookmarks(self, false);
+                record_macro_step(
+                    self,
+                    notezero::core::macros::MacroStep::DeleteBookmarkedLines,
+                );
+            }
+            IDM_BOOKMARK_DELETE_UNBOOKMARKED => {
+                delete_bookmarks(self, true);
+                record_macro_step(
+                    self,
+                    notezero::core::macros::MacroStep::DeleteUnbookmarkedLines,
+                );
+            }
+            IDM_MACRO_TOGGLE_RECORD => toggle_macro_recording(self),
+            IDM_MACRO_PLAYBACK => playback_macro(self),
+            IDM_MACRO_SAVE => save_macro_dialog(self),
+            IDM_MACRO_LOAD => load_macro_dialog(self),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
@@ -537,36 +568,6 @@ impl AppState {
             self.status_notice = Some(StatusNotice::info("Copied rich text"));
         } else {
             self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
-        }
-        self.invalidate();
-    }
-
-    pub(crate) fn jump_to_source_line(&mut self, source_line: usize) {
-        let target_line = source_line.max(1);
-        if let Some(rr) = self.reader_rect() {
-            let vh = (rr.bottom - rr.top).max(1);
-            self.tab_mut().reader.scroll_to_source_line(target_line, vh);
-        }
-        if self.settings.reader_mode != ReaderMode::Reader && !self.editor.is_null() {
-            let byte_pos = byte_offset_of_line(&self.tab().text, target_line);
-            ensure_editor_hydrated_to(self, byte_pos);
-            let line_idx = target_line.saturating_sub(1);
-            let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
-            if char_idx >= 0 {
-                unsafe {
-                    SendMessageW(
-                        self.editor,
-                        EM_SETSEL,
-                        char_idx as WPARAM,
-                        char_idx as LPARAM,
-                    );
-                    SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
-                }
-            }
-            let tab = self.tab_mut();
-            tab.cursor_byte = byte_pos;
-            tab.cursor_line = target_line;
-            tab.cursor_col = 1;
         }
         self.invalidate();
     }

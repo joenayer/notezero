@@ -38,6 +38,7 @@ pub enum CliCommand {
         regex: bool,
         extended: bool,
     },
+    McpServer,
     LaunchGui(GuiLaunchArgs),
     Error(String),
 }
@@ -63,6 +64,7 @@ pub fn help_text() -> String {
            --portable                    Store settings & session next to the executable (zero registry)\n\
            --export-html <IN> <OUT>      Export any supported file to standalone offline HTML5\n\
            --find-in-files <DIR> <Q>     Search folder recursively (options: --include --exclude --case --regex --extended --whole-word)\n\
+           --mcp                         Run headless stdio JSON-RPC 2.0 MCP server for AI coding agents\n\
            --dark                        Use Dark Mica palette with --export-html\n\
            --theme <system|light|dark|paper>\n\
                                          Override theme palette for GUI launch or --export-html\n\
@@ -92,6 +94,9 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
         }
         if arg == "--version" || arg == "-V" {
             return CliCommand::Version;
+        }
+        if arg == "--mcp" {
+            return CliCommand::McpServer;
         }
         if arg == "--help" || arg == "-h" || arg == "/?" {
             return CliCommand::Help;

@@ -20,6 +20,7 @@ pub mod fluent_draw;
 pub mod focus_ui;
 pub mod goto_dialog;
 pub mod large_file;
+pub mod macro_ui;
 pub mod menu;
 pub mod outline_bar;
 pub mod palette_dialog;
@@ -106,6 +107,10 @@ pub const IDM_BOOKMARK_COPY: usize = 2045;
 pub const IDM_BOOKMARK_CUT: usize = 2046;
 pub const IDM_BOOKMARK_DELETE: usize = 2047;
 pub const IDM_BOOKMARK_DELETE_UNBOOKMARKED: usize = 2048;
+pub const IDM_MACRO_TOGGLE_RECORD: usize = 2050;
+pub const IDM_MACRO_PLAYBACK: usize = 2051;
+pub const IDM_MACRO_SAVE: usize = 2052;
+pub const IDM_MACRO_LOAD: usize = 2053;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;

@@ -413,6 +413,7 @@ impl AppState {
                 has_closed_tabs: !self.closed_tabs.is_empty(),
                 focus_mode: self.focus.focus_enabled,
                 typewriter_mode: self.focus.typewriter_enabled,
+                macro_recording: self.parity.macro_recorder.is_recording(),
             },
         );
     }
