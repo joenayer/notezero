@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="NoteZero vs Windows 11 Notepad Benchmarks">
+  <rect width="960" height="220" rx="14" fill="#0f172a" stroke="#1e293b"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif">
+    <text x="36" y="42" font-size="17" font-weight="700" fill="#f8fafc">NoteZero vs. Windows 11 Notepad (Verified Local SSD Baseline)</text>
+
+    <!-- Binary Size -->
+    <text x="36" y="80" font-size="13" font-weight="600" fill="#cbd5e1">Binary Footprint (smaller is better)</text>
+    <rect x="36" y="92" width="12" height="20" rx="4" fill="#38bdf8"/>
+    <text x="58" y="107" font-size="12" font-weight="600" fill="#38bdf8">NoteZero Win64: 0.99 MB (989 KiB)</text>
+    <rect x="36" y="120" width="420" height="20" rx="4" fill="#475569"/>
+    <text x="466" y="135" font-size="12" fill="#94a3b8">Windows 11 Notepad MSIX: ~151 MB</text>
+
+    <!-- RAM -->
+    <text x="36" y="166" font-size="13" font-weight="600" fill="#cbd5e1">5 Open Files — Private Memory (smaller is better)</text>
+    <rect x="36" y="178" width="29" height="20" rx="4" fill="#34d399"/>
+    <text x="75" y="193" font-size="12" font-weight="600" fill="#34d399">NoteZero: 2.8 MB</text>
+    <rect x="520" y="178" width="380" height="20" rx="4" fill="#475569"/>
+    <text x="528" y="193" font-size="12" font-weight="600" fill="#f8fafc">Windows 11 Notepad: 40.5 MB (14.5× more)</text>
+  </g>
+</svg>
