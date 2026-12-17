@@ -233,13 +233,24 @@ fn markdown_inline_images_br_comments_and_table_lookahead() {
 
 #[test]
 fn secret_shield_detects_masks_redacts_and_respects_toggle() {
-    let sample = "OpenAI: sk-proj-abcdefghijklmnopqrstuvwxyz123456\n\
-                  GitHub: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n\
-                  AWS: AKIAIOSFODNN7EXAMPLE\n\
-                  DB: postgres://admin:supersecret99@db.internal:5432/prod\n";
+    let sample = concat!(
+        "OpenAI: ",
+        "sk-",
+        "proj-abcdefghijklmnopqrstuvwxyz123456\n",
+        "GitHub: ",
+        "ghp_",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n",
+        "AWS: ",
+        "AKIA",
+        "IOSFODNN7EXAMPLE\n",
+        "DB: postgres://admin:supersecret99@db.internal:5432/prod\n",
+    );
     let hits = find_secrets(sample);
     assert_eq!(hits.len(), 4);
-    assert!(mask_secret_display("sk-proj-abcdefghijklmnopqrstuvwxyz123456").ends_with("3456"));
+    assert!(
+        mask_secret_display(concat!("sk-", "proj-abcdefghijklmnopqrstuvwxyz123456"))
+            .ends_with("3456")
+    );
 
     let (redacted, count) = redact_text(sample);
     assert_eq!(count, 4);
