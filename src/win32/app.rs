@@ -24,9 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::design_tokens::LayoutMetrics;
-use notezero::core::encoding::{
-    compute_stats, convert_line_ending, Encoding, LineEnding, TextStats,
-};
+use notezero::core::encoding::{compute_stats, Encoding, LineEnding, TextStats};
 use notezero::core::file_watch::FileStamp;
 use notezero::core::reader::{DocFormat, Document, OutlineEntry};
 use notezero::core::settings::{ReaderMode, Settings};
@@ -36,7 +34,7 @@ use crate::win32::agent_ui::ClosedTab;
 use crate::win32::app_events::wnd_proc;
 use crate::win32::async_load::AsyncLoadManager;
 use crate::win32::command_bar::CommandBarState;
-use crate::win32::commands::{read_edit_text, utf16_offset_to_utf8_lf};
+use crate::win32::commands::read_edit_text_lf;
 use crate::win32::dialogs::{
     create_tooltip_window, load_settings, set_portable_mode, update_tooltip_text,
 };
@@ -323,8 +321,7 @@ impl AppState {
             );
             return;
         }
-        let raw = read_edit_text(self.editor);
-        let normalized_prefix = convert_line_ending(&raw, LineEnding::Lf);
+        let normalized_prefix = read_edit_text_lf(self.editor);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
         let (normalized, hydrated_prefix_len) =
@@ -343,7 +340,8 @@ impl AppState {
             }
             tab.reparse(parse_now);
         }
-        tab.cursor_byte = utf16_offset_to_utf8_lf(&raw, start_u16 as usize);
+        let (u16_pos, cur) = (start_u16 as usize, tab.cursor_byte);
+        tab.cursor_byte = resolve_caret_byte(&tab.text, u16_pos, line, col, true, cur);
         if changed {
             mark_content_edited(self);
         }

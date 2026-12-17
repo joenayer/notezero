@@ -3,16 +3,64 @@
 use std::ffi::{c_int, c_uint, CStr};
 
 use notezero::core::encoding::{Encoding, LineEnding};
-use notezero::core::settings::ReaderMode;
+use notezero::core::settings::{step_zoom, ReaderMode, ThemeMode};
 
 use crate::linux::gtk_ffi::{
-    cstr, GPointer, GtkTextIter, GDK_CONTROL_MASK, GDK_SHIFT_MASK, GTK_FILE_CHOOSER_ACTION_OPEN,
-    GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
+    cstr, GPointer, GtkTextIter, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK,
+    GTK_FILE_CHOOSER_ACTION_OPEN, GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
+    GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::LinuxApp;
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
+const GDK_KEY_TAB: c_uint = 0xff09;
+const GDK_KEY_ISO_LEFT_TAB: c_uint = 0xfe20;
+const GDK_KEY_PAGE_UP: c_uint = 0xff55;
+const GDK_KEY_PAGE_DOWN: c_uint = 0xff56;
+const GDK_KEY_RETURN: c_uint = 0xff0d;
+const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
 const GDK_KEY_F11: c_uint = 0xffc8;
+
+/// Cycles the Linux theme across Dark -> Light -> Paper and refreshes CSS + status.
+pub(crate) unsafe fn cycle_theme(app: &mut LinuxApp) {
+    app.theme = match app.theme {
+        ThemeMode::Dark => ThemeMode::Light,
+        ThemeMode::Light | ThemeMode::System => ThemeMode::Paper,
+        ThemeMode::Paper => ThemeMode::Dark,
+    };
+    app.apply_theme();
+}
+
+/// Switches to the next (`delta = 1`) or previous (`delta = -1`) tab with wrap-around.
+pub(crate) unsafe fn cycle_tab(app: &mut LinuxApp, delta: isize) {
+    let count = app.tabs.len();
+    if count <= 1 {
+        return;
+    }
+    let cur = app.active_index().unwrap_or(0) as isize;
+    let next = (cur + delta).rem_euclid(count as isize);
+    (app.gtk.gtk_notebook_set_current_page)(app.notebook, next as c_int);
+    app.refresh_reader_and_status(next as usize);
+}
+
+/// Toggles word wrap (`Alt+Z`) across all open source views.
+pub(crate) unsafe fn toggle_word_wrap(app: &mut LinuxApp) {
+    app.word_wrap = !app.word_wrap;
+    let mode = if app.word_wrap {
+        GTK_WRAP_WORD
+    } else {
+        GTK_WRAP_NONE
+    };
+    for t in &app.tabs {
+        (app.gtk.gtk_text_view_set_wrap_mode)(t.src_view, mode);
+    }
+    let msg = cstr(if app.word_wrap {
+        "Word Wrap: ON"
+    } else {
+        "Word Wrap: OFF"
+    });
+    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+}
 
 /// Shows a non-variadic Save / Discard / Cancel dialog for unsaved changes.
 pub(crate) unsafe fn prompt_unsaved_changes(app: &LinuxApp, message: &str) -> c_int {
@@ -100,6 +148,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     (app.gtk.gdk_event_get_state)(ev, &mut state);
     let ctrl = (state & GDK_CONTROL_MASK) != 0;
     let shift = (state & GDK_SHIFT_MASK) != 0;
+    let alt = (state & GDK_MOD1_MASK) != 0;
 
     if keyval == GDK_KEY_ESCAPE && app.find_visible {
         app.find_visible = false;
@@ -107,6 +156,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         if let Some(idx) = app.active_index() {
             (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
         }
+        return 1;
+    }
+    if app.find_visible && shift && (keyval == GDK_KEY_RETURN || keyval == GDK_KEY_KP_ENTER) {
+        find_in_active(app, false);
         return 1;
     }
     if keyval == GDK_KEY_F11 {
@@ -118,11 +171,52 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         app.apply_mode_to_all_tabs();
         return 1;
     }
+    if alt && !ctrl {
+        if char::from_u32(keyval).map(|c| c.to_ascii_lowercase()) == Some('z') {
+            toggle_word_wrap(app);
+            return 1;
+        }
+        return 0;
+    }
     if !ctrl {
         return 0;
     }
+    if keyval == GDK_KEY_TAB || keyval == GDK_KEY_ISO_LEFT_TAB {
+        cycle_tab(
+            app,
+            if shift || keyval == GDK_KEY_ISO_LEFT_TAB {
+                -1
+            } else {
+                1
+            },
+        );
+        return 1;
+    }
+    if keyval == GDK_KEY_PAGE_DOWN {
+        cycle_tab(app, 1);
+        return 1;
+    }
+    if keyval == GDK_KEY_PAGE_UP {
+        cycle_tab(app, -1);
+        return 1;
+    }
     let ch = char::from_u32(keyval).map(|c| c.to_ascii_lowercase());
     match ch {
+        Some('=') | Some('+') => {
+            app.zoom_pct = step_zoom(app.zoom_pct, 10);
+            app.apply_theme();
+            1
+        }
+        Some('-') | Some('_') => {
+            app.zoom_pct = step_zoom(app.zoom_pct, -10);
+            app.apply_theme();
+            1
+        }
+        Some('0') => {
+            app.zoom_pct = 100;
+            app.apply_theme();
+            1
+        }
         Some('s') => {
             app.save_active(shift);
             1
@@ -172,8 +266,9 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     }
 }
 
-/// Finds, selects, and scrolls to the next match in the active tab's source view.
-pub(crate) unsafe fn find_next_in_active(app: &mut LinuxApp) {
+/// Finds, selects, and scrolls to the next (`forward = true`) or previous (`forward = false`)
+/// match in the active tab's source view.
+pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     let raw = (app.gtk.gtk_entry_get_text)(app.find_entry);
     if raw.is_null() {
         return;
@@ -199,10 +294,17 @@ pub(crate) unsafe fn find_next_in_active(app: &mut LinuxApp) {
         (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
         return;
     }
-    let next_pos = matches
-        .iter()
-        .position(|&off| off > app.last_find_char_offset)
-        .unwrap_or(0);
+    let next_pos = if forward {
+        matches
+            .iter()
+            .position(|&off| off > app.last_find_char_offset)
+            .unwrap_or(0)
+    } else {
+        matches
+            .iter()
+            .rposition(|&off| off < app.last_find_char_offset)
+            .unwrap_or(matches.len() - 1)
+    };
     let char_start = matches[next_pos];
     let char_end = char_start + query.chars().count();
     app.last_find_char_offset = char_start;

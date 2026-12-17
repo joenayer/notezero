@@ -303,6 +303,9 @@ impl AppState {
                 encoding: self.tabs[idx].encoding,
                 line_ending: self.tabs[idx].line_ending,
                 follow_tail: self.tabs[idx].follow_tail,
+                dirty: self.tabs[idx].dirty,
+                cursor_byte: self.tabs[idx].cursor_byte,
+                reader_scroll_y: self.tabs[idx].reader.scroll_y,
             };
             self.closed_tabs.push(snap);
             if self.closed_tabs.len() > 16 {
@@ -326,16 +329,25 @@ impl AppState {
     }
 }
 
-pub(crate) fn read_edit_text(hwnd: HWND) -> String {
+/// Reads the Win32 EDIT buffer and normalizes CRLF -> LF in a single UTF-16 pass
+/// (avoiding a second full-buffer allocation via `convert_line_ending`).
+pub(crate) fn read_edit_text_lf(hwnd: HWND) -> String {
     let len = unsafe { GetWindowTextLengthW(hwnd) };
     if len <= 0 {
         return String::new();
     }
     let mut buf = vec![0u16; (len + 1) as usize];
-    unsafe {
-        GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    let used = (copied.max(0) as usize).min(buf.len());
+    let slice = &buf[..used];
+    let mut out = String::with_capacity(used);
+    for decoded in char::decode_utf16(slice.iter().copied()) {
+        let ch = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+        if ch != '\r' && ch != '\0' {
+            out.push(ch);
+        }
     }
-    from_wide(&buf)
+    out
 }
 
 pub(crate) fn utf16_offset_to_utf8_lf(crlf_text: &str, u16_pos: usize) -> usize {

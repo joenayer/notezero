@@ -249,3 +249,61 @@ fn indented_fences_unclosed_math_crlf_and_gfm_tables_match_full_parse() {
         "multi-line link definition must resolve"
     );
 }
+
+#[test]
+fn markdown_footnotes_and_nested_html_lists_equivalence() {
+    use notezero::core::reader_html::{export_html, format_cf_html};
+
+    let md = concat!(
+        "# Spec[^1]\n\n",
+        "1. First item\n",
+        "   - Nested bullet\n",
+        "2. Second item\n\n",
+        "[^1]: Footnote with **bold** and `code`.\n",
+        "  Continued line.\n",
+    );
+    let mut cache = IncrementalReaderCache::new();
+    let inc = cache.parse_document(md, Some("spec.md"));
+    let full = parse_document(md, Some("spec.md"));
+    assert_eq!(
+        inc, full,
+        "incremental cache must match full parse on footnotes"
+    );
+
+    // Inline [^1] becomes a safe #fn-1 link span.
+    let has_fn_ref = full.blocks.iter().any(|b| match b {
+        DocBlock::Heading { spans, .. } => spans.iter().any(|s| {
+            s.text == "[1]" && s.style.link.as_deref() == Some("#fn-1") && s.style.link_safe
+        }),
+        _ => false,
+    });
+    assert!(has_fn_ref, "expected parsed [^1] footnote reference span");
+
+    // Footnote definition rendered at bottom after a ThematicBreak.
+    assert!(
+        full.blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::ThematicBreak)),
+        "expected ThematicBreak before footnotes section"
+    );
+
+    // HTML export & Rich HTML must emit proper <ol> and nested <ul> tags (not flat <ul>).
+    let html = export_html(&full, "Spec", false);
+    assert!(
+        html.contains("<ol>"),
+        "HTML export must emit <ol> for ordered lists"
+    );
+    assert!(html.contains("</ol>"), "HTML export must close </ol>");
+    assert!(html.contains("<ul>"), "HTML export must emit nested <ul>");
+    assert!(
+        html.contains("Continued line."),
+        "Footnote continuation line must be preserved"
+    );
+
+    let rich = format_cf_html(&full, false);
+    assert!(
+        rich.contains("<ol "),
+        "Rich HTML must emit <ol> for ordered lists"
+    );
+    assert!(rich.contains("</ol>"), "Rich HTML must close </ol>");
+}

@@ -59,11 +59,13 @@ struct LinuxApp {
     find_visible: bool,
     force_encoding: Option<Encoding>,
     last_find_char_offset: usize,
+    zoom_pct: i32,
+    word_wrap: bool,
 }
 
 impl LinuxApp {
     unsafe fn apply_theme(&mut self) {
-        let css = reader_tags::build_css(self.theme);
+        let css = reader_tags::build_css(self.theme, self.zoom_pct);
         (self.gtk.gtk_css_provider_load_from_data)(
             self.css_provider,
             css.as_ptr().cast(),
@@ -72,7 +74,8 @@ impl LinuxApp {
         );
         let lbl = match self.theme {
             ThemeMode::Dark => cstr("Light"),
-            _ => cstr("Dark"),
+            ThemeMode::Light | ThemeMode::System => cstr("Paper"),
+            ThemeMode::Paper => cstr("Dark"),
         };
         (self.gtk.gtk_button_set_label)(self.theme_btn, lbl.as_ptr());
     }
@@ -347,12 +350,7 @@ unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.theme = match app.theme {
-        ThemeMode::Dark => ThemeMode::Light,
-        _ => ThemeMode::Dark,
-    };
-    app.apply_theme();
+    actions::cycle_theme(&mut *(data as *mut LinuxApp));
 }
 
 unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
@@ -365,7 +363,7 @@ unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {
-    actions::find_next_in_active(&mut *(data as *mut LinuxApp));
+    actions::find_in_active(&mut *(data as *mut LinuxApp), true);
 }
 
 unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
@@ -521,6 +519,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             find_visible: false,
             force_encoding: args.force_encoding,
             last_find_char_offset: 0,
+            zoom_pct: 100,
+            word_wrap: true,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 

@@ -7,7 +7,8 @@ use crate::core::reader_md_inline::{normalize_ref_label, parse_inlines};
 const MAX_QUOTE_DEPTH: u8 = 32;
 pub(crate) use crate::core::reader_md_tables::extract_frontmatter;
 use crate::core::reader_md_tables::{
-    maybe_convert_alert, parse_table_delimiter, split_table_cells, unescape_url,
+    append_footnote_blocks, extract_footnotes, maybe_convert_alert, parse_table_delimiter,
+    split_table_cells, unescape_url,
 };
 
 /// Parses CommonMark + GFM Markdown (with YAML frontmatter and GFM Callout Alerts).
@@ -22,8 +23,10 @@ pub fn parse_markdown(text: &str) -> Document {
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect();
-    let defs = collect_link_defs(&lines);
-    let mut body_blocks = parse_blocks(&lines, line_bias, &defs, 0);
+    let (content_lines, footnotes) = extract_footnotes(&lines);
+    let defs = collect_link_defs(&content_lines);
+    let mut body_blocks = parse_blocks(&content_lines, line_bias, &defs, 0);
+    append_footnote_blocks(&footnotes, &defs, &mut body_blocks);
     blocks.append(&mut body_blocks);
     Document {
         format: DocFormat::Markdown,

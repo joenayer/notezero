@@ -522,9 +522,12 @@ fn cf_html_preserves_badge_log_diff_inline_code_and_nested_ordered_lists() {
     let md_cf = format_cf_html_with_palette(&md_doc, &palette);
     assert!(md_cf.contains(&format!("background:{code_bg};")));
     assert!(md_cf.contains("<code style=\"font-family:'Cascadia Mono',Consolas,monospace;"));
-    assert!(md_cf.contains("1. First step"));
-    assert!(md_cf.contains("margin-left:20px;"));
-    assert!(md_cf.contains("2. Second step"));
+    assert!(md_cf.contains("<ol "));
+    assert!(md_cf.contains("<li>First step</li>"));
+    assert!(md_cf.contains("<ul "));
+    assert!(md_cf.contains("<li>Nested bullet</li>"));
+    assert!(md_cf.contains("<li>Second step</li>"));
+    assert!(md_cf.contains("</ol>"));
 }
 
 #[test]
