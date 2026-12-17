@@ -16,6 +16,7 @@ pub mod dialogs;
 pub mod file_watch;
 pub mod find_bar;
 pub mod find_in_files_dialog;
+pub mod find_in_files_worker;
 pub mod fluent_controls;
 pub mod fluent_draw;
 pub mod focus_ui;

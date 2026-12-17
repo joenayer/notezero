@@ -724,6 +724,7 @@ def main() -> int:
     check_p3_zero_crate_core_and_incremental_reader(errors)
     check_v080_audit_hardening_invariants(errors)
     check_v082_perf_reader_linux_craft(errors)
+    check_v083_async_fif_linux_replace_session(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -733,7 +734,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (32/32): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (33/33): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -939,6 +940,42 @@ def check_v082_perf_reader_linux_craft(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 32: {rel} must contain {token!r}")
+
+
+def check_v083_async_fif_linux_replace_session(errors: list[str]) -> None:
+    """Rule 33: Lock in v0.8.3 non-blocking Win32 Find-in-Files worker, Linux GTK 3
+    Find+Replace bar (Ctrl+H), and NZS1 binary session persistence & restore parity."""
+    required_tokens = [
+        ("src/core/find_in_files.rs", "search_directory_cancellable"),
+        ("src/core/find_in_files.rs", "pub cancelled: bool"),
+        ("src/win32/find_in_files_worker.rs", "WM_APP_FIF_DONE"),
+        ("src/win32/find_in_files_worker.rs", "spawn_fif_search"),
+        ("src/win32/find_in_files_worker.rs", "drain_stale_fif_messages"),
+        ("src/win32/find_in_files_dialog.rs", "WM_APP_FIF_DONE"),
+        ("src/win32/find_in_files_dialog.rs", "drain_stale_fif_messages"),
+        ("src/linux/session_io.rs", "serialize_session"),
+        ("src/linux/session_io.rs", "deserialize_session"),
+        ("src/linux/session_io.rs", "save_session_journal"),
+        ("src/linux/session_io.rs", "restore_session_tabs"),
+        ("src/linux/actions.rs", "build_find_bar"),
+        ("src/linux/actions.rs", "replace_next_in_active"),
+        ("src/linux/actions.rs", "replace_all_in_active"),
+        ("src/linux/actions.rs", "save_session_journal"),
+        ("src/linux/mod.rs", "mod session_io;"),
+        ("src/linux/mod.rs", "restore_session_tabs"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 33: {rel} must contain {token!r}")
+
+    fif_dlg = ROOT / "src" / "win32" / "find_in_files_dialog.rs"
+    if fif_dlg.is_file():
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(fif_dlg.read_text(encoding="utf-8")))
+        if "search_directory(" in cleaned:
+            errors.append(
+                "Rule 33: src/win32/find_in_files_dialog.rs must not call synchronous search_directory() on the UI thread"
+            )
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 mod actions;
 mod gtk_ffi;
 mod reader_tags;
+mod session_io;
 mod single_instance;
 
 use std::ffi::{c_int, CStr};
@@ -17,10 +18,9 @@ use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
 
 use gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_OPEN,
-    GTK_FILE_CHOOSER_ACTION_SAVE, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL,
-    GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
-    GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
+    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE,
+    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL,
+    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
 };
 use single_instance::{try_forward_to_existing, IpcServer};
 
@@ -48,6 +48,8 @@ struct LinuxApp {
     status_label: GtkWidget,
     find_box: GtkWidget,
     find_entry: GtkWidget,
+    replace_row: GtkWidget,
+    replace_entry: GtkWidget,
     mode_btn: GtkWidget,
     theme_btn: GtkWidget,
     css_provider: GPointer,
@@ -57,6 +59,8 @@ struct LinuxApp {
     ipc: Option<IpcServer>,
     suppress_change: bool,
     find_visible: bool,
+    replace_visible: bool,
+    benchmark_exit: bool,
     force_encoding: Option<Encoding>,
     last_find_char_offset: usize,
     zoom_pct: i32,
@@ -320,52 +324,6 @@ unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
     ((&*(data as *const LinuxApp)).gtk.gtk_main_quit)();
 }
 
-unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {
-    (&mut *(data as *mut LinuxApp)).add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
-}
-
-unsafe extern "C" fn on_close_tab(_w: GPointer, data: GPointer) {
-    actions::close_active_tab(&mut *(data as *mut LinuxApp));
-}
-
-unsafe extern "C" fn on_open(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    if let Some(p) = app.choose_file(GTK_FILE_CHOOSER_ACTION_OPEN, "Open File") {
-        app.open_path(&p);
-    }
-}
-
-unsafe extern "C" fn on_save(_w: GPointer, data: GPointer) {
-    (&mut *(data as *mut LinuxApp)).save_active(false);
-}
-
-unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.mode = match app.mode {
-        ReaderMode::Split => ReaderMode::Source,
-        ReaderMode::Source => ReaderMode::Reader,
-        ReaderMode::Reader => ReaderMode::Split,
-    };
-    app.apply_mode_to_all_tabs();
-}
-
-unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
-    actions::cycle_theme(&mut *(data as *mut LinuxApp));
-}
-
-unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.find_visible = !app.find_visible;
-    (app.gtk.gtk_widget_set_visible)(app.find_box, i32::from(app.find_visible));
-    if app.find_visible {
-        (app.gtk.gtk_widget_grab_focus)(app.find_entry);
-    }
-}
-
-unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {
-    actions::find_in_active(&mut *(data as *mut LinuxApp), true);
-}
-
 unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     if app.suppress_change {
@@ -467,14 +425,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         let root_box = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 0);
         (gtk.gtk_container_add)(window, root_box);
 
-        let find_box = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
-        let find_entry = (gtk.gtk_entry_new)();
-        (gtk.gtk_entry_set_placeholder_text)(
-            find_entry,
-            cstr("Find in document (Enter)…").as_ptr(),
-        );
-        (gtk.gtk_box_pack_start)(find_box, find_entry, 1, 1, 8);
-        (gtk.gtk_box_pack_start)(root_box, find_box, 0, 0, 4);
+        let fb = actions::build_find_bar(&gtk, root_box);
 
         let notebook = (gtk.gtk_notebook_new)();
         (gtk.gtk_notebook_set_scrollable)(notebook, 1);
@@ -506,8 +457,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             header,
             notebook,
             status_label,
-            find_box,
-            find_entry,
+            find_box: fb.find_box,
+            find_entry: fb.find_entry,
+            replace_row: fb.replace_row,
+            replace_entry: fb.replace_entry,
             mode_btn,
             theme_btn,
             css_provider,
@@ -517,6 +470,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             ipc,
             suppress_change: false,
             find_visible: false,
+            replace_visible: false,
+            benchmark_exit: args.benchmark_exit,
             force_encoding: args.force_encoding,
             last_find_char_offset: 0,
             zoom_pct: 100,
@@ -547,19 +502,50 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             >(actions::on_key_press),
             app_ptr,
         );
-        app.gtk.connect(btn_new, "clicked", cb(on_new_tab), app_ptr);
         app.gtk
-            .connect(btn_close, "clicked", cb(on_close_tab), app_ptr);
-        app.gtk.connect(btn_open, "clicked", cb(on_open), app_ptr);
-        app.gtk.connect(btn_save, "clicked", cb(on_save), app_ptr);
+            .connect(btn_new, "clicked", cb(actions::on_new_tab), app_ptr);
         app.gtk
-            .connect(btn_find, "clicked", cb(on_toggle_find), app_ptr);
+            .connect(btn_close, "clicked", cb(actions::on_close_tab), app_ptr);
         app.gtk
-            .connect(find_entry, "activate", cb(on_find_activate), app_ptr);
+            .connect(btn_open, "clicked", cb(actions::on_open), app_ptr);
         app.gtk
-            .connect(mode_btn, "clicked", cb(on_toggle_mode), app_ptr);
+            .connect(btn_save, "clicked", cb(actions::on_save), app_ptr);
         app.gtk
-            .connect(theme_btn, "clicked", cb(on_toggle_theme), app_ptr);
+            .connect(btn_find, "clicked", cb(actions::on_toggle_find), app_ptr);
+        app.gtk.connect(
+            fb.find_entry,
+            "activate",
+            cb(actions::on_find_activate),
+            app_ptr,
+        );
+        app.gtk.connect(
+            fb.find_next_btn,
+            "clicked",
+            cb(actions::on_find_activate),
+            app_ptr,
+        );
+        app.gtk.connect(
+            fb.replace_entry,
+            "activate",
+            cb(actions::on_replace_next),
+            app_ptr,
+        );
+        app.gtk.connect(
+            fb.replace_btn,
+            "clicked",
+            cb(actions::on_replace_next),
+            app_ptr,
+        );
+        app.gtk.connect(
+            fb.replace_all_btn,
+            "clicked",
+            cb(actions::on_replace_all),
+            app_ptr,
+        );
+        app.gtk
+            .connect(mode_btn, "clicked", cb(actions::on_toggle_mode), app_ptr);
+        app.gtk
+            .connect(theme_btn, "clicked", cb(actions::on_toggle_theme), app_ptr);
         app.gtk.connect(
             notebook,
             "switch-page",
@@ -570,7 +556,9 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         );
 
         if args.files.is_empty() {
-            app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+            if !session_io::restore_session_tabs(&mut app) {
+                app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+            }
         } else {
             for f in &args.files {
                 app.open_path(f);
@@ -581,7 +569,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
 
         (app.gtk.gtk_widget_show_all)(window);
-        (app.gtk.gtk_widget_set_visible)(find_box, 0);
+        (app.gtk.gtk_widget_set_visible)(fb.replace_row, 0);
+        (app.gtk.gtk_widget_set_visible)(fb.find_box, 0);
 
         if app.ipc.is_some() {
             (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);

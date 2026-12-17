@@ -5,7 +5,8 @@
 //! click/Enter-to-open `file:line:col` directly in a NoteZero tab.
 
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -13,30 +14,32 @@ use windows_sys::Win32::Graphics::Gdi::{
     UpdateWindow, HBRUSH, HDC, PAINTSTRUCT,
 };
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
-const BM_GETCHECK: u32 = 0x00F0;
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
-    RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowTextW,
-    ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW,
-    CS_VREDRAW, ES_AUTOHSCROLL, GWLP_USERDATA, HMENU, IDC_ARROW, LBN_DBLCLK, LBS_NOTIFY,
-    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    GetWindowLongPtrW, GetWindowRect, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL,
+    GWLP_USERDATA, HMENU, LBN_DBLCLK, LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, MSG, SW_SHOW,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use notezero::core::design_tokens::scale_dp;
-use notezero::core::find_in_files::{search_directory, FileMatch, FindInFilesOptions};
+use notezero::core::find_in_files::{FileMatch, FindInFilesOptions};
 use notezero::core::search::SearchMode;
 
 use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::find_in_files_worker::{
+    drain_stale_fif_messages, format_fif_status, is_ctrl_checked, populate_fif_listbox,
+    read_ctrl_text, register_fif_window_class, set_ctrl_text, spawn_fif_search, FifWorkerResult,
+    WM_APP_FIF_DONE,
+};
 use crate::win32::theme::{apply_control_theme, apply_dark_titlebar, Palette};
-use crate::win32::{from_wide, to_wide};
+use crate::win32::to_wide;
 
 const IDC_FIF_QUERY: usize = 6401;
 const IDC_FIF_DIR: usize = 6402;
@@ -64,86 +67,93 @@ struct FifDlgState {
     word_hwnd: HWND,
     regex_hwnd: HWND,
     extended_hwnd: HWND,
+    search_btn_hwnd: HWND,
     summary_hwnd: HWND,
     list_hwnd: HWND,
     palette: Palette,
     bg_brush: HBRUSH,
     surface_brush: HBRUSH,
-    open_buffers: Vec<(PathBuf, String)>,
+    open_buffers: Arc<[(PathBuf, String)]>,
     results: Vec<FileMatch>,
     chosen: Option<FileMatch>,
+    generation: u64,
+    active_cancel: Option<Arc<AtomicBool>>,
     closed: bool,
 }
 
 impl FifDlgState {
-    fn read_edit(hwnd: HWND) -> String {
-        unsafe {
-            let len = GetWindowTextLengthW(hwnd).max(0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            if len > 0 {
-                GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-            }
-            from_wide(&buf)
+    fn cancel_active_search(&mut self, status: Option<&str>) {
+        if let Some(flag) = self.active_cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.generation = self.generation.wrapping_add(1);
+        set_ctrl_text(self.search_btn_hwnd, "Search");
+        if let Some(msg) = status {
+            set_ctrl_text(self.summary_hwnd, msg);
         }
     }
 
-    fn is_checked(hwnd: HWND) -> bool {
-        unsafe { SendMessageW(hwnd, BM_GETCHECK, 0, 0) != 0 }
+    fn on_search_button(&mut self) {
+        if self.active_cancel.is_some() {
+            self.cancel_active_search(Some("Search cancelled."));
+        } else {
+            self.start_search();
+        }
     }
 
-    fn run_search(&mut self) {
-        let query = Self::read_edit(self.query_hwnd);
-        let dir = Self::read_edit(self.dir_hwnd);
-        let include = Self::read_edit(self.include_hwnd);
-        let exclude = Self::read_edit(self.exclude_hwnd);
-
+    fn start_search(&mut self) {
+        self.cancel_active_search(None);
+        let query = read_ctrl_text(self.query_hwnd);
+        if query.is_empty() {
+            self.results.clear();
+            unsafe {
+                SendMessageW(self.list_hwnd, LB_RESETCONTENT, 0, 0);
+            }
+            set_ctrl_text(self.summary_hwnd, "Enter a search term and press Search.");
+            return;
+        }
+        let dir = read_ctrl_text(self.dir_hwnd);
         let mut opts = FindInFilesOptions::new(PathBuf::from(dir.trim()), &query);
-        opts.include_globs = include;
-        opts.exclude_globs = exclude;
-        opts.search_opts.case_sensitive = Self::is_checked(self.case_hwnd);
-        opts.search_opts.whole_word = Self::is_checked(self.word_hwnd);
-        opts.mode = if Self::is_checked(self.regex_hwnd) {
+        opts.include_globs = read_ctrl_text(self.include_hwnd);
+        opts.exclude_globs = read_ctrl_text(self.exclude_hwnd);
+        opts.search_opts.case_sensitive = is_ctrl_checked(self.case_hwnd);
+        opts.search_opts.whole_word = is_ctrl_checked(self.word_hwnd);
+        opts.mode = if is_ctrl_checked(self.regex_hwnd) {
             SearchMode::Regex
-        } else if Self::is_checked(self.extended_hwnd) {
+        } else if is_ctrl_checked(self.extended_hwnd) {
             SearchMode::Extended
         } else {
             SearchMode::Normal
         };
 
-        let summary = search_directory(&opts, &self.open_buffers);
-        self.results = summary.matches;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_cancel = Some(Arc::clone(&cancel));
+        set_ctrl_text(self.search_btn_hwnd, "Cancel");
+        set_ctrl_text(
+            self.summary_hwnd,
+            "Searching… (click Cancel or Esc to stop)",
+        );
+        spawn_fif_search(
+            self.hwnd,
+            self.generation,
+            opts,
+            Arc::clone(&self.open_buffers),
+            cancel,
+        );
+    }
 
-        unsafe {
-            SendMessageW(self.list_hwnd, LB_RESETCONTENT, 0, 0);
-            for m in &self.results {
-                let row = format!(
-                    "{}:{}:{}  {}",
-                    m.rel_path,
-                    m.line_1based,
-                    m.col_1based,
-                    m.line_text.trim()
-                );
-                let w = to_wide(&row);
-                SendMessageW(self.list_hwnd, LB_ADDSTRING, 0, w.as_ptr() as LPARAM);
-            }
-            if !self.results.is_empty() {
-                SendMessageW(self.list_hwnd, LB_SETCURSEL, 0, 0);
-            }
-            let status = if query.is_empty() {
-                "Enter a search term and press Search.".to_owned()
-            } else {
-                format!(
-                    "{} matches in {} files ({} searched, {} binary skipped{})",
-                    self.results.len(),
-                    summary.files_matched,
-                    summary.files_searched,
-                    summary.files_skipped_binary,
-                    if summary.truncated { ", truncated" } else { "" }
-                )
-            };
-            let w_status = to_wide(&status);
-            SetWindowTextW(self.summary_hwnd, w_status.as_ptr());
+    fn finish_search(&mut self, res: FifWorkerResult) {
+        if self.closed || res.generation != self.generation || res.summary.cancelled {
+            return;
         }
+        self.active_cancel = None;
+        set_ctrl_text(self.search_btn_hwnd, "Search");
+        let status = format_fif_status(&res.summary);
+        self.results = res.summary.matches;
+        unsafe {
+            populate_fif_listbox(self.list_hwnd, &self.results);
+        }
+        set_ctrl_text(self.summary_hwnd, &status);
     }
 
     fn accept_selected(&mut self) {
@@ -186,24 +196,8 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     let dpi = app.window_dpi();
     let cls = to_wide("NoteZeroFindInFiles");
 
-    REGISTER_FIF_CLASS.call_once(|| {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(fif_wnd_proc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: std::ptr::null_mut(),
-            hCursor: unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) },
-            hbrBackground: std::ptr::null_mut(),
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: cls.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        };
-        unsafe {
-            RegisterClassExW(&wc);
-        }
+    REGISTER_FIF_CLASS.call_once(|| unsafe {
+        register_fif_window_class(hinst, &cls, Some(fif_wnd_proc));
     });
 
     let cw = scale_dp(680, dpi);
@@ -242,14 +236,17 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         word_hwnd: std::ptr::null_mut(),
         regex_hwnd: std::ptr::null_mut(),
         extended_hwnd: std::ptr::null_mut(),
+        search_btn_hwnd: std::ptr::null_mut(),
         summary_hwnd: std::ptr::null_mut(),
         list_hwnd: std::ptr::null_mut(),
         palette: app.palette,
         bg_brush: unsafe { CreateSolidBrush(app.palette.window_bg) },
         surface_brush: unsafe { CreateSolidBrush(app.palette.surface_bg) },
-        open_buffers,
+        open_buffers: Arc::from(open_buffers),
         results: Vec::new(),
         chosen: None,
+        generation: 0,
+        active_cancel: None,
         closed: false,
     });
 
@@ -408,7 +405,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         IDC_FIF_EXTENDED,
     );
     let btn_w = scale_dp(96, dpi);
-    make_ctrl(
+    dlg.search_btn_hwnd = make_ctrl(
         "BUTTON",
         "Search",
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
@@ -487,7 +484,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
                     if msg.hwnd == (*dlg_ptr).list_hwnd {
                         (*dlg_ptr).accept_selected();
                     } else {
-                        (*dlg_ptr).run_search();
+                        (*dlg_ptr).start_search();
                     }
                     continue;
                 }
@@ -496,6 +493,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
             DispatchMessageW(&msg);
         }
 
+        drain_stale_fif_messages();
         EnableWindow(owner, 1);
         SetForegroundWindow(owner);
         let final_dlg = Box::from_raw(dlg_ptr);
@@ -523,6 +521,10 @@ unsafe extern "system" fn fif_wnd_proc(
 ) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FifDlgState;
     if ptr.is_null() {
+        if msg == WM_APP_FIF_DONE && lparam != 0 {
+            drop(Box::from_raw(lparam as *mut FifWorkerResult));
+            return 0;
+        }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
     let state = &mut *ptr;
@@ -553,7 +555,7 @@ unsafe extern "system" fn fif_wnd_proc(
             let id = wparam & 0xFFFF;
             let notify = ((wparam >> 16) & 0xFFFF) as u16;
             match id {
-                IDC_FIF_SEARCH => state.run_search(),
+                IDC_FIF_SEARCH => state.on_search_button(),
                 IDC_FIF_OPEN => state.accept_selected(),
                 IDC_FIF_CLOSE => {
                     DestroyWindow(hwnd);
@@ -565,12 +567,21 @@ unsafe extern "system" fn fif_wnd_proc(
             }
             0
         }
+        WM_APP_FIF_DONE => {
+            if lparam != 0 {
+                let res = Box::from_raw(lparam as *mut FifWorkerResult);
+                state.finish_search(*res);
+            }
+            0
+        }
         WM_CLOSE => {
             DestroyWindow(hwnd);
             0
         }
         WM_DESTROY => {
+            state.cancel_active_search(None);
             state.closed = true;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
