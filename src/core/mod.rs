@@ -35,6 +35,7 @@ pub mod reader_structured;
 pub mod reader_xml;
 pub mod regex;
 pub mod search;
+pub mod search_badge;
 pub mod security;
 pub mod session;
 pub mod settings;

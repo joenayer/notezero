@@ -316,6 +316,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             close_active_tab(app);
             1
         }
+        Some('f') if shift => {
+            crate::linux::find_in_files_dialog::open_dialog(app);
+            1
+        }
         Some('f') => {
             app.find_visible = true;
             app.replace_visible = false;

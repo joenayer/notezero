@@ -1,6 +1,7 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
 
 mod actions;
+mod find_in_files_dialog;
 mod gtk_ffi;
 mod reader_tags;
 mod session_io;
@@ -65,6 +66,7 @@ struct LinuxApp {
     last_find_char_offset: usize,
     zoom_pct: i32,
     word_wrap: bool,
+    pub(crate) find_files_state: GPointer,
 }
 
 impl LinuxApp {
@@ -476,6 +478,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             last_find_char_offset: 0,
             zoom_pct: 100,
             word_wrap: true,
+            find_files_state: std::ptr::null_mut(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 

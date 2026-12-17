@@ -18,6 +18,7 @@ pub const GTK_WRAP_WORD: c_int = 2;
 pub const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: c_uint = 600;
 pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
 pub const GTK_FILE_CHOOSER_ACTION_SAVE: c_int = 1;
+pub const GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER: c_int = 2;
 pub const GTK_RESPONSE_ACCEPT: c_int = -3;
 pub const GTK_RESPONSE_CANCEL: c_int = -6;
 pub const GTK_RESPONSE_YES: c_int = -8;
@@ -62,6 +63,8 @@ pub struct GtkLib {
     pub gtk_window_set_default_size: unsafe extern "C" fn(GtkWidget, c_int, c_int),
     pub gtk_window_set_titlebar: unsafe extern "C" fn(GtkWidget, GtkWidget),
     pub gtk_window_present: unsafe extern "C" fn(GtkWidget),
+    pub gtk_window_set_transient_for: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_window_set_destroy_with_parent: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_header_bar_new: unsafe extern "C" fn() -> GtkWidget,
     pub gtk_header_bar_set_title: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_header_bar_set_subtitle: unsafe extern "C" fn(GtkWidget, *const c_char),
@@ -72,6 +75,8 @@ pub struct GtkLib {
     pub gtk_box_pack_start: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int, c_uint),
     pub gtk_box_pack_end: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int, c_int, c_uint),
     pub gtk_container_add: unsafe extern "C" fn(GtkWidget, GtkWidget),
+    pub gtk_container_foreach:
+        unsafe extern "C" fn(GtkWidget, unsafe extern "C" fn(GtkWidget, GPointer), GPointer),
     pub gtk_widget_show_all: unsafe extern "C" fn(GtkWidget),
     pub gtk_widget_set_visible: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_widget_destroy: unsafe extern "C" fn(GtkWidget),
@@ -80,6 +85,12 @@ pub struct GtkLib {
     pub gtk_widget_grab_focus: unsafe extern "C" fn(GtkWidget),
     pub gtk_button_new_with_label: unsafe extern "C" fn(*const c_char) -> GtkWidget,
     pub gtk_button_set_label: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_check_button_new_with_label: unsafe extern "C" fn(*const c_char) -> GtkWidget,
+    pub gtk_toggle_button_get_active: unsafe extern "C" fn(GtkWidget) -> c_int,
+    pub gtk_list_box_new: unsafe extern "C" fn() -> GtkWidget,
+    pub gtk_list_box_insert: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int),
+    pub gtk_list_box_get_selected_row: unsafe extern "C" fn(GtkWidget) -> GtkWidget,
+    pub gtk_list_box_row_get_index: unsafe extern "C" fn(GtkWidget) -> c_int,
     pub gtk_notebook_new: unsafe extern "C" fn() -> GtkWidget,
     pub gtk_notebook_append_page: unsafe extern "C" fn(GtkWidget, GtkWidget, GtkWidget) -> c_int,
     pub gtk_notebook_get_current_page: unsafe extern "C" fn(GtkWidget) -> c_int,
@@ -141,6 +152,7 @@ pub struct GtkLib {
     pub gtk_label_set_xalign: unsafe extern "C" fn(GtkWidget, f32),
     pub gtk_entry_new: unsafe extern "C" fn() -> GtkWidget,
     pub gtk_entry_get_text: unsafe extern "C" fn(GtkWidget) -> *const c_char,
+    pub gtk_entry_set_text: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_entry_set_placeholder_text: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_file_chooser_dialog_new: unsafe extern "C" fn(
         *const c_char,
@@ -170,6 +182,7 @@ pub struct GtkLib {
     pub g_free: unsafe extern "C" fn(GPointer),
     pub g_timeout_add:
         unsafe extern "C" fn(c_uint, unsafe extern "C" fn(GPointer) -> c_int, GPointer) -> c_uint,
+    pub g_source_remove: unsafe extern "C" fn(c_uint) -> c_int,
 }
 
 impl GtkLib {
@@ -193,6 +206,13 @@ impl GtkLib {
                     .ok_or("gtk_window_set_titlebar")?,
                 gtk_window_present: load_sym(handle, b"gtk_window_present\0")
                     .ok_or("gtk_window_present")?,
+                gtk_window_set_transient_for: load_sym(handle, b"gtk_window_set_transient_for\0")
+                    .ok_or("gtk_window_set_transient_for")?,
+                gtk_window_set_destroy_with_parent: load_sym(
+                    handle,
+                    b"gtk_window_set_destroy_with_parent\0",
+                )
+                .ok_or("gtk_window_set_destroy_with_parent")?,
                 gtk_header_bar_new: load_sym(handle, b"gtk_header_bar_new\0")
                     .ok_or("gtk_header_bar_new")?,
                 gtk_header_bar_set_title: load_sym(handle, b"gtk_header_bar_set_title\0")
@@ -215,6 +235,8 @@ impl GtkLib {
                     .ok_or("gtk_box_pack_end")?,
                 gtk_container_add: load_sym(handle, b"gtk_container_add\0")
                     .ok_or("gtk_container_add")?,
+                gtk_container_foreach: load_sym(handle, b"gtk_container_foreach\0")
+                    .ok_or("gtk_container_foreach")?,
                 gtk_widget_show_all: load_sym(handle, b"gtk_widget_show_all\0")
                     .ok_or("gtk_widget_show_all")?,
                 gtk_widget_set_visible: load_sym(handle, b"gtk_widget_set_visible\0")
@@ -231,6 +253,21 @@ impl GtkLib {
                     .ok_or("gtk_button_new_with_label")?,
                 gtk_button_set_label: load_sym(handle, b"gtk_button_set_label\0")
                     .ok_or("gtk_button_set_label")?,
+                gtk_check_button_new_with_label: load_sym(
+                    handle,
+                    b"gtk_check_button_new_with_label\0",
+                )
+                .ok_or("gtk_check_button_new_with_label")?,
+                gtk_toggle_button_get_active: load_sym(handle, b"gtk_toggle_button_get_active\0")
+                    .ok_or("gtk_toggle_button_get_active")?,
+                gtk_list_box_new: load_sym(handle, b"gtk_list_box_new\0")
+                    .ok_or("gtk_list_box_new")?,
+                gtk_list_box_insert: load_sym(handle, b"gtk_list_box_insert\0")
+                    .ok_or("gtk_list_box_insert")?,
+                gtk_list_box_get_selected_row: load_sym(handle, b"gtk_list_box_get_selected_row\0")
+                    .ok_or("gtk_list_box_get_selected_row")?,
+                gtk_list_box_row_get_index: load_sym(handle, b"gtk_list_box_row_get_index\0")
+                    .ok_or("gtk_list_box_row_get_index")?,
                 gtk_notebook_new: load_sym(handle, b"gtk_notebook_new\0")
                     .ok_or("gtk_notebook_new")?,
                 gtk_notebook_append_page: load_sym(handle, b"gtk_notebook_append_page\0")
@@ -348,6 +385,8 @@ impl GtkLib {
                 gtk_entry_new: load_sym(handle, b"gtk_entry_new\0").ok_or("gtk_entry_new")?,
                 gtk_entry_get_text: load_sym(handle, b"gtk_entry_get_text\0")
                     .ok_or("gtk_entry_get_text")?,
+                gtk_entry_set_text: load_sym(handle, b"gtk_entry_set_text\0")
+                    .ok_or("gtk_entry_set_text")?,
                 gtk_entry_set_placeholder_text: load_sym(
                     handle,
                     b"gtk_entry_set_placeholder_text\0",
@@ -376,6 +415,7 @@ impl GtkLib {
                     .ok_or("g_signal_connect_data")?,
                 g_free: load_sym(handle, b"g_free\0").ok_or("g_free")?,
                 g_timeout_add: load_sym(handle, b"g_timeout_add\0").ok_or("g_timeout_add")?,
+                g_source_remove: load_sym(handle, b"g_source_remove\0").ok_or("g_source_remove")?,
             })
         }
     }

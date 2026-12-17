@@ -393,6 +393,7 @@ impl AppState {
         tab.cursor_col = 1;
         self.update_window_title();
         self.refresh_menus();
+        crate::win32::find_bar::refresh_badge(self);
     }
 
     pub(crate) fn update_window_title(&self) {

@@ -110,3 +110,55 @@ fn regex_invalid_patterns_and_redos_terminate_safely() {
     let evil = "a".repeat(40);
     assert!(re.find_all(&evil).is_empty());
 }
+
+#[test]
+fn match_summary_capped_and_badge_formatting_cover_all_modes_and_caps() {
+    use notezero::core::search::{format_match_badge, match_summary_capped, LIVE_REGEX_MAX_BYTES};
+
+    let ci = SearchOptions {
+        case_sensitive: false,
+        wrap_around: true,
+        whole_word: false,
+    };
+    let cs = SearchOptions {
+        case_sensitive: true,
+        wrap_around: true,
+        whole_word: false,
+    };
+
+    // Exact & ASCII case-insensitive with cursor tracking
+    let text = "Alpha beta alpha GAMMA alpha";
+    let (cur, total, capped) = match_summary_capped(text, "alpha", 11, ci, SearchMode::Normal, 50);
+    assert_eq!((cur, total, capped), (2, 3, false));
+    assert_eq!(format_match_badge(cur, total, capped, true), "2 / 3");
+    assert_eq!(format_match_badge(0, 0, false, true), "No matches");
+    assert_eq!(format_match_badge(0, 0, false, false), "");
+
+    // Case-sensitive + Extended mode
+    let ext = "a\tb\ta\tb";
+    let (c2, t2, cap2) = match_summary_capped(ext, r"\t", 3, cs, SearchMode::Extended, 50);
+    assert_eq!((c2, t2, cap2), (2, 3, false));
+
+    // Unicode case-insensitive line-by-line path
+    let uni = "Café au lait\ncafé crème\nCAFÉ noir";
+    let (cu, tu, capu) = match_summary_capped(uni, "café", 14, ci, SearchMode::Normal, 50);
+    assert_eq!((cu, tu, capu), (2, 3, false));
+
+    // Cap enforcement (`3 / 10+` when cursor inside cap, `10+` when cursor past cap)
+    let many = "foo ".repeat(25);
+    let (cc, tc, capc) = match_summary_capped(&many, "foo", 8, cs, SearchMode::Normal, 10);
+    assert_eq!((cc, tc, capc), (3, 10, true));
+    assert_eq!(format_match_badge(cc, tc, capc, true), "3 / 10+");
+    let (cc2, tc2, capc2) = match_summary_capped(&many, "foo", 90, cs, SearchMode::Normal, 10);
+    assert_eq!((cc2, tc2, capc2), (0, 10, true));
+    assert_eq!(format_match_badge(cc2, tc2, capc2, true), "10+");
+
+    // Regex mode + >1 MiB live regex guard
+    let (cr, tr, capr) =
+        match_summary_capped("id=1 id=22 id=333", r"\d+", 5, cs, SearchMode::Regex, 50);
+    assert_eq!((cr, tr, capr), (2, 3, false));
+    let huge = "a".repeat(LIVE_REGEX_MAX_BYTES + 16);
+    let (ch, th, caph) = match_summary_capped(&huge, r"a+", 0, cs, SearchMode::Regex, 50);
+    assert_eq!((ch, th, caph), (0, 0, true));
+    assert_eq!(format_match_badge(ch, th, caph, true), "");
+}

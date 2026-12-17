@@ -86,6 +86,8 @@ impl AppState {
                 SelectObject(hdc, old_p);
                 DeleteObject(pen);
             }
+            self.find_bar
+                .paint_badge(hdc, &self.palette, &self.ui_fonts, metrics.dpi);
         }
 
         if let Some(gr) = self.bookmark_gutter_rect() {

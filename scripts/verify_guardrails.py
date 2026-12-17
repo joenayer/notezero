@@ -725,6 +725,7 @@ def main() -> int:
     check_v080_audit_hardening_invariants(errors)
     check_v082_perf_reader_linux_craft(errors)
     check_v083_async_fif_linux_replace_session(errors)
+    check_v084_linux_fif_and_win32_match_badge(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -734,7 +735,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (33/33): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (34/34): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -749,7 +750,7 @@ def main() -> int:
         f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness, "
         f"Rule 29 Storytold G1-G4 parity & zero driftsort/BTreeSet size bloat, "
         f"Rule 30 P3 zero-crate core, zero HashMap/HashSet PE bloat & incremental Reader AST cache, "
-        f"Rule 31 v0.8.0 audit hardening invariants)."
+        f"Rule 31 v0.8.0 audit hardening invariants, Rule 32-34 v0.8.2-v0.8.4 Linux/Win32 parity & live badge)."
     )
     return 0
 
@@ -975,6 +976,39 @@ def check_v083_async_fif_linux_replace_session(errors: list[str]) -> None:
         if "search_directory(" in cleaned:
             errors.append(
                 "Rule 33: src/win32/find_in_files_dialog.rs must not call synchronous search_directory() on the UI thread"
+            )
+
+
+def check_v084_linux_fif_and_win32_match_badge(errors: list[str]) -> None:
+    """Rule 34: Lock in v0.8.4 non-blocking Linux GTK 3 Find-in-Files (Ctrl+Shift+F) and
+    Win32 live Fluent 2 match-count badge (capped streaming scan + BadgeCache + palette tokens)."""
+    required_tokens = [
+        ("src/linux/find_in_files_dialog.rs", "search_directory_cancellable"),
+        ("src/linux/find_in_files_dialog.rs", "g_source_remove"),
+        ("src/linux/find_in_files_dialog.rs", "jump_to_result"),
+        ("src/linux/actions.rs", "find_in_files_dialog::open_dialog"),
+        ("src/linux/mod.rs", "mod find_in_files_dialog;"),
+        ("src/linux/mod.rs", "find_files_state"),
+        ("src/core/search_badge.rs", "match_summary_capped"),
+        ("src/core/search_badge.rs", "format_match_badge"),
+        ("src/core/search_badge.rs", "MAX_LIVE_MATCH_BADGE"),
+        ("src/core/search_badge.rs", "LIVE_REGEX_MAX_BYTES"),
+        ("src/win32/find_bar.rs", "paint_badge"),
+        ("src/win32/find_bar.rs", "refresh_badge"),
+        ("src/win32/find_bar.rs", "BadgeCache"),
+        ("src/win32/app_paint.rs", "paint_badge"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 34: {rel} must contain {token!r}")
+
+    linux_fif = ROOT / "src" / "linux" / "find_in_files_dialog.rs"
+    if linux_fif.is_file():
+        cleaned = strip_cfg_test_items(strip_comments_and_strings(linux_fif.read_text(encoding="utf-8")))
+        if "search_directory(" in cleaned:
+            errors.append(
+                "Rule 34: src/linux/find_in_files_dialog.rs must not call synchronous search_directory() on the GTK UI thread"
             )
 
 

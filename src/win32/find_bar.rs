@@ -2,29 +2,46 @@
 //! DarkMode_Explorer theming, Match Case, Wrap Around, and live match counter.
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows_sys::Win32::Graphics::Gdi::{
+    DrawTextW, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, HDC, HFONT, TRANSPARENT,
+};
 use windows_sys::Win32::UI::Controls::{BST_CHECKED, EM_SETSEL};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, MoveWindow,
-    SendMessageW, SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
-    BS_AUTOCHECKBOX, BS_PUSHBUTTON, ES_AUTOHSCROLL, HMENU, MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN,
-    WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
+    SendMessageW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
+    BS_PUSHBUTTON, ES_AUTOHSCROLL, HMENU, MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_SETFONT, WS_BORDER,
+    WS_CHILD, WS_TABSTOP,
 };
 
-use crate::win32::theme::apply_control_theme;
+use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::theme::{apply_control_theme, Palette, UiFonts};
 use crate::win32::{
     from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
     IDC_FIND_NEXT, IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL,
     IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
-use notezero::core::search::{SearchMode, SearchOptions};
+use notezero::core::search::{
+    format_match_badge, match_summary_capped, SearchMode, SearchOptions, MAX_LIVE_MATCH_BADGE,
+};
 
 const EM_SETCUEBANNER: u32 = 0x1501;
 const SS_CENTERIMAGE: u32 = 0x0200;
+
+#[derive(Clone, PartialEq, Eq)]
+struct BadgeCache {
+    tab_idx: usize,
+    doc_gen: u64,
+    cursor_byte: usize,
+    query: String,
+    case_sensitive: bool,
+    whole_word: bool,
+    mode: SearchMode,
+}
 
 pub struct FindBar {
     pub visible: bool,
@@ -41,6 +58,10 @@ pub struct FindBar {
     pub chk_extended: HWND,
     pub btn_close: HWND,
     pub lbl_count: HWND,
+    badge_rect: RECT,
+    badge_text: String,
+    badge_zero: bool,
+    badge_cache: Option<BadgeCache>,
 }
 
 impl FindBar {
@@ -169,6 +190,15 @@ impl FindBar {
             chk_extended,
             btn_close,
             lbl_count,
+            badge_rect: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            badge_text: String::new(),
+            badge_zero: false,
+            badge_cache: None,
         }
     }
 
@@ -248,11 +278,11 @@ impl FindBar {
                 self.chk_wrap,
                 self.chk_regex,
                 self.chk_extended,
-                self.lbl_count,
                 self.btn_close,
             ] {
                 ShowWindow(h, row1);
             }
+            ShowWindow(self.lbl_count, SW_HIDE);
             for h in [self.replace_edit, self.btn_replace, self.btn_replace_all] {
                 ShowWindow(h, row2);
             }
@@ -260,7 +290,7 @@ impl FindBar {
     }
 
     /// Responsive DPI-scaled layout that stays overlap-free down to narrow 480–640dp windows.
-    pub fn layout(&self, area: RECT, metrics: &LayoutMetrics) {
+    pub fn layout(&mut self, area: RECT, metrics: &LayoutMetrics) {
         if !self.visible {
             return;
         }
@@ -271,28 +301,39 @@ impl FindBar {
         let h = scale_dp(28, dpi);
         let y1 = area.top + ((metrics.find_bar_h - h) / 2).max(scale_dp(4, dpi));
 
+        let badge_w = if w >= scale_dp(680, dpi) {
+            scale_dp(92, dpi)
+        } else {
+            scale_dp(72, dpi)
+        };
         let next_w = scale_dp(52, dpi);
         let prev_w = scale_dp(52, dpi);
         let case_w = scale_dp(44, dpi);
         let wrap_w = scale_dp(56, dpi);
         let mode_w = scale_dp(42, dpi);
         let close_w = metrics.min_hit_target;
-        let count_min = scale_dp(50, dpi);
         let fixed_w = pad_x * 2
             + gap * 8
+            + badge_w
             + next_w
             + prev_w
             + case_w
             + wrap_w
             + mode_w * 2
-            + close_w
-            + count_min;
+            + close_w;
         let input_w = (w - fixed_w).clamp(scale_dp(100, dpi), scale_dp(260, dpi));
 
         let mut x = area.left + pad_x;
         unsafe {
             MoveWindow(self.find_edit, x, y1, input_w, h, 1);
             x += input_w + gap;
+            self.badge_rect = RECT {
+                left: x,
+                top: y1 + scale_dp(2, dpi),
+                right: x + badge_w,
+                bottom: y1 + h - scale_dp(2, dpi),
+            };
+            x += badge_w + gap;
             MoveWindow(self.btn_next, x, y1, next_w, h, 1);
             x += next_w + gap;
             MoveWindow(self.btn_prev, x, y1, prev_w, h, 1);
@@ -304,10 +345,7 @@ impl FindBar {
             MoveWindow(self.chk_regex, x, y1, mode_w, h, 1);
             x += mode_w + gap;
             MoveWindow(self.chk_extended, x, y1, mode_w, h, 1);
-            x += mode_w + gap;
-            let close_left = (area.right - pad_x - close_w).max(x);
-            let count_w = (close_left - gap - x).max(0);
-            MoveWindow(self.lbl_count, x, y1, count_w, h, 1);
+            let close_left = (area.right - pad_x - close_w).max(x + mode_w + gap);
             MoveWindow(self.btn_close, close_left, y1, close_w, h, 1);
 
             if self.show_replace {
@@ -361,17 +399,48 @@ impl FindBar {
         }
     }
 
-    pub fn set_match_count(&self, current: usize, total: usize, has_query: bool) {
-        let text = if !has_query {
-            String::new()
-        } else if total == 0 {
-            "0/0".to_owned()
+    pub fn set_match_badge(&mut self, current: usize, total: usize, capped: bool, has_query: bool) {
+        self.badge_text = format_match_badge(current, total, capped, has_query);
+        self.badge_zero = has_query && total == 0 && !capped;
+        self.badge_cache = None;
+    }
+
+    pub fn paint_badge(&self, hdc: HDC, palette: &Palette, ui_fonts: &UiFonts, dpi: u32) {
+        if !self.visible || self.badge_text.is_empty() {
+            return;
+        }
+        let r = self.badge_rect;
+        if r.right <= r.left || r.bottom <= r.top {
+            return;
+        }
+        let (fill, stroke, fg) = if self.badge_zero {
+            (
+                palette.pill_err_bg,
+                palette.alert_caution,
+                palette.pill_err_fg,
+            )
         } else {
-            format!("{current}/{total}")
+            (
+                palette.surface_subtle,
+                palette.control_stroke,
+                palette.text_muted,
+            )
         };
-        let w = to_wide(&text);
+        fill_and_stroke_round_rect(hdc, r, fill, stroke, scale_dp(4, dpi));
+        let wide = to_wide(&self.badge_text);
+        let mut tr = r;
         unsafe {
-            SetWindowTextW(self.lbl_count, w.as_ptr());
+            let old_f = SelectObject(hdc, ui_fonts.small_semibold);
+            SetBkMode(hdc, TRANSPARENT as i32);
+            SetTextColor(hdc, fg);
+            DrawTextW(
+                hdc,
+                wide.as_ptr(),
+                (wide.len().saturating_sub(1)) as i32,
+                &mut tr,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(hdc, old_f);
         }
     }
 
@@ -408,6 +477,54 @@ impl FindBar {
         if let Some(&target) = order.get(next) {
             if !target.is_null() {
                 unsafe { SetFocus(target) };
+            }
+        }
+    }
+}
+
+/// Refreshes the Win32 live match-count badge (`"3 / 17"`, `"No matches"`, `"3 / 5000+"`)
+/// using a cached, capped scan (`MAX_LIVE_MATCH_BADGE`) and repaints only the badge rect on change.
+pub(crate) fn refresh_badge(state: &mut crate::win32::app::AppState) {
+    if !state.find_bar.visible {
+        return;
+    }
+    let query = state.find_bar.query();
+    let opts = state.find_bar.options();
+    let mode = state.find_bar.mode();
+    let tab_idx = state.active;
+    let doc_gen = state.tab().doc_gen;
+    let cursor_byte = state.tab().cursor_byte;
+    let key = BadgeCache {
+        tab_idx,
+        doc_gen,
+        cursor_byte,
+        query: query.clone(),
+        case_sensitive: opts.case_sensitive,
+        whole_word: opts.whole_word,
+        mode,
+    };
+    if state.find_bar.badge_cache.as_ref() == Some(&key) {
+        return;
+    }
+    let (cur, total, capped) = match_summary_capped(
+        &state.tab().text,
+        &query,
+        cursor_byte,
+        opts,
+        mode,
+        MAX_LIVE_MATCH_BADGE,
+    );
+    let next_text = format_match_badge(cur, total, capped, !query.is_empty());
+    let next_zero = !query.is_empty() && total == 0 && !capped;
+    let changed = state.find_bar.badge_text != next_text || state.find_bar.badge_zero != next_zero;
+    state.find_bar.badge_text = next_text;
+    state.find_bar.badge_zero = next_zero;
+    state.find_bar.badge_cache = Some(key);
+    if changed {
+        let r = state.find_bar.badge_rect;
+        if r.right > r.left && r.bottom > r.top {
+            unsafe {
+                InvalidateRect(state.hwnd, &r, 0);
             }
         }
     }
