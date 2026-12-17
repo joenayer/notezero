@@ -28,10 +28,10 @@
 
 ## P1 — Power-User Editing & Agentic MCP Capabilities
 
-- [ ] **Multi-Cursor & Column Block Editing (`Alt+Shift+Arrows` / `Ctrl+Alt+Click`)**: Simultaneous multi-caret editing and rectangular selection copy/paste.
+- [x] **Multi-Cursor & Column Block Editing (`Alt+Shift+Arrows` / `Ctrl+Alt+Click`)**: Simultaneous multi-caret editing (`Alt+Shift+Down/Up`), rectangular column copy/paste (`Alt+Shift+C`/`Alt+Shift+V`), and headless MCP `notezero_column_edit` tool (`tests/multi_cursor_tests.rs`, `tests/mcp_server_tests.rs`)
 - [x] **Macro Record & Playback (`Ctrl+Shift+R`)**: Record/replay sequences of text_ops, case conversions, Clean AI, JSON formatting, bookmark deletions, and normal/extended/regex Replace All; save/load portable `.nzmacro` files (`tests/macros_tests.rs`, `tests/mcp_server_tests.rs`)
-- [ ] **Split-View Two-Document Compare & Clone to Other View**: View two independent tabs side-by-side with live inline diff highlights and synchronized scroll.
-- [x] **Headless MCP Server Mode (`notezero --mcp`)**: Zero-dependency stdio JSON-RPC 2.0 (`2025-03-26`) server exposing 10 safe tools (`notezero_read_file`, `notezero_search_files`, `notezero_replace_in_file` with `dry_run=true` default & atomic temp-file save, `notezero_diff_files`, `notezero_export_html`, `notezero_text_ops`, `notezero_document_outline`, `notezero_run_macro`, `notezero_stats`, `notezero_clean_ai`) (`tests/mcp_server_tests.rs`, `tests/cli_contract_tests.rs`)
+- [x] **Split-View Two-Document Compare & Clone to Other View**: View two independent tabs side-by-side (`Ctrl+Alt+D`) with live inline diff highlights, synchronized scroll, hunk navigation (`Alt+F7` / `Shift+Alt+F7`), and Clone to Other View (`Ctrl+Alt+C`) (`tests/split_compare_tests.rs`)
+- [x] **Headless MCP Server Mode (`notezero --mcp`)**: Zero-dependency stdio JSON-RPC 2.0 (`2025-03-26`) server exposing 11 safe tools (`notezero_read_file`, `notezero_search_files`, `notezero_replace_in_file` with `dry_run=true` default & atomic temp-file save, `notezero_diff_files`, `notezero_export_html`, `notezero_text_ops`, `notezero_document_outline`, `notezero_run_macro`, `notezero_stats`, `notezero_clean_ai`, `notezero_column_edit`) (`tests/mcp_server_tests.rs`, `tests/cli_contract_tests.rs`)
 
 ## P2 — CI, Installer & Live Windows 11 Verification Hardening
 

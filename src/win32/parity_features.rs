@@ -49,6 +49,8 @@ pub(crate) struct ParityState {
     pub(crate) recovery: RecoveryScheduler,
     pub(crate) modal_open: bool,
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
+    pub(crate) compare: notezero::core::split_compare::SplitCompareSession,
+    pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
 }
 
 /// Returns monotonic milliseconds since system boot for recovery debouncing.

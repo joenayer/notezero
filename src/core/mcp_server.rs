@@ -9,7 +9,7 @@ use crate::core::encoding::{compute_stats, decode_bytes, encode_bytes, DecodeRes
 use crate::core::find_in_files::{search_directory, FindInFilesOptions};
 use crate::core::macros::{parse_macro, replay_macro};
 use crate::core::mcp_json::{parse_json, JsonValue};
-use crate::core::mcp_schema::build_tools_catalog;
+use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
 use crate::core::reader::{detect_format, extract_outline, parse_document};
 use crate::core::reader_html::export_html_with_palette;
 use crate::core::search::{replace_all_mode, SearchMode, SearchOptions};
@@ -36,6 +36,7 @@ pub const MCP_TOOL_NAMES: &[&str] = &[
     "notezero_run_macro",
     "notezero_stats",
     "notezero_clean_ai",
+    "notezero_column_edit",
 ];
 
 fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
@@ -138,7 +139,11 @@ pub fn handle_jsonrpc_line(line: &str) -> Option<String> {
             ]),
         )),
         "ping" => Some(rpc_ok(id, obj(vec![]))),
-        "tools/list" => Some(rpc_ok(id, obj(vec![("tools", build_tools_catalog())]))),
+        "tools/list" => Some(format!(
+            r#"{{"jsonrpc":"2.0","id":{},"result":{{"tools":{}}}}}"#,
+            id.to_json_string(),
+            MCP_TOOLS_LIST_JSON
+        )),
         "tools/call" => {
             let params = req.get("params");
             let name = params
@@ -167,6 +172,7 @@ fn dispatch_tool(name: &str, args: &JsonValue) -> JsonValue {
         "notezero_run_macro" => tool_run_macro(args),
         "notezero_stats" => tool_stats(args),
         "notezero_clean_ai" => tool_clean_ai(args),
+        "notezero_column_edit" => tool_column_edit(args),
         _ => tool_err(&format!(
             "Unknown tool '{name}'. Call tools/list to inspect available NoteZero tools."
         )),
@@ -502,4 +508,46 @@ fn tool_clean_ai(args: &JsonValue) -> JsonValue {
     };
     let report = clean_ai_output(text);
     tool_ok(report.text)
+}
+
+fn tool_column_edit(args: &JsonValue) -> JsonValue {
+    let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
+        return tool_err("Missing required parameter 'text'.");
+    };
+    let Some(op) = args.get("op").and_then(JsonValue::as_str) else {
+        return tool_err("Missing required parameter 'op'.");
+    };
+    let start_line = args
+        .get("start_line")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(0)
+        .max(0) as usize;
+    let end_line = args
+        .get("end_line")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(start_line as i64)
+        .max(0) as usize;
+    let col = args
+        .get("col")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(0)
+        .max(0) as usize;
+    let end_col = args
+        .get("end_col")
+        .and_then(JsonValue::as_i64)
+        .map(|v| v.max(0) as usize)
+        .unwrap_or(col);
+    let value = args.get("value").and_then(JsonValue::as_str).unwrap_or("");
+
+    let mut mc = crate::core::multi_cursor::MultiCursorState::default();
+    mc.set_column_rect(start_line, col, end_line, end_col);
+    match op {
+        "insert" => tool_ok(mc.apply_insert(text, value)),
+        "backspace" => tool_ok(mc.apply_backspace(text)),
+        "copy_block" => tool_ok(mc.copy_column_block(text)),
+        "paste_block" => tool_ok(mc.paste_column_block(text, value)),
+        other => tool_err(&format!(
+            "Unsupported column op '{other}'. Use insert, backspace, copy_block, or paste_block."
+        )),
+    }
 }

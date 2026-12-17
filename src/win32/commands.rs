@@ -9,8 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, LineEnding};
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, document_plain_text, export_html_with_palette, extract_outline,
-    format_cf_html_with_palette, Document,
+    clean_llm_paste, detect_format, export_html_with_palette, extract_outline, Document,
 };
 use notezero::core::search::{
     find_next_mode, find_prev_mode, match_summary_mode, replace_all_mode, replace_first_mode,
@@ -29,11 +28,12 @@ use crate::win32::bookmarks_ui::{
     clear_bookmarks, copy_bookmarks, cut_bookmarks, delete_bookmarks, invert_bookmarks,
     jump_bookmark, toggle_bookmark_current_line,
 };
-use crate::win32::commands_file::{
-    copy_rich_to_clipboard, copy_text_to_clipboard, read_text_from_clipboard,
-};
+use crate::win32::commands_file::{copy_text_to_clipboard, read_text_from_clipboard};
 pub(crate) use crate::win32::commands_file::{
     read_edit_text, utf16_offset_to_utf8_lf, utf8_lf_to_utf16_crlf,
+};
+use crate::win32::compare_ui::{
+    exit_compare_or_clone, jump_diff_hunk, start_clone_other_view, start_compare_tabs,
 };
 use crate::win32::dialogs::{
     atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
@@ -47,6 +47,9 @@ use crate::win32::goto_dialog::show_goto_line_dialog;
 use crate::win32::large_file::{is_large_file, parse_reader_document};
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
+};
+use crate::win32::multicursor_ui::{
+    add_caret_vertical, clear_multicursor_ui, copy_column_block_ui, paste_column_block_ui,
 };
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
@@ -508,6 +511,16 @@ impl AppState {
             IDM_MACRO_PLAYBACK => playback_macro(self),
             IDM_MACRO_SAVE => save_macro_dialog(self),
             IDM_MACRO_LOAD => load_macro_dialog(self),
+            IDM_MC_ADD_BELOW => add_caret_vertical(self, true),
+            IDM_MC_ADD_ABOVE => add_caret_vertical(self, false),
+            IDM_MC_COPY_COLUMN => copy_column_block_ui(self),
+            IDM_MC_PASTE_COLUMN => paste_column_block_ui(self),
+            IDM_MC_CLEAR => clear_multicursor_ui(self),
+            IDM_VIEW_COMPARE_TABS => start_compare_tabs(self),
+            IDM_VIEW_CLONE_OTHER_VIEW => start_clone_other_view(self),
+            IDM_VIEW_DIFF_NEXT => jump_diff_hunk(self, true),
+            IDM_VIEW_DIFF_PREV => jump_diff_hunk(self, false),
+            IDM_VIEW_EXIT_COMPARE => exit_compare_or_clone(self),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
@@ -551,24 +564,6 @@ impl AppState {
         self.settings.show_outline = !self.settings.show_outline;
         self.refresh_menus();
         self.layout_children();
-        self.invalidate();
-    }
-
-    pub(crate) fn copy_rich_text(&mut self) {
-        self.sync_from_editor();
-        let semantic = self.palette.semantic;
-        let (cf_html, plain) = {
-            let doc = self.tab_mut().ensure_doc();
-            (
-                format_cf_html_with_palette(doc, &semantic),
-                document_plain_text(doc),
-            )
-        };
-        if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
-            self.status_notice = Some(StatusNotice::info("Copied rich text"));
-        } else {
-            self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
-        }
         self.invalidate();
     }
 
