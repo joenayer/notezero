@@ -12,7 +12,7 @@ use notezero::core::reader::{
     clean_llm_paste, detect_format, export_html_with_palette, extract_outline, Document,
 };
 use notezero::core::search::{
-    find_next_mode, find_prev_mode, match_summary_mode, replace_all_mode, replace_first_mode,
+    find_next_mode, find_prev_mode, replace_all_mode, replace_first_mode,
 };
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
@@ -115,7 +115,7 @@ impl AppState {
         let opts = self.find_bar.options();
         let mode = self.find_bar.mode();
         if query.is_empty() {
-            self.find_bar.set_match_count(0, 0, false);
+            self.find_bar.set_match_badge(0, 0, false, false);
             self.invalidate();
             return;
         }
@@ -123,7 +123,7 @@ impl AppState {
             if let Some((cur, total)) =
                 scroll_reader_to_find_match(self, &query, opts.case_sensitive, forward)
             {
-                self.find_bar.set_match_count(cur, total, true);
+                self.find_bar.set_match_badge(cur, total, false, true);
                 self.invalidate();
                 return;
             }
@@ -142,11 +142,8 @@ impl AppState {
         if let Some(m) = hit {
             self.tab_mut().cursor_byte = m.start;
             self.set_editor_selection(m.start, m.end);
-            let (cur, total) = match_summary_mode(&text, &query, m.start, opts, mode);
-            self.find_bar.set_match_count(cur, total, true);
-        } else {
-            self.find_bar.set_match_count(0, 0, true);
         }
+        crate::win32::find_bar::refresh_badge(self);
         self.invalidate();
     }
 
@@ -174,8 +171,7 @@ impl AppState {
             tab.reparse(parse_now);
             self.load_active_tab_into_editor();
             self.set_editor_selection(next_pos, next_pos);
-            let (cur, total) = match_summary_mode(&self.tab().text, &query, next_pos, opts, mode);
-            self.find_bar.set_match_count(cur, total, true);
+            crate::win32::find_bar::refresh_badge(self);
             self.invalidate();
         }
     }
@@ -211,7 +207,7 @@ impl AppState {
             tab.reparse(parse_now);
             self.load_active_tab_into_editor();
         }
-        self.find_bar.set_match_count(0, 0, true);
+        crate::win32::find_bar::refresh_badge(self);
         self.invalidate();
     }
 
@@ -258,17 +254,13 @@ impl AppState {
             self.sync_from_editor();
             center_editor_typewriter(self);
             update_focus_overlays(self);
+            crate::win32::find_bar::refresh_badge(self);
             self.update_window_title();
             self.invalidate();
             return;
         }
         if cmd_id == IDC_FIND_INPUT && notify == EN_CHANGE as u16 {
-            let q = self.find_bar.query();
-            let opts = self.find_bar.options();
-            let mode = self.find_bar.mode();
-            let (cur, total) =
-                match_summary_mode(&self.tab().text, &q, self.tab().cursor_byte, opts, mode);
-            self.find_bar.set_match_count(cur, total, !q.is_empty());
+            crate::win32::find_bar::refresh_badge(self);
             self.invalidate();
             return;
         }
@@ -408,11 +400,13 @@ impl AppState {
             IDM_EDIT_FIND => {
                 self.find_bar.open(false);
                 self.layout_children();
+                crate::win32::find_bar::refresh_badge(self);
                 self.invalidate();
             }
             IDM_EDIT_REPLACE => {
                 self.find_bar.open(true);
                 self.layout_children();
+                crate::win32::find_bar::refresh_badge(self);
                 self.invalidate();
             }
             IDM_EDIT_FIND_NEXT | IDC_FIND_NEXT => self.run_find(true),

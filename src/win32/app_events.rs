@@ -323,6 +323,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                     }
                 }
                 if repaint_sb {
+                    crate::win32::find_bar::refresh_badge(state);
                     if let Some(sb_r) = state.status_bar_rect() {
                         unsafe {
                             InvalidateRect(hwnd, &sb_r, 0);
@@ -335,6 +336,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                     KillTimer(hwnd, TIMER_LARGE_EDIT_SYNC);
                 }
                 state.sync_from_editor();
+                crate::win32::find_bar::refresh_badge(state);
                 if let Some(sb_r) = state.status_bar_rect() {
                     unsafe {
                         InvalidateRect(hwnd, &sb_r, 0);

@@ -4,6 +4,9 @@
 
 pub use crate::core::regex::SearchMode;
 use crate::core::regex::{expand_replacement, unescape_extended, CompiledRegex};
+pub use crate::core::search_badge::{
+    format_match_badge, match_summary_capped, LIVE_REGEX_MAX_BYTES, MAX_LIVE_MATCH_BADGE,
+};
 
 /// Search options for Find and Replace operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +37,7 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-fn satisfies_whole_word(haystack: &str, start: usize, end: usize) -> bool {
+pub(crate) fn satisfies_whole_word(haystack: &str, start: usize, end: usize) -> bool {
     let before_ok = haystack[..start]
         .chars()
         .next_back()
@@ -109,7 +112,11 @@ fn find_all_ascii_ci(haystack: &str, needle: &str, whole_word: bool) -> Vec<Matc
 }
 
 /// Flat-buffer Unicode case-insensitive matching preserving original UTF-8 byte boundaries.
-fn find_all_unicode_ci(haystack: &str, needle: &str, whole_word: bool) -> Vec<MatchSpan> {
+pub(crate) fn find_all_unicode_ci(
+    haystack: &str,
+    needle: &str,
+    whole_word: bool,
+) -> Vec<MatchSpan> {
     let needle_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
     let Some(&first) = needle_lower.first() else {
         return Vec::new();
