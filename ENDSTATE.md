@@ -36,8 +36,8 @@
 ## P2 — CI, Installer & Live Windows 11 Verification Hardening
 
 - [ ] **Woodpecker CI Activation**: Register `joenayer/notezero` on the local Woodpecker CI server (`v3.20.1`) so `.woodpecker.yml` runs automatically on every push/PR alongside GitHub Actions.
-- [ ] **Zero-Admin Installer Default-App Parity**: Fold Start Menu shortcut, `App Paths`, `OpenWithList` MRU default-app registration, `RegisteredApplications`, and optional user `PATH` update into `scripts/install_notezero.ps1`.
-- [ ] **Automated Drive D E2E Smoke Script**: Repeatable headless Windows 11 verification script covering CLI flags, startup/5 MB/20 MB benchmarks, live Reader View RAM & GDI handle leak checks, and default `.txt`/`.md` association checks.
+- [x] **Zero-Admin Installer Default-App Parity**: Fold Start Menu shortcut, `App Paths`, `OpenWithList` MRU default-app registration, `RegisteredApplications`, and optional user `PATH` update into `scripts/install_notezero.ps1` with idempotent cleanup in `scripts/uninstall_context_menu.ps1` (`scripts/install_notezero.ps1`, `scripts/uninstall_context_menu.ps1`).
+- [x] **Automated Drive D E2E Smoke Script**: Repeatable headless Windows 11 verification script covering CLI flags, `--mcp`, startup/5 MB/20 MB benchmarks, live Reader View RAM & Win32 `GetGuiResources` GDI/USER handle leak checks, and default `.txt`/`.md` association checks (`scripts/e2e_drive_d.ps1`).
 
 ## P3 — Micro-Optimizations & Polish (Deferred Until P0–P2 Complete)
 

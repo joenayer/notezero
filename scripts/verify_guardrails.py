@@ -719,6 +719,7 @@ def main() -> int:
     check_core_isolation_and_p0_tests(errors)
     check_ci_woodpecker_parity(errors)
     check_p1_mcp_macro_and_win32_size_hygiene(errors)
+    check_p2_installer_and_e2e_harness(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -728,7 +729,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (27/27): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (28/28): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -739,7 +740,8 @@ def main() -> int:
         f"Rule 19 zero private data/secrets, Rule 20 public OSS readiness, "
         f"Rule 21 zero tracked clutter, Rule 22 corpus provenance, "
         f"Rule 23 UI command reachability, Rule 24 core isolation & P0 tests, "
-        f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32)."
+        f"Rule 25 CI/Woodpecker parity, Rule 26-27 100% P1 tests & zero std::process::Command in src/win32, "
+        f"Rule 28 P2 zero-admin Default-App installer & Drive D E2E harness)."
     )
     return 0
 
@@ -766,6 +768,61 @@ def check_p1_mcp_macro_and_win32_size_hygiene(errors: list[str]) -> None:
                 f"{rel}: forbidden std::process::Command in src/win32/ — use ShellExecuteW "
                 f"via text_actions::spawn_self_window to protect the <1 MiB Win64 budget (Rule 26)"
             )
+
+
+def check_p2_installer_and_e2e_harness(errors: list[str]) -> None:
+    """Rule 28: Verify zero-admin Default-App installer parity and Drive D E2E smoke harness."""
+    installer = ROOT / "scripts" / "install_notezero.ps1"
+    if not installer.is_file():
+        errors.append("Rule 28: missing scripts/install_notezero.ps1")
+    else:
+        text = installer.read_text(encoding="utf-8")
+        for token in (
+            "SupportsShouldProcess",
+            "App Paths\\notezero.exe",
+            "RegisteredApplications",
+            "NoteZero.Document",
+            "OpenWithProgids",
+            "OpenWithList",
+            "NoteZero.lnk",
+            "SetEnvironmentVariable(\"Path\"",
+        ):
+            if token not in text:
+                errors.append(
+                    f"Rule 28: scripts/install_notezero.ps1 missing required Default-App token {token!r}"
+                )
+
+    e2e = ROOT / "scripts" / "e2e_drive_d.ps1"
+    if not e2e.is_file():
+        errors.append("Rule 28: missing scripts/e2e_drive_d.ps1")
+    else:
+        text = e2e.read_text(encoding="utf-8")
+        for token in (
+            "D:\\notezero",
+            "--mcp",
+            "--benchmark-exit",
+            "GetGuiResources",
+            "bench_5mb",
+            "bench_20mb",
+            "RegisteredApplications",
+        ):
+            if token not in text:
+                errors.append(
+                    f"Rule 28: scripts/e2e_drive_d.ps1 missing required verification token {token!r}"
+                )
+
+    for ps_rel in (
+        "scripts/install_notezero.ps1",
+        "scripts/uninstall_context_menu.ps1",
+        "scripts/e2e_drive_d.ps1",
+    ):
+        ps_path = ROOT / ps_rel
+        if ps_path.is_file():
+            raw = ps_path.read_text(encoding="utf-8")
+            if any(ord(ch) > 127 for ch in raw):
+                errors.append(
+                    f"Rule 28: {ps_rel} contains non-ASCII characters (breaks BOM-less Windows PowerShell 5.1 parsing)"
+                )
 
 
 if __name__ == "__main__":
