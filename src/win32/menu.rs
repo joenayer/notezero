@@ -24,12 +24,14 @@ use crate::win32::{
     IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE, IDM_EDIT_PASTE_CLEAN,
     IDM_EDIT_READ_ONLY, IDM_EDIT_REDO, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
     IDM_EDIT_SELECT_ALL, IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC,
-    IDM_EDIT_TIME_DATE, IDM_EDIT_TRIM_TRAILING, IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE,
-    IDM_ENC_UTF16_LE, IDM_ENC_UTF8, IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF,
-    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT,
-    IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB, IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_PRINT,
-    IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_HELP_ABOUT,
-    IDM_MACRO_LOAD, IDM_MACRO_PLAYBACK, IDM_MACRO_SAVE, IDM_MACRO_TOGGLE_RECORD, IDM_MC_ADD_ABOVE,
+    IDM_EDIT_SPELLCHECK, IDM_EDIT_TIME_DATE, IDM_EDIT_TOGGLE_SPELLCHECK, IDM_EDIT_TRIM_TRAILING,
+    IDM_EDIT_UNDO, IDM_ENC_ANSI, IDM_ENC_UTF16_BE, IDM_ENC_UTF16_LE, IDM_ENC_UTF8,
+    IDM_ENC_UTF8_BOM, IDM_EOL_CR, IDM_EOL_CRLF, IDM_EOL_LF, IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_TAB,
+    IDM_FILE_COMPARE_DISK, IDM_FILE_EXIT, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
+    IDM_FILE_NEW_WINDOW, IDM_FILE_OPEN, IDM_FILE_OPEN_WORKSPACE, IDM_FILE_PRINT,
+    IDM_FILE_QUICK_OPEN, IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
+    IDM_FILE_SAVE_AS, IDM_FILE_ZERO_PROMPT_SESSION, IDM_HELP_ABOUT, IDM_MACRO_LOAD,
+    IDM_MACRO_PLAYBACK, IDM_MACRO_SAVE, IDM_MACRO_TOGGLE_RECORD, IDM_MC_ADD_ABOVE,
     IDM_MC_ADD_BELOW, IDM_MC_CLEAR, IDM_MC_COPY_COLUMN, IDM_MC_PASTE_COLUMN,
     IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_CLONE_OTHER_VIEW,
     IDM_VIEW_COMPARE_TABS, IDM_VIEW_DIFF_NEXT, IDM_VIEW_DIFF_PREV, IDM_VIEW_EXIT_COMPARE,
@@ -37,7 +39,7 @@ use crate::win32::{
     IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB,
     IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT,
     IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_TYPEWRITER_MODE, IDM_VIEW_WORD_WRAP,
-    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    IDM_VIEW_WORKSPACE_TREE, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
@@ -84,10 +86,21 @@ impl PopupMenus {
             add_item(file, IDM_FILE_NEW_TAB, "New &tab\tCtrl+N");
             add_item(file, IDM_FILE_NEW_WINDOW, "New &window\tCtrl+Shift+N");
             add_item(file, IDM_FILE_OPEN, "&Open...\tCtrl+O");
+            add_item(
+                file,
+                IDM_FILE_OPEN_WORKSPACE,
+                "Open Folder as &Workspace...",
+            );
+            add_item(file, IDM_FILE_QUICK_OPEN, "&Quick Open File...\tCtrl+Alt+O");
             add_item(file, IDM_FILE_SAVE, "&Save\tCtrl+S");
             add_item(file, IDM_FILE_SAVE_AS, "Save &as...\tCtrl+Shift+S");
             add_item(file, IDM_FILE_SAVE_ALL, "Save a&ll\tCtrl+Alt+S");
             add_item(file, IDM_FILE_AUTO_SAVE, "Auto-Sa&ve");
+            add_item(
+                file,
+                IDM_FILE_ZERO_PROMPT_SESSION,
+                "&Zero-Prompt Session Restore",
+            );
             add_sep(file);
             add_item(file, IDM_FILE_COMPARE_DISK, "Compare with &Disk");
             add_item(file, IDM_FILE_EXPORT_HTML, "&Export HTML...\tCtrl+E");
@@ -221,6 +234,8 @@ impl PopupMenus {
                     (IDM_MC_CLEAR, "Clear Multi-Cursor\tAlt+Shift+Esc"),
                 ],
             );
+            add_item(edit, IDM_EDIT_SPELLCHECK, "Check &Spelling (OS)...\tF7");
+            add_item(edit, IDM_EDIT_TOGGLE_SPELLCHECK, "OS Spellcheck Enabled");
             add_item(edit, IDM_EDIT_READ_ONLY, "Read-&Only");
             add_sep(edit);
             add_item(edit, IDM_EDIT_FONT, "Fo&nt...");
@@ -263,6 +278,11 @@ impl PopupMenus {
             let cmp_lbl = to_wide("C&ompare && Clone");
             AppendMenuW(view, MF_POPUP, cmp_sub as usize, cmp_lbl.as_ptr());
             add_item(view, IDM_VIEW_OUTLINE, "Document &Outline\tCtrl+Shift+O");
+            add_item(
+                view,
+                IDM_VIEW_WORKSPACE_TREE,
+                "Workspace &Files\tCtrl+Shift+B",
+            );
             add_item(view, IDM_EDIT_COPY_RICH, "Copy &Rich Text\tCtrl+Shift+C");
             add_sep(view);
             add_item(view, IDM_VIEW_ZOOM_IN, "Zoom &in\tCtrl++");
@@ -336,6 +356,16 @@ impl PopupMenus {
             );
         };
         set(self.file, IDM_FILE_AUTO_SAVE, settings.auto_save);
+        set(
+            self.file,
+            IDM_FILE_ZERO_PROMPT_SESSION,
+            settings.zero_prompt_session,
+        );
+        set(
+            self.edit,
+            IDM_EDIT_TOGGLE_SPELLCHECK,
+            settings.spellcheck_enabled,
+        );
         set(self.edit, IDM_EDIT_READ_ONLY, tab.read_only);
         set(self.edit, IDM_MACRO_TOGGLE_RECORD, tab.macro_recording);
         unsafe {
@@ -527,6 +557,9 @@ pub fn build_accelerators() -> HACCEL {
         mk(FCONTROL, b'3' as u16, IDM_VIEW_MODE_SOURCE),
         mk(FCONTROL | FSHIFT, b'M' as u16, IDM_VIEW_MODE_READER),
         mk(FCONTROL | FSHIFT, b'O' as u16, IDM_VIEW_OUTLINE),
+        mk(FCONTROL | FSHIFT, b'B' as u16, IDM_VIEW_WORKSPACE_TREE),
+        mk(FCONTROL | FALT, b'O' as u16, IDM_FILE_QUICK_OPEN),
+        mk(0, VK_F7, IDM_EDIT_SPELLCHECK),
         mk(FCONTROL, VK_TAB, IDM_VIEW_NEXT_TAB),
         mk(FCONTROL | FSHIFT, VK_TAB, IDM_VIEW_PREV_TAB),
     ];

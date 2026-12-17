@@ -51,6 +51,7 @@ pub(crate) struct ParityState {
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) compare: notezero::core::split_compare::SplitCompareSession,
     pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
+    pub(crate) workspace: crate::win32::workspace_ui::WorkspaceUiState,
 }
 
 /// Returns monotonic milliseconds since system boot for recovery debouncing.
@@ -484,7 +485,7 @@ fn cleanup_stale_print_files(dir: &PathBuf) {
             files.push((mtime, path));
         }
     }
-    files.sort_by_key(|a| std::cmp::Reverse(a.0));
+    notezero::core::compact_sort_by(&mut files, |a, b| b.0.cmp(&a.0));
     for (_, old_path) in files.into_iter().skip(4) {
         let _ = std::fs::remove_file(old_path);
     }

@@ -96,7 +96,9 @@ impl PaletteDlgState {
             .enumerate()
             .filter_map(|(idx, e)| fuzzy_score(&q, &e.label).map(|s| (s, idx)))
             .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        notezero::core::compact_sort_by(&mut scored, |a, b| {
+            b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+        });
 
         self.filtered.clear();
         unsafe {
@@ -266,6 +268,38 @@ fn build_entries(app: &AppState) -> Vec<PaletteEntry> {
 
 /// Opens the native fuzzy Command Palette (`Ctrl+K` / `Ctrl+Shift+P`).
 pub(crate) fn show_command_palette(app: &mut AppState) {
+    let entries = build_entries(app);
+    run_palette_modal(
+        app,
+        "Command Palette — Type to filter commands, tabs, or recent files",
+        entries,
+    );
+}
+
+/// Opens the native fuzzy Quick Open file switcher (`Ctrl+Alt+O`) over the workspace tree.
+pub(crate) fn show_quick_open_palette(app: &mut AppState) {
+    let entries: Vec<PaletteEntry> = app
+        .parity
+        .workspace
+        .tree
+        .fuzzy_search_files("", 2000)
+        .into_iter()
+        .filter_map(|f| {
+            f.full_path.to_str().map(|p| PaletteEntry {
+                label: f.rel_path.clone(),
+                action: PaletteAction::OpenRecent(p.to_owned()),
+            })
+        })
+        .collect();
+    let title = format!(
+        "Quick Open — {} ({} files)",
+        app.parity.workspace.tree.root_name(),
+        entries.len()
+    );
+    run_palette_modal(app, &title, entries);
+}
+
+fn run_palette_modal(app: &mut AppState, title_str: &str, entries: Vec<PaletteEntry>) {
     let hinst = app.hinst;
     let owner = app.hwnd;
     let dpi = app.window_dpi();
@@ -318,7 +352,7 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
     let pos_x = (owner_r.left + ((owner_r.right - owner_r.left) - win_w) / 2).max(20);
     let pos_y = (owner_r.top + scale_dp(64, dpi)).max(20);
 
-    let title = to_wide("Command Palette — Type to filter commands, tabs, or recent files");
+    let title = to_wide(title_str);
     let hwnd = unsafe {
         CreateWindowExW(
             0,
@@ -401,7 +435,7 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
         palette: app.palette,
         bg_brush,
         surface_brush,
-        all_entries: build_entries(app),
+        all_entries: entries,
         filtered: Vec::new(),
         chosen: None,
         closed: false,

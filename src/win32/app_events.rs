@@ -421,9 +421,16 @@ fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: 
     if let Some(or) = state.outline_rect() {
         if pt.x >= or.left && pt.x < or.right && pt.y >= or.top && pt.y < or.bottom {
             let metrics = state.metrics;
-            state
-                .outline_bar
-                .scroll_by(step / 2, (or.bottom - or.top).max(1), &metrics);
+            if state.parity.workspace.show_files_sidebar {
+                state
+                    .parity
+                    .workspace
+                    .scroll_by(step / 2, (or.bottom - or.top).max(1), &metrics);
+            } else {
+                state
+                    .outline_bar
+                    .scroll_by(step / 2, (or.bottom - or.top).max(1), &metrics);
+            }
             state.invalidate();
             return;
         }
@@ -440,6 +447,11 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
     state.sync_from_editor();
     for i in 0..state.tabs.len() {
         if state.tabs[i].dirty {
+            if state.settings.zero_prompt_session
+                && state.tabs[i].text.len() <= notezero::core::session::MAX_DRAFT_BYTES
+            {
+                continue;
+            }
             state.parity.modal_open = true;
             let choice = prompt_save_changes(hwnd, &state.tabs[i].title);
             state.parity.modal_open = false;

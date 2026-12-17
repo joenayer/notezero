@@ -189,10 +189,9 @@ pub fn sort_lines(
             changed: false,
         };
     }
+    crate::core::compact_sort_by(&mut lines, |a, b| a.cmp(b));
     if descending {
-        lines.sort_by(|x, y| y.cmp(x));
-    } else {
-        lines.sort_unstable();
+        lines.reverse();
     }
     let joined = lines.join("\n");
     let changed = joined != slice;

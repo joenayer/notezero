@@ -179,37 +179,43 @@ impl AppState {
 
         if let Some(or) = self.outline_rect() {
             let palette = self.palette;
-            let mode = self.settings.reader_mode;
-            let skip_parse = {
-                let tab = &mut self.tabs[self.active];
-                let skip = tab.format == DocFormat::PlainText
-                    || (mode == ReaderMode::Source
-                        && is_large_file(tab.text.len())
-                        && tab.doc.is_none());
-                if !skip {
-                    let _ = tab.ensure_doc();
-                }
-                skip
-            };
-            // Disjoint field borrow: zero per-frame `Vec<OutlineItem>` cloning during WM_PAINT.
-            let entries: &[_] = if skip_parse {
-                &[]
+            if self.parity.workspace.show_files_sidebar {
+                self.parity
+                    .workspace
+                    .paint(hdc, or, &palette, &self.ui_fonts, &metrics);
             } else {
-                &self.tabs[self.active].outline
-            };
-            let active_line = if mode == ReaderMode::Source {
-                self.tabs[self.active].cursor_line
-            } else {
-                self.tabs[self.active].reader.active_outline_line(entries)
-            };
-            let outline_ctx = OutlinePaintCtx {
-                entries,
-                active_source_line: active_line,
-                palette: &palette,
-                fonts: &self.ui_fonts,
-                metrics: &metrics,
-            };
-            paint_outline_bar(hdc, or, &mut self.outline_bar, &outline_ctx);
+                let mode = self.settings.reader_mode;
+                let skip_parse = {
+                    let tab = &mut self.tabs[self.active];
+                    let skip = tab.format == DocFormat::PlainText
+                        || (mode == ReaderMode::Source
+                            && is_large_file(tab.text.len())
+                            && tab.doc.is_none());
+                    if !skip {
+                        let _ = tab.ensure_doc();
+                    }
+                    skip
+                };
+                // Disjoint field borrow: zero per-frame `Vec<OutlineItem>` cloning during WM_PAINT.
+                let entries: &[_] = if skip_parse {
+                    &[]
+                } else {
+                    &self.tabs[self.active].outline
+                };
+                let active_line = if mode == ReaderMode::Source {
+                    self.tabs[self.active].cursor_line
+                } else {
+                    self.tabs[self.active].reader.active_outline_line(entries)
+                };
+                let outline_ctx = OutlinePaintCtx {
+                    entries,
+                    active_source_line: active_line,
+                    palette: &palette,
+                    fonts: &self.ui_fonts,
+                    metrics: &metrics,
+                };
+                paint_outline_bar(hdc, or, &mut self.outline_bar, &outline_ctx);
+            }
         }
 
         if let Some(sb_r) = self.status_bar_rect() {

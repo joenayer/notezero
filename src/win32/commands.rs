@@ -521,6 +521,15 @@ impl AppState {
             IDM_VIEW_DIFF_NEXT => jump_diff_hunk(self, true),
             IDM_VIEW_DIFF_PREV => jump_diff_hunk(self, false),
             IDM_VIEW_EXIT_COMPARE => exit_compare_or_clone(self),
+            IDM_FILE_OPEN_WORKSPACE => crate::win32::workspace_ui::open_workspace_folder(self),
+            IDM_FILE_QUICK_OPEN => crate::win32::workspace_ui::open_quick_open_dialog(self),
+            IDM_FILE_ZERO_PROMPT_SESSION => {
+                self.settings.zero_prompt_session = !self.settings.zero_prompt_session;
+                self.refresh_menus();
+            }
+            IDM_VIEW_WORKSPACE_TREE => crate::win32::workspace_ui::toggle_workspace_tree(self),
+            IDM_EDIT_SPELLCHECK => crate::win32::spellcheck_com::run_spellcheck_active_tab(self),
+            IDM_EDIT_TOGGLE_SPELLCHECK => crate::win32::spellcheck_com::toggle_spellcheck(self),
             IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
             IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
             IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),

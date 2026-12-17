@@ -11,6 +11,7 @@ pub mod encoding;
 pub mod file_watch;
 pub mod find_in_files;
 pub mod focus_mode;
+pub mod inline_diff;
 pub(crate) mod json_fmt;
 pub mod load_progress;
 pub mod macros;
@@ -34,8 +35,44 @@ pub mod search;
 pub mod security;
 pub mod session;
 pub mod settings;
+pub mod spellcheck;
 pub mod split_compare;
 pub mod sync_scroll;
 pub mod syntax;
 pub mod text_ops;
 pub mod undo;
+pub mod workspace;
+
+/// Tiny, zero-allocation, guaranteed $O(n \log n)$ in-place heapsort that avoids
+/// stamping out ~6 KiB of `core::slice::sort` (`driftsort`/`ipnsort`) per monomorphized type.
+pub fn compact_sort_by<T, F: FnMut(&T, &T) -> std::cmp::Ordering>(slice: &mut [T], mut cmp: F) {
+    let n = slice.len();
+    if n < 2 {
+        return;
+    }
+    let sift = |s: &mut [T], mut root: usize, end: usize, cmp: &mut F| loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            break;
+        }
+        let right = left + 1;
+        let child = if right < end && cmp(&s[left], &s[right]) == std::cmp::Ordering::Less {
+            right
+        } else {
+            left
+        };
+        if cmp(&s[root], &s[child]) == std::cmp::Ordering::Less {
+            s.swap(root, child);
+            root = child;
+        } else {
+            break;
+        }
+    };
+    for start in (0..n / 2).rev() {
+        sift(slice, start, n, &mut cmp);
+    }
+    for end in (1..n).rev() {
+        slice.swap(0, end);
+        sift(slice, 0, end, &mut cmp);
+    }
+}

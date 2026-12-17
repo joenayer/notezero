@@ -249,7 +249,7 @@ pub fn search_directory(
             continue;
         };
         let mut entries: Vec<PathBuf> = read_dir.filter_map(Result::ok).map(|e| e.path()).collect();
-        entries.sort();
+        crate::core::compact_sort_by(&mut entries, |a, b| a.cmp(b));
 
         // Push subdirectories in reverse so pop() visits them in sorted order.
         let mut subdirs = Vec::new();

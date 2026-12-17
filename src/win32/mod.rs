@@ -35,11 +35,13 @@ pub mod session_io;
 pub mod settings_dialog;
 pub mod settings_dialog_paint;
 pub mod single_instance;
+pub mod spellcheck_com;
 pub mod status_bar;
 pub mod tab_bar;
 pub mod tab_bar_paint;
 pub mod text_actions;
 pub mod theme;
+pub mod workspace_ui;
 
 use notezero::core::encoding::Encoding;
 use notezero::core::settings::ThemeMode;
@@ -63,6 +65,9 @@ pub const IDM_FILE_CLOSE_RIGHT: usize = 1015;
 pub const IDM_FILE_COPY_PATH: usize = 1016;
 pub const IDM_FILE_OPEN_FOLDER: usize = 1017;
 pub const IDM_FILE_MOVE_TAB_NEW_WINDOW: usize = 1018;
+pub const IDM_FILE_OPEN_WORKSPACE: usize = 1019;
+pub const IDM_FILE_QUICK_OPEN: usize = 1020;
+pub const IDM_FILE_ZERO_PROMPT_SESSION: usize = 1021;
 
 pub const IDM_EDIT_UNDO: usize = 2001;
 pub const IDM_EDIT_REDO: usize = 2002;
@@ -118,6 +123,8 @@ pub const IDM_MC_ADD_ABOVE: usize = 2061;
 pub const IDM_MC_COPY_COLUMN: usize = 2062;
 pub const IDM_MC_PASTE_COLUMN: usize = 2063;
 pub const IDM_MC_CLEAR: usize = 2064;
+pub const IDM_EDIT_SPELLCHECK: usize = 2065;
+pub const IDM_EDIT_TOGGLE_SPELLCHECK: usize = 2066;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;
@@ -145,6 +152,7 @@ pub const IDM_VIEW_CLONE_OTHER_VIEW: usize = 3023;
 pub const IDM_VIEW_DIFF_NEXT: usize = 3024;
 pub const IDM_VIEW_DIFF_PREV: usize = 3025;
 pub const IDM_VIEW_EXIT_COMPARE: usize = 3026;
+pub const IDM_VIEW_WORKSPACE_TREE: usize = 3027;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;
