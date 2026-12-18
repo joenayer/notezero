@@ -5,12 +5,15 @@ use crate::core::agent_tools::{clean_ai_output, format_json_pretty};
 use crate::core::bookmarks::BookmarkSet;
 use crate::core::cli::export_palette_for_theme;
 use crate::core::diff_engine::compute_unified_diff;
-use crate::core::encoding::{compute_stats, decode_bytes, encode_bytes, DecodeResult};
+use crate::core::encoding::{
+    compute_stats, decode_bytes, encode_bytes, DecodeResult, Encoding, LineEnding,
+};
 use crate::core::find_in_files::{search_directory, FindInFilesOptions};
 use crate::core::macros::{parse_macro, replay_macro};
 use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
 use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
+use crate::core::onenote::{is_onenote_extension, try_extract_onenote};
 use crate::core::reader::{detect_format, extract_outline, parse_document};
 use crate::core::reader_html::export_html_with_palette;
 use crate::core::search::{replace_all_mode, SearchMode, SearchOptions};
@@ -192,6 +195,16 @@ fn dispatch_tool(name: &str, args: &JsonValue, jail: &McpPathJail) -> JsonValue 
 fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult), String> {
     let checked = jail.check_read(path)?;
     let bytes = fs::read(&checked).map_err(|e| format!("Failed to read '{path}': {e}"))?;
+    if let Some(res) = try_extract_onenote(Some(path), &bytes) {
+        let text = res.map_err(|e| format!("Failed to parse OneNote '{path}': {e}"))?;
+        let decoded = DecodeResult {
+            text: text.clone(),
+            encoding: Encoding::Utf8,
+            line_ending: LineEnding::Lf,
+            lossy_ansi: false,
+        };
+        return Ok((text, decoded));
+    }
     let decoded = decode_bytes(&bytes);
     let text = decoded.text.clone();
     Ok((text, decoded))
@@ -328,6 +341,9 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'path'.");
     };
+    if is_onenote_extension(Some(path)) {
+        return tool_err("OneNote (.one/.onepkg) files are read-only in NoteZero and cannot be modified in place.");
+    }
     let Some(query) = args.get("query").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'query'.");
     };

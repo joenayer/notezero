@@ -238,10 +238,18 @@ impl LinuxApp {
         let Ok(bytes) = std::fs::read(path) else {
             return;
         };
-        let dec = match self.force_encoding {
-            Some(enc) => decode_bytes_with(&bytes, enc),
-            None => decode_bytes(&bytes),
-        };
+        let (text, encoding, line_ending) =
+            match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
+                Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf),
+                Some(Err(_)) => return,
+                None => {
+                    let dec = match self.force_encoding {
+                        Some(enc) => decode_bytes_with(&bytes, enc),
+                        None => decode_bytes(&bytes),
+                    };
+                    (dec.text, dec.encoding, dec.line_ending)
+                }
+            };
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
             if self.gtk.read_buffer(src_buf).is_empty() {
@@ -249,19 +257,15 @@ impl LinuxApp {
                 self.tabs.remove(0);
             }
         }
-        self.add_tab(
-            Some(path.to_owned()),
-            &dec.text,
-            dec.encoding,
-            dec.line_ending,
-        );
+        self.add_tab(Some(path.to_owned()), &text, encoding, line_ending);
     }
 
     unsafe fn save_active(&mut self, save_as: bool) {
         let Some(idx) = self.active_index() else {
             return;
         };
-        let target_path = if !save_as {
+        let is_one = notezero::core::onenote::is_onenote_extension(self.tabs[idx].path.as_deref());
+        let target_path = if !save_as && !is_one {
             self.tabs[idx].path.clone()
         } else {
             None

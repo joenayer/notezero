@@ -139,8 +139,15 @@ fn run_export_html(
             return ExitCode::FAILURE;
         }
     };
-    let decoded = decode_bytes(&bytes);
-    let doc = parse_document(&decoded.text, Some(in_path));
+    let text = match notezero::core::onenote::try_extract_onenote(Some(in_path), &bytes) {
+        Some(Ok(md)) => md,
+        Some(Err(err)) => {
+            eprintln!("Failed to parse OneNote file {in_path}: {err}");
+            return ExitCode::FAILURE;
+        }
+        None => decode_bytes(&bytes).text,
+    };
+    let doc = parse_document(&text, Some(in_path));
     let title = Path::new(in_path)
         .file_name()
         .and_then(|n| n.to_str())

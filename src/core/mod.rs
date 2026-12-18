@@ -2,6 +2,7 @@
 
 pub mod agent_tools;
 pub mod bookmarks;
+pub(crate) mod cab_inflate;
 pub mod checkbox;
 pub mod cli;
 pub mod command_palette;
@@ -21,6 +22,9 @@ pub mod mcp_json;
 pub(crate) mod mcp_schema;
 pub mod mcp_server;
 pub mod multi_cursor;
+pub mod onenote;
+pub(crate) mod onenote_store;
+pub(crate) mod onenote_util;
 pub mod reader;
 pub mod reader_cache;
 pub mod reader_formats;
