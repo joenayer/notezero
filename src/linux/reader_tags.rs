@@ -34,7 +34,7 @@ pub(crate) fn build_css(theme: ThemeMode, zoom_pct: i32) -> String {
     )
 }
 
-use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer, GtkTextIter};
+use crate::linux::gtk_ffi::{cstr, sanitize_for_gtk_utf8, GtkLib, GtkTextBuffer, GtkTextIter};
 
 const PANGO_WEIGHT_BOLD: c_int = 700;
 const PANGO_STYLE_ITALIC: c_int = 2;
@@ -287,9 +287,17 @@ pub(crate) struct LinuxReaderHit {
     pub(crate) kind: LinuxHitKind,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinuxHeadingAnchor {
+    pub(crate) title: String,
+    pub(crate) source_line: usize,
+    pub(crate) rdr_char_offset: usize,
+}
+
 struct SegmentBuilder<'a> {
     out: Vec<(String, Vec<&'static str>)>,
     hits: Vec<LinuxReaderHit>,
+    headings: Vec<LinuxHeadingAnchor>,
     char_pos: usize,
     next_secret_id: usize,
     revealed_secrets: &'a [usize],
@@ -362,7 +370,18 @@ impl<'a> SegmentBuilder<'a> {
     fn push_blocks(&mut self, blocks: &[DocBlock], extra_tag: Option<&'static str>) {
         for blk in blocks {
             match blk {
-                DocBlock::Heading { level, spans, .. } => {
+                DocBlock::Heading {
+                    level,
+                    source_line,
+                    spans,
+                } => {
+                    let rdr_char_offset = self.char_pos;
+                    let title: String = spans.iter().map(|s| s.text.as_str()).collect();
+                    self.headings.push(LinuxHeadingAnchor {
+                        title,
+                        source_line: (*source_line).max(1),
+                        rdr_char_offset,
+                    });
                     let tag = match *level {
                         1 => "h1",
                         2 => "h2",
@@ -503,6 +522,12 @@ impl<'a> SegmentBuilder<'a> {
     }
 }
 
+pub(crate) struct StyledReaderOutput {
+    pub(crate) segments: Vec<(String, Vec<&'static str>)>,
+    pub(crate) hits: Vec<LinuxReaderHit>,
+    pub(crate) headings: Vec<LinuxHeadingAnchor>,
+}
+
 /// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags and returns
 /// interactive hit targets in `GtkTextBuffer` character coordinates.
 pub(crate) unsafe fn render_document_rich(
@@ -511,18 +536,24 @@ pub(crate) unsafe fn render_document_rich(
     doc: &Document,
     theme: ThemeMode,
     revealed_secrets: &[usize],
-) -> Vec<LinuxReaderHit> {
+) -> (Vec<LinuxReaderHit>, Vec<LinuxHeadingAnchor>) {
     ensure_reader_tags(gtk, rdr_buf, theme);
     gtk.write_buffer(rdr_buf, "");
-    let (segments, hits) = build_styled_segments_with_hits(&doc.blocks, revealed_secrets);
-    for (text, tags) in segments {
+    let styled = build_styled_segments_with_hits(&doc.blocks, revealed_secrets);
+    for (text, tags) in styled.segments {
         if text.is_empty() {
             continue;
         }
+        let (clean, _) = sanitize_for_gtk_utf8(&text);
         let start_off = (gtk.gtk_text_buffer_get_char_count)(rdr_buf);
         let mut end = GtkTextIter::zeroed();
         (gtk.gtk_text_buffer_get_end_iter)(rdr_buf, &mut end);
-        (gtk.gtk_text_buffer_insert)(rdr_buf, &mut end, text.as_ptr().cast(), text.len() as c_int);
+        (gtk.gtk_text_buffer_insert)(
+            rdr_buf,
+            &mut end,
+            clean.as_ptr().cast(),
+            clean.len() as c_int,
+        );
         if !tags.is_empty() {
             let mut s_it = GtkTextIter::zeroed();
             let mut e_it = GtkTextIter::zeroed();
@@ -534,21 +565,26 @@ pub(crate) unsafe fn render_document_rich(
             }
         }
     }
-    hits
+    (styled.hits, styled.headings)
 }
 
-/// Pure-Rust styled segment + interactive hit builder (unit-testable without a GTK display).
+/// Pure-Rust styled segment + interactive hit + heading anchor builder (unit-testable without GTK).
 pub(crate) fn build_styled_segments_with_hits(
     blocks: &[DocBlock],
     revealed_secrets: &[usize],
-) -> (Vec<(String, Vec<&'static str>)>, Vec<LinuxReaderHit>) {
+) -> StyledReaderOutput {
     let mut b = SegmentBuilder {
         out: Vec::new(),
         hits: Vec::new(),
+        headings: Vec::new(),
         char_pos: 0,
         next_secret_id: 0,
         revealed_secrets,
     };
     b.push_blocks(blocks, None);
-    (b.out, b.hits)
+    StyledReaderOutput {
+        segments: b.out,
+        hits: b.hits,
+        headings: b.headings,
+    }
 }

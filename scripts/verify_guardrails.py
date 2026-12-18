@@ -731,6 +731,7 @@ def main() -> int:
     check_onenote_reader_invariants(errors)
     check_v084_honest_audit_invariants(errors)
     check_v084_hardening_and_linux_parity(errors)
+    check_v084_linux_qa_dogfood_fixes(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -740,7 +741,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (39/39): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (40/40): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1161,6 +1162,33 @@ def check_v084_hardening_and_linux_parity(errors: list[str]) -> None:
     sio = (ROOT / "src/linux/session_io.rs").read_text(encoding="utf-8")
     if "File::create(" in sio:
         errors.append("Rule 39: src/linux/session_io.rs must use OpenOptions::create_new(true), not File::create")
+
+
+
+def check_v084_linux_qa_dogfood_fixes(errors: list[str]) -> None:
+    """Rule 40: Lock in QA dogfood fixes (#58-#61):
+    #58 embedded NUL byte UTF-8 sanitization for GTK buffers,
+    #59 #heading / [[#Heading]] / [[note#Heading]] anchor matching & Reader+Source scroll,
+    #60 tab deduplication on open_path / WikiLink click,
+    #61 visible error feedback for read-only/failed saves and corrupt OneNote files."""
+    required_tokens = [
+        ("src/linux/gtk_ffi.rs", "pub fn sanitize_for_gtk_utf8"),
+        ("src/linux/reader_tags.rs", "sanitize_for_gtk_utf8"),
+        ("src/linux/reader_tags.rs", "pub(crate) struct LinuxHeadingAnchor"),
+        ("src/core/wikilinks.rs", "pub fn heading_matches_anchor"),
+        ("src/core/wikilinks.rs", "pub fn slugify_heading"),
+        ("src/linux/reader_interactive.rs", "find_open_tab_index"),
+        ("src/linux/reader_interactive.rs", "scroll_tab_to_heading"),
+        ("src/linux/reader_interactive.rs", "on_deferred_scroll"),
+        ("src/linux/mod.rs", "find_open_tab_index"),
+        ("src/linux/reader_interactive.rs", "Save failed ("),
+        ("src/linux/mod.rs", "Failed to open OneNote ("),
+        ("src/win32/secret_ui.rs", "heading_matches_anchor"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 40: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

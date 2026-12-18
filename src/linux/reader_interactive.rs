@@ -1,5 +1,7 @@
-//! Interactive click handling for Linux GTK 3 Reader View:
-//! - `[[WikiLinks]]` (including `#heading` jumps) and safe external URLs (`xdg-open`)
+//! Interactive click handling, heading anchor navigation, tab deduplication, and status
+//! refresh for Linux GTK 3 Reader View:
+//! - `[[WikiLinks]]` (same-file `[[#Heading]]`, cross-file `[[note#Heading]]`, tab dedup)
+//! - Local Markdown anchors (`[Text](#heading)`) and safe external URLs (`xdg-open`)
 //! - `- [ ]` / `- [x]` task checkboxes (`toggle_task_line` with read-only guard)
 //! - Secret Shield pills (click to reveal/mask + copy raw secret to GTK clipboard)
 
@@ -7,13 +9,14 @@ use std::ffi::{c_int, c_uint};
 use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
-use notezero::core::encoding::compute_stats;
-use notezero::core::reader::{detect_format, extract_outline, parse_document};
+use notezero::core::encoding::{compute_stats, encode_bytes};
+use notezero::core::reader::detect_format;
 use notezero::core::security::is_safe_link;
-use notezero::core::wikilinks::{resolve_wikilink, WIKILINK_SCHEME};
+use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
 
 use crate::linux::gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkTextIter, GtkWidget, GTK_TEXT_WINDOW_TEXT,
+    cstr, GCallback, GPointer, GtkLib, GtkTextIter, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE,
+    GTK_TEXT_WINDOW_TEXT,
 };
 use crate::linux::reader_tags::{LinuxHitKind, LinuxReaderHit};
 use crate::linux::LinuxApp;
@@ -46,13 +49,15 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     tab.format = detect_format(tab.path.as_deref(), &text);
     let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
     let rdr_buf = (app.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
-    tab.reader_hits = crate::linux::reader_tags::render_document_rich(
+    let (hits, headings) = crate::linux::reader_tags::render_document_rich(
         &app.gtk,
         rdr_buf,
         &doc,
         app.theme,
         &tab.revealed_secrets,
     );
+    tab.reader_hits = hits;
+    tab.reader_headings = headings;
 
     let stats = compute_stats(&text);
     let prefix = if tab.dirty { "*" } else { "" };
@@ -66,17 +71,62 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     let sub = cstr(tab.path.as_deref().unwrap_or("Unsaved buffer"));
     (app.gtk.gtk_header_bar_set_subtitle)(app.header, sub.as_ptr());
 
-    let status = cstr(&format!(
-        "{} lines  |  {} words  |  {} chars  |  {} min read  |  {}  |  {}  |  {}{ro}",
-        stats.lines,
-        stats.words,
-        stats.chars,
-        stats.reading_minutes,
-        tab.format.badge(),
-        tab.line_ending.short_name(),
-        tab.encoding.display_name(),
-    ));
+    let status_text = if let Some(notice) = app.status_notice.as_deref() {
+        notice.to_owned()
+    } else {
+        format!(
+            "{} lines  |  {} words  |  {} chars  |  {} min read  |  {}  |  {}  |  {}{ro}",
+            stats.lines,
+            stats.words,
+            stats.chars,
+            stats.reading_minutes,
+            tab.format.badge(),
+            tab.line_ending.short_name(),
+            tab.encoding.display_name(),
+        )
+    };
+    let status = cstr(&status_text);
     (app.gtk.gtk_label_set_text)(app.status_label, status.as_ptr());
+}
+
+pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    let is_one = notezero::core::onenote::is_onenote_extension(app.tabs[idx].path.as_deref());
+    let target_path = if !save_as && !is_one && !app.tabs[idx].read_only {
+        app.tabs[idx].path.clone()
+    } else {
+        None
+    }
+    .or_else(|| app.choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "Save File"));
+    let Some(path) = target_path else {
+        return;
+    };
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    let text = app.gtk.read_buffer(src_buf);
+    let (bytes, _) = encode_bytes(&text, app.tabs[idx].encoding, app.tabs[idx].line_ending);
+    match std::fs::write(&path, bytes) {
+        Ok(()) => {
+            let title = Path::new(&path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&path)
+                .to_owned();
+            app.tabs[idx].path = Some(path);
+            app.tabs[idx].title = title;
+            app.tabs[idx].dirty = false;
+            app.tabs[idx].read_only = false;
+            app.status_notice = None;
+            (app.gtk.gtk_text_view_set_editable)(app.tabs[idx].src_view, 1);
+            app.refresh_reader_and_status(idx);
+        }
+        Err(e) => {
+            let msg = format!("Save failed ({path}): {e}");
+            eprintln!("notezero: {msg}");
+            set_status_notice(app, &msg);
+        }
+    }
 }
 
 pub(crate) unsafe fn mark_last_tab_read_only(app: &mut LinuxApp) {
@@ -84,6 +134,29 @@ pub(crate) unsafe fn mark_last_tab_read_only(app: &mut LinuxApp) {
         t.read_only = true;
         (app.gtk.gtk_text_view_set_editable)(t.src_view, 0);
     }
+    if let Some(idx) = app.active_index() {
+        refresh_reader_and_status(app, idx);
+    }
+}
+
+/// Finds an already-open tab whose path matches `target_path` (canonicalized when possible,
+/// falling back to exact string equality) so opening a WikiLink never duplicates tabs.
+pub(crate) fn find_open_tab_index(tab_paths: &[Option<&str>], target_path: &str) -> Option<usize> {
+    let target_canon = std::fs::canonicalize(target_path).ok();
+    for (idx, opt_path) in tab_paths.iter().enumerate() {
+        let Some(existing) = opt_path else {
+            continue;
+        };
+        if *existing == target_path {
+            return Some(idx);
+        }
+        if let (Some(tc), Ok(ec)) = (&target_canon, std::fs::canonicalize(existing)) {
+            if *tc == ec {
+                return Some(idx);
+            }
+        }
+    }
+    None
 }
 
 /// Looks up the interactive Reader hit target covering `char_off` (inclusive start, exclusive end).
@@ -95,7 +168,8 @@ pub(crate) fn hit_at_char_offset(
         .find(|h| char_off >= h.start_char && char_off < h.end_char)
 }
 
-unsafe fn set_status_notice(app: &LinuxApp, msg: &str) {
+pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
+    app.status_notice = Some(msg.to_owned());
     let s = cstr(msg);
     (app.gtk.gtk_label_set_text)(app.status_label, s.as_ptr());
 }
@@ -112,30 +186,74 @@ unsafe fn copy_to_gtk_clipboard(app: &LinuxApp, text: &str) {
     (app.gtk.gtk_clipboard_set_text)(clip, text.as_ptr().cast(), text.len() as c_int);
 }
 
-unsafe fn scroll_active_to_line(app: &LinuxApp, idx: usize, line_1based: usize) {
+unsafe fn scroll_tab_views(app: &LinuxApp, idx: usize, line_1based: usize, rdr_char_off: usize) {
     let Some(tab) = app.tabs.get(idx) else {
         return;
     };
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
     let text = app.gtk.read_buffer(src_buf);
-    let mut char_off: usize = 0;
+    let mut src_char_off: usize = 0;
     for (i, line) in text.split('\n').enumerate() {
         if i + 1 >= line_1based {
             break;
         }
-        char_off += line.chars().count() + 1;
+        src_char_off += line.chars().count() + 1;
     }
-    let mut it = GtkTextIter::zeroed();
-    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut it, char_off as c_int);
-    (app.gtk.gtk_text_view_scroll_to_iter)(tab.src_view, &mut it, 0.15, 1, 0.0, 0.15);
+    let mut src_it = GtkTextIter::zeroed();
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut src_it, src_char_off as c_int);
+    (app.gtk.gtk_text_view_scroll_to_iter)(tab.src_view, &mut src_it, 0.0, 1, 0.0, 0.05);
+
+    let rdr_buf = (app.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
+    let mut rdr_it = GtkTextIter::zeroed();
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(rdr_buf, &mut rdr_it, rdr_char_off as c_int);
+    (app.gtk.gtk_text_view_scroll_to_iter)(tab.rdr_view, &mut rdr_it, 0.0, 1, 0.0, 0.05);
+}
+
+unsafe extern "C" fn on_deferred_scroll(data: GPointer) -> c_int {
+    let app = &mut *(data as *mut LinuxApp);
+    if let Some((idx, line_1based, rdr_char_off)) = app.pending_scroll.take() {
+        scroll_tab_views(app, idx, line_1based, rdr_char_off);
+    }
+    0
+}
+
+unsafe fn scroll_tab_to_heading(app: &mut LinuxApp, idx: usize, heading: &str) -> bool {
+    let target = app.tabs.get(idx).and_then(|tab| {
+        tab.reader_headings
+            .iter()
+            .find(|h| heading_matches_anchor(&h.title, heading))
+            .map(|h| (h.source_line.max(1), h.rdr_char_offset))
+    });
+    let Some((line_1based, rdr_char_off)) = target else {
+        return false;
+    };
+    scroll_tab_views(app, idx, line_1based, rdr_char_off);
+    app.pending_scroll = Some((idx, line_1based, rdr_char_off));
+    let app_ptr: GPointer = (app as *mut LinuxApp).cast();
+    (app.gtk.g_timeout_add)(30, on_deferred_scroll, app_ptr);
+    true
 }
 
 unsafe fn handle_link_click(app: &mut LinuxApp, idx: usize, url: &str, safe: bool) {
+    if let Some(anchor) = url.strip_prefix('#') {
+        if !scroll_tab_to_heading(app, idx, anchor) {
+            set_status_notice(app, &format!("Heading not found: #{anchor}"));
+        }
+        return;
+    }
     if let Some(target) = url.strip_prefix(WIKILINK_SCHEME) {
         let (note_target, heading_opt) = match target.split_once('#') {
             Some((n, h)) => (n.trim(), Some(h.trim())),
             None => (target.trim(), None),
         };
+        if note_target.is_empty() {
+            if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
+                if !scroll_tab_to_heading(app, idx, heading) {
+                    set_status_notice(app, &format!("Heading not found: [[#{heading}]]"));
+                }
+            }
+            return;
+        }
         let active_path_owned = app.tabs.get(idx).and_then(|t| t.path.clone());
         let active_path = active_path_owned.as_deref().map(Path::new);
         let ws_root = active_path.and_then(Path::parent);
@@ -144,17 +262,8 @@ unsafe fn handle_link_click(app: &mut LinuxApp, idx: usize, url: &str, safe: boo
                 app.open_path(path_str);
                 if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
                     if let Some(new_idx) = app.active_index() {
-                        let src_buf =
-                            (app.gtk.gtk_text_view_get_buffer)(app.tabs[new_idx].src_view);
-                        let text = app.gtk.read_buffer(src_buf);
-                        let doc = parse_document(&text, app.tabs[new_idx].path.as_deref());
-                        let outline = extract_outline(&doc);
-                        let needle = heading.to_ascii_lowercase();
-                        if let Some(item) = outline
-                            .iter()
-                            .find(|o| o.title.to_ascii_lowercase().contains(&needle))
-                        {
-                            scroll_active_to_line(app, new_idx, item.source_line.max(1));
+                        if !scroll_tab_to_heading(app, new_idx, heading) {
+                            set_status_notice(app, &format!("Heading not found: #{heading}"));
                         }
                     }
                 }
@@ -220,6 +329,7 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
             let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
             let text = app.gtk.read_buffer(src_buf);
             if let Some(updated) = toggle_task_line(&text, line_1based) {
+                app.status_notice = None;
                 app.suppress_change = true;
                 app.gtk.write_buffer(src_buf, &updated);
                 app.suppress_change = false;
@@ -238,16 +348,17 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
                     copy_to_gtk_clipboard(app, &raw);
                     true
                 };
-            app.refresh_reader_and_status(idx);
             let msg = if revealed {
                 "Secret revealed & copied to clipboard."
             } else {
                 "Secret masked."
             };
-            set_status_notice(app, msg);
+            app.status_notice = Some(msg.to_owned());
+            app.refresh_reader_and_status(idx);
             1
         }
         LinuxHitKind::Link { url, safe } => {
+            app.status_notice = None;
             handle_link_click(app, idx, &url, safe);
             1
         }
@@ -257,15 +368,19 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linux::gtk_ffi::sanitize_for_gtk_utf8;
     use crate::linux::reader_tags::build_styled_segments_with_hits;
     use notezero::core::reader::parse_document;
 
     #[test]
     fn linux_reader_hits_capture_wikilink_checkbox_and_secret_pill() {
         let synthetic_tok = format!("{}{}", "ghp_", "1234567890abcdef1234567890abcdef1234");
-        let md = format!("# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY={synthetic_tok}\n");
+        let md = format!(
+            "# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY={synthetic_tok}\n\n## Deep Section\n"
+        );
         let doc = parse_document(&md, Some("notes.md"));
-        let (segs, hits) = build_styled_segments_with_hits(&doc.blocks, &[]);
+        let styled = build_styled_segments_with_hits(&doc.blocks, &[]);
+        let (segs, hits, headings) = (styled.segments, styled.hits, styled.headings);
         let rendered: String = segs.iter().map(|(t, _)| t.as_str()).collect();
 
         let task_hit = hits
@@ -290,11 +405,39 @@ mod tests {
             "secret must be masked when unrevealed"
         );
 
-        let (rev_segs, _) = build_styled_segments_with_hits(&doc.blocks, &[0]);
+        let rev_segs = build_styled_segments_with_hits(&doc.blocks, &[0]).segments;
         let rev_rendered: String = rev_segs.iter().map(|(t, _)| t.as_str()).collect();
         assert!(
             rev_rendered.contains(&synthetic_tok),
             "secret must be shown when revealed"
         );
+
+        // Issue #59: heading anchors match both slugified (#deep-section) and WikiLink (#Deep Section)
+        let deep = headings
+            .iter()
+            .find(|h| heading_matches_anchor(&h.title, "deep-section"));
+        assert!(deep.is_some(), "expected Deep Section heading anchor");
+        assert!(headings
+            .iter()
+            .any(|h| heading_matches_anchor(&h.title, "Deep Section")));
+    }
+
+    #[test]
+    fn gtk_utf8_sanitizer_replaces_embedded_nul_bytes_safely() {
+        let (clean, count) = sanitize_for_gtk_utf8("# Title\nHello \0 World\0!\n");
+        assert_eq!(count, 2);
+        assert!(!clean.as_bytes().contains(&0));
+        assert!(clean.contains("Hello \u{FFFD} World\u{FFFD}!"));
+
+        let (unchanged, zero) = sanitize_for_gtk_utf8("Plain UTF-8 Café");
+        assert_eq!(zero, 0);
+        assert_eq!(unchanged.as_ref(), "Plain UTF-8 Café");
+    }
+
+    #[test]
+    fn find_open_tab_index_deduplicates_exact_and_canonical_paths() {
+        let tabs = [Some("/tmp/daily.md"), None, Some("/tmp/project-alpha.md")];
+        assert_eq!(find_open_tab_index(&tabs, "/tmp/project-alpha.md"), Some(2));
+        assert_eq!(find_open_tab_index(&tabs, "/tmp/other.md"), None);
     }
 }
