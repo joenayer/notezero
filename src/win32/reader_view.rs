@@ -309,7 +309,10 @@ impl<'a> PaintCtx<'a> {
                             },
                         );
                     } else if let Some(ref url) = span.style.link {
-                        if span.style.link_safe && is_safe_link(url) {
+                        if span.style.link_safe
+                            && (is_safe_link(url)
+                                || url.starts_with(notezero::core::wikilinks::WIKILINK_SCHEME))
+                        {
                             self.push_hit(
                                 x,
                                 y_doc,
@@ -458,6 +461,7 @@ pub fn paint_reader_view(
                     h,
                     cull_margin,
                 ) {
+                    ctx.next_secret_id = idx.saturating_mul(64);
                     let _ = ctx.render_blocks_with_diff(
                         &doc.blocks[idx..idx + 1],
                         span_at(idx),
@@ -469,6 +473,7 @@ pub fn paint_reader_view(
             } else {
                 let mut y = scale_dp(20, dpi);
                 for (idx, block) in doc.blocks.iter().enumerate() {
+                    ctx.next_secret_id = idx.saturating_mul(64);
                     state.block_tops.push(y);
                     y = ctx.render_blocks_with_diff(
                         std::slice::from_ref(block),

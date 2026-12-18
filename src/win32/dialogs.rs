@@ -85,7 +85,7 @@ pub fn show_info(hwnd: HWND, title: &str, message: &str) {
 /// Opens the native Win32 File Open dialog.
 pub fn open_file_dialog(hwnd: HWND) -> Option<String> {
     let mut file_buf = vec![0u16; 4096];
-    let filter: Vec<u16> = "All Supported\0*.txt;*.md;*.markdown;*.json;*.jsonl;*.csv;*.tsv;*.log;*.diff;*.patch;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.properties;*.html;*.htm;*.svg;*.rst;*.rtf;*.sql\0Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md;*.markdown\0Config & Data (*.json;*.yaml;*.toml;*.xml;*.ini;*.csv)\0*.json;*.jsonl;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.csv;*.tsv\0All Files (*.*)\0*.*\0\0"
+    let filter: Vec<u16> = "All Supported\0*.txt;*.md;*.markdown;*.json;*.jsonl;*.csv;*.tsv;*.log;*.diff;*.patch;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.properties;*.html;*.htm;*.svg;*.rst;*.rtf;*.sql;*.one;*.onepkg\0OneNote (*.one;*.onepkg)\0*.one;*.onepkg\0Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md;*.markdown\0Config & Data (*.json;*.yaml;*.toml;*.xml;*.ini;*.csv)\0*.json;*.jsonl;*.yaml;*.yml;*.toml;*.xml;*.ini;*.cfg;*.conf;*.env;*.csv;*.tsv\0All Files (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };

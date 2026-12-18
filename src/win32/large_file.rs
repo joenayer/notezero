@@ -8,7 +8,7 @@ use notezero::core::encoding::{
     compute_stats, decode_bytes, decode_bytes_with, to_utf16_crlf_nul, Encoding, LineEnding,
     TextStats,
 };
-use notezero::core::reader::{parse_document, DocBlock, DocFormat, Document};
+use notezero::core::reader::{DocBlock, DocFormat, Document};
 use notezero::core::settings::ReaderMode;
 
 /// Files larger than 256 KiB auto-disable Win32 `EDIT` word wrap, open directly in Source
@@ -241,11 +241,19 @@ pub(crate) fn parse_reader_document_cached_opts(
 /// Parses a `Document` for Reader View, capping multi-MB files to `READER_PREVIEW_MAX_BYTES`
 /// and prepending a subtle notice banner directing the user to Source view for the full file.
 pub(crate) fn parse_reader_document(text: &str, path: Option<&str>) -> Document {
+    parse_reader_document_with_options(text, path, true)
+}
+
+pub(crate) fn parse_reader_document_with_options(
+    text: &str,
+    path: Option<&str>,
+    mask_secrets: bool,
+) -> Document {
     if text.len() <= READER_PREVIEW_MAX_BYTES {
-        return parse_document(text, path);
+        return notezero::core::reader::parse_document_with_options(text, path, mask_secrets);
     }
     let prefix = slice_reader_prefix(text, READER_PREVIEW_MAX_BYTES);
-    let mut doc = parse_document(prefix, path);
+    let mut doc = notezero::core::reader::parse_document_with_options(prefix, path, mask_secrets);
     let size_label = format_file_size(text.len());
     doc.blocks.insert(
         0,

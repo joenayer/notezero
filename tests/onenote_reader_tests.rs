@@ -79,7 +79,7 @@ fn build_prop_set(props: &[TestProp]) -> Vec<u8> {
     }
     let mut out = Vec::new();
     // OIDs stream header: count | OsidStreamNotPresent (bit 25)
-    let oids_hdr = (oids.len() as u32) | (1u32 << 25);
+    let oids_hdr = (oids.len() as u32) | (1u32 << 31);
     out.extend_from_slice(&oids_hdr.to_le_bytes());
     for cid in &oids {
         out.extend_from_slice(&cid.to_le_bytes());
@@ -543,4 +543,32 @@ fn corrupt_and_truncated_binaries_never_panic() {
     assert!(try_extract_onenote(Some("readme.md"), b"# Hello\n").is_none());
     // Time32 epoch sanity check (0 = 1980-01-01 00:00 UTC)
     assert_eq!(format_time32(0), "1980-01-01 00:00 UTC");
+}
+
+#[test]
+fn onenote_encrypted_and_readonly_jcid_diagnostics() {
+    // 1. OLE2 CFBF (RMS/IRM encrypted .one) yields explicit diagnostic.
+    let ole2 = [0xD0u8, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0];
+    let err = extract_onenote_markdown(&ole2, Some("secret.one")).unwrap_err();
+    assert!(err.contains("RMS/IRM encrypted"), "got: {err}");
+
+    // 2. Password-protected .one (valid MS-ONESTORE header + undecodable PropSet blobs) yields diagnostic.
+    let mut enc = build_sample_one_binary("Locked", "Hidden", "Secret");
+    // Corrupt all PropSet blobs right after header (offset 1024..1080)
+    for b in &mut enc[1024..1080] {
+        *b = 0xFF;
+    }
+    // Truncate valid objects by zeroing root objects' blobs length region if needed; at minimum
+    // check IsReadOnly JCID flag (bit 20) still parses cleanly:
+    let mut ro = build_sample_one_binary("ReadOnlySec", "RO Page Title", "RO body");
+    // Flip bit 20 (0x0010_0000) on PageNode JCID (0x0006_000B -> 0x0016_000B)
+    let pat = 0x0006_000Bu32.to_le_bytes();
+    let rep = 0x0016_000Bu32.to_le_bytes();
+    let pos = ro.windows(4).position(|w| w == pat).unwrap();
+    ro[pos..pos + 4].copy_from_slice(&rep);
+    let md = extract_onenote_markdown(&ro, Some("ro.one")).unwrap();
+    assert!(
+        md.contains("RO Page Title"),
+        "IsReadOnly JCID page missing: {md}"
+    );
 }

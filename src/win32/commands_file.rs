@@ -25,7 +25,7 @@ use crate::win32::dialogs::{
     atomic_write_file, format_local_timestamp, prompt_save_changes, save_file_dialog, show_info,
     SaveChoice,
 };
-use crate::win32::large_file::{initial_view_mode, is_large_file, parse_reader_document};
+use crate::win32::large_file::{initial_view_mode, is_large_file};
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::{from_wide, to_wide};
 
@@ -107,7 +107,10 @@ impl AppState {
             doc_gen: 1,
             outline: data.outline,
             stats: data.stats,
-            reader: ReaderViewState::default(),
+            reader: ReaderViewState {
+                unmask_secrets: !self.settings.mask_secrets,
+                ..Default::default()
+            },
             file_stamp: data.file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
@@ -174,7 +177,11 @@ impl AppState {
         let format = detect_format(Some(path), &text);
         let target_mode = initial_view_mode(format, text.len());
         let (doc, outline) = if target_mode != ReaderMode::Source {
-            let parsed = parse_reader_document(&text, Some(path));
+            let parsed = crate::win32::large_file::parse_reader_document_with_options(
+                &text,
+                Some(path),
+                self.settings.mask_secrets,
+            );
             let ol = extract_outline(&parsed);
             (Some(parsed), ol)
         } else {
@@ -201,7 +208,10 @@ impl AppState {
             doc_gen: 1,
             outline,
             stats,
-            reader: ReaderViewState::default(),
+            reader: ReaderViewState {
+                unmask_secrets: !self.settings.mask_secrets,
+                ..Default::default()
+            },
             file_stamp,
             conflict_notified_stamp: None,
             missing_notified: false,
@@ -280,6 +290,7 @@ impl AppState {
         tab.path = Some(path.clone());
         tab.title = title;
         tab.dirty = false;
+        tab.read_only = false;
         tab.file_stamp = FileStamp::read_from_path(&path);
         tab.conflict_notified_stamp = None;
         tab.missing_notified = false;
