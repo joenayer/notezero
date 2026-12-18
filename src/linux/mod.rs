@@ -12,9 +12,7 @@ use std::ffi::{c_int, CStr};
 use std::path::Path;
 
 use notezero::core::cli::GuiLaunchArgs;
-use notezero::core::encoding::{
-    decode_bytes, decode_bytes_with, encode_bytes, Encoding, LineEnding,
-};
+use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
@@ -35,6 +33,7 @@ struct LinuxTab {
     dirty: bool,
     read_only: bool,
     reader_hits: Vec<reader_tags::LinuxReaderHit>,
+    reader_headings: Vec<reader_tags::LinuxHeadingAnchor>,
     revealed_secrets: Vec<usize>,
     page_root: GtkWidget,
     paned: GtkWidget,
@@ -71,6 +70,8 @@ struct LinuxApp {
     zoom_pct: i32,
     word_wrap: bool,
     pub(crate) find_files_state: GPointer,
+    pub(crate) pending_scroll: Option<(usize, usize, usize)>,
+    pub(crate) status_notice: Option<String>,
 }
 
 impl LinuxApp {
@@ -192,6 +193,7 @@ impl LinuxApp {
             dirty: false,
             read_only: false,
             reader_hits: Vec::new(),
+            reader_headings: Vec::new(),
             revealed_secrets: Vec::new(),
             page_root: paned,
             paned,
@@ -209,21 +211,53 @@ impl LinuxApp {
     }
 
     unsafe fn open_path(&mut self, path: &str) {
-        let Ok(bytes) = std::fs::read(path) else {
+        let tab_paths: Vec<Option<&str>> = self.tabs.iter().map(|t| t.path.as_deref()).collect();
+        if let Some(existing_idx) = reader_interactive::find_open_tab_index(&tab_paths, path) {
+            (self.gtk.gtk_notebook_set_current_page)(self.notebook, existing_idx as c_int);
+            self.refresh_reader_and_status(existing_idx);
             return;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                let msg = format!("Failed to open {path}: {e}");
+                eprintln!("notezero: {msg}");
+                reader_interactive::set_status_notice(self, &msg);
+                return;
+            }
         };
-        let (text, encoding, line_ending, is_ro) =
+        let fs_ro = std::fs::metadata(path)
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(false);
+        let (text, encoding, line_ending, mut is_ro) =
             match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
                 Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
-                Some(Err(_)) => return,
+                Some(Err(err)) => {
+                    let msg = format!("Failed to open OneNote ({path}): {err}");
+                    eprintln!("notezero: {msg}");
+                    reader_interactive::set_status_notice(self, &msg);
+                    return;
+                }
                 None => {
                     let dec = match self.force_encoding {
                         Some(enc) => decode_bytes_with(&bytes, enc),
                         None => decode_bytes(&bytes),
                     };
-                    (dec.text, dec.encoding, dec.line_ending, false)
+                    (dec.text, dec.encoding, dec.line_ending, fs_ro)
                 }
             };
+        let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
+        if nul_count > 0 {
+            is_ro = true;
+            self.status_notice = Some(format!(
+                "Opened read-only: replaced {nul_count} embedded NUL byte(s) — Save As to write copy."
+            ));
+        } else if fs_ro && !notezero::core::onenote::is_onenote_extension(Some(path)) {
+            self.status_notice =
+                Some("Opened read-only (file permissions) — Save As to write copy.".to_owned());
+        } else {
+            self.status_notice = None;
+        }
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
             if self.gtk.read_buffer(src_buf).is_empty() {
@@ -238,35 +272,7 @@ impl LinuxApp {
     }
 
     unsafe fn save_active(&mut self, save_as: bool) {
-        let Some(idx) = self.active_index() else {
-            return;
-        };
-        let is_one = notezero::core::onenote::is_onenote_extension(self.tabs[idx].path.as_deref());
-        let target_path = if !save_as && !is_one {
-            self.tabs[idx].path.clone()
-        } else {
-            None
-        }
-        .or_else(|| self.choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "Save File"));
-        let Some(path) = target_path else {
-            return;
-        };
-        let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[idx].src_view);
-        let text = self.gtk.read_buffer(src_buf);
-        let (bytes, _) = encode_bytes(&text, self.tabs[idx].encoding, self.tabs[idx].line_ending);
-        if std::fs::write(&path, bytes).is_ok() {
-            let title = Path::new(&path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&path)
-                .to_owned();
-            self.tabs[idx].path = Some(path);
-            self.tabs[idx].title = title;
-            self.tabs[idx].dirty = false;
-            self.tabs[idx].read_only = false;
-            (self.gtk.gtk_text_view_set_editable)(self.tabs[idx].src_view, 1);
-            self.refresh_reader_and_status(idx);
-        }
+        reader_interactive::save_active_tab(self, save_as);
     }
 
     unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
@@ -321,6 +327,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         .or_else(|| app.active_index());
     if let Some(idx) = target_idx {
         app.tabs[idx].dirty = true;
+        app.status_notice = None;
         if app.active_index() == Some(idx) {
             app.refresh_reader_and_status(idx);
         }
@@ -462,6 +469,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             zoom_pct: 100,
             word_wrap: true,
             find_files_state: std::ptr::null_mut(),
+            pending_scroll: None,
+            status_notice: None,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 

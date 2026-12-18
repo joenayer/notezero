@@ -269,3 +269,17 @@ fn wikilinks_backlinks_frontmatter_pills_and_pkm_index() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn heading_anchor_slug_matching_covers_wikilinks_and_markdown_anchors() {
+    use notezero::core::wikilinks::{heading_matches_anchor, slugify_heading};
+
+    assert_eq!(slugify_heading("Deep Section"), "deep-section");
+    assert_eq!(slugify_heading("Bottom Anchor! (v2)"), "bottom-anchor-v2");
+    assert!(heading_matches_anchor("Deep Section", "deep-section"));
+    assert!(heading_matches_anchor("Deep Section", "#deep-section"));
+    assert!(heading_matches_anchor("Deep Section", "Deep Section"));
+    assert!(heading_matches_anchor("Bottom Anchor", "bottom-anchor"));
+    assert!(!heading_matches_anchor("Deep Section", ""));
+    assert!(!heading_matches_anchor("Deep Section", "nonexistent"));
+}

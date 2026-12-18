@@ -491,3 +491,43 @@ fn walk_markdown_files<F: FnMut(&str, &Path)>(
         }
     }
 }
+
+/// Converts a Markdown heading title or `#anchor` fragment into a GitHub-style slug
+/// (lowercased alphanumerics separated by single `-`).
+pub fn slugify_heading(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_dash = true;
+    for ch in text.trim().chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+            prev_dash = false;
+        } else if (ch == '-' || ch == '_' || ch.is_whitespace()) && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// Returns `true` when `title` matches a `#heading` or `[[#Heading]]` anchor fragment
+/// either by case-insensitive substring or by GitHub-style slug comparison.
+pub fn heading_matches_anchor(title: &str, anchor: &str) -> bool {
+    let needle = anchor.trim().trim_start_matches('#').trim();
+    if needle.is_empty() {
+        return false;
+    }
+    if title
+        .to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
+    {
+        return true;
+    }
+    let s_title = slugify_heading(title);
+    let s_anchor = slugify_heading(needle);
+    !s_anchor.is_empty() && (s_title == s_anchor || s_title.contains(&s_anchor))
+}

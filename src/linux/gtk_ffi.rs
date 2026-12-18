@@ -471,10 +471,25 @@ impl GtkLib {
     }
 
     pub unsafe fn write_buffer(&self, buf: GtkTextBuffer, text: &str) {
-        (self.gtk_text_buffer_set_text)(buf, text.as_ptr().cast(), text.len() as c_int);
+        let (clean, _) = sanitize_for_gtk_utf8(text);
+        (self.gtk_text_buffer_set_text)(buf, clean.as_ptr().cast(), clean.len() as c_int);
     }
 }
 
 pub fn cstr(s: &str) -> CString {
     CString::new(s).unwrap_or_else(|_| CString::new("").unwrap_or_default())
+}
+
+/// Replaces embedded NUL (`\0`) bytes with `U+FFFD` so GLib's `g_utf8_validate`
+/// inside `gtk_text_buffer_set_text` / `gtk_text_buffer_insert` never rejects valid Rust `&str`.
+pub fn sanitize_for_gtk_utf8(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
+    let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
+    if nul_count == 0 {
+        (std::borrow::Cow::Borrowed(text), 0)
+    } else {
+        (
+            std::borrow::Cow::Owned(text.replace('\0', "\u{FFFD}")),
+            nul_count,
+        )
+    }
 }

@@ -146,12 +146,45 @@ pub(crate) fn update_selection_inspector(app: &mut AppState, start_u16: u32, end
 
 /// Opens a clicked Reader View link: resolves `[[WikiLinks]]` internally into a NoteZero
 /// tab, or opens safe external links via `ShellExecuteW` (blocking CVE-2026-20841 schemes).
+fn jump_to_heading_anchor(app: &mut AppState, heading: &str) -> bool {
+    if let Some(item) = app
+        .tab()
+        .outline
+        .iter()
+        .find(|o| notezero::core::wikilinks::heading_matches_anchor(&o.title, heading))
+    {
+        let line = item.source_line.max(1);
+        app.jump_to_source_line(line);
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
+    if let Some(anchor) = url.strip_prefix('#') {
+        if !jump_to_heading_anchor(app, anchor) {
+            app.status_notice = Some(StatusNotice::warn(format!("Heading not found: #{anchor}")));
+            app.invalidate();
+        }
+        return;
+    }
     if let Some(target) = url.strip_prefix(notezero::core::wikilinks::WIKILINK_SCHEME) {
         let (note_target, heading_opt) = match target.split_once('#') {
             Some((n, h)) => (n.trim(), Some(h.trim())),
             None => (target.trim(), None),
         };
+        if note_target.is_empty() {
+            if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
+                if !jump_to_heading_anchor(app, heading) {
+                    app.status_notice = Some(StatusNotice::warn(format!(
+                        "Heading not found: [[#{heading}]]"
+                    )));
+                    app.invalidate();
+                }
+            }
+            return;
+        }
         let active_path = app.tab().path.as_deref().map(std::path::Path::new);
         let ws_root = app.parity.workspace.tree.root();
         if let Some(resolved) =
@@ -160,16 +193,7 @@ pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
             if let Some(s) = resolved.to_str() {
                 if app.open_file(s, None) {
                     if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
-                        let needle = heading.to_ascii_lowercase();
-                        if let Some(item) = app
-                            .tab()
-                            .outline
-                            .iter()
-                            .find(|o| o.title.to_ascii_lowercase().contains(&needle))
-                        {
-                            let line = item.source_line.max(1);
-                            app.jump_to_source_line(line);
-                        }
+                        let _ = jump_to_heading_anchor(app, heading);
                     }
                 }
             }
