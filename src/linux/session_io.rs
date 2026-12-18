@@ -6,7 +6,6 @@
 //! temp-file + `sync_all` + `rename` writes.
 
 use std::ffi::c_int;
-use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -39,15 +38,42 @@ pub(crate) fn session_file_path() -> Option<PathBuf> {
     Some(dir.join("session.nzs1"))
 }
 
-/// Atomically writes `bytes` to `path` via a sibling temp file, `sync_all`, and `rename`.
+/// Atomically writes `bytes` to `path` via an exclusively created (`O_CREAT|O_EXCL`)
+/// sibling temp file, `sync_all`, and `rename`, cleaning up on error.
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = parent.join(format!("session.nzs1.tmp.{}", std::process::id()));
-    let mut f = File::create(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path)
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    for attempt in 0u32..32 {
+        let tmp = parent.join(format!("session.nzs1.tmp.{pid}.{nanos}.{attempt}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                drop(f);
+                if let Err(e) = std::fs::rename(&tmp, path) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to allocate unique session temp file",
+    ))
 }
 
 /// Saves the current Linux tabs and caret offsets into the `NZS1` session journal.

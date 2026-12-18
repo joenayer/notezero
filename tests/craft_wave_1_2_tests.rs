@@ -70,6 +70,33 @@ fn command_spec_registry_drives_help_completions_and_mcp_names() {
     assert!(bash.contains("complete -F _notezero_completions notezero") && bash.contains("--mcp"));
     let zsh = generate_completions(CompletionShell::Zsh);
     assert!(zsh.contains("#compdef notezero") && zsh.contains("--completions"));
+    for short_flag in ["-V", "-h", "-n"] {
+        assert!(
+            zsh.contains(short_flag),
+            "Zsh completions missing short flag {short_flag}"
+        );
+    }
+    for fif_flag in [
+        "--include",
+        "--exclude",
+        "--case",
+        "--whole-word",
+        "--regex",
+        "--extended",
+    ] {
+        assert!(
+            zsh.contains(fif_flag),
+            "Zsh completions missing --find-in-files sub-flag {fif_flag}"
+        );
+        assert!(
+            bash.contains(fif_flag),
+            "Bash completions missing --find-in-files sub-flag {fif_flag}"
+        );
+        assert!(
+            ps.contains(fif_flag),
+            "PowerShell completions missing --find-in-files sub-flag {fif_flag}"
+        );
+    }
 }
 
 #[test]

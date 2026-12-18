@@ -185,3 +185,57 @@ fn mcp_error_handling_parse_error_unknown_method_and_unknown_tool() {
     );
     assert_eq!(e3["result"]["isError"].as_bool(), Some(true));
 }
+
+#[test]
+fn mcp_enforces_read_size_cap_and_extensionless_onenote_write_guard() {
+    use notezero::core::mcp_server::MAX_MCP_READ_BYTES;
+    const GUID_FILE_TYPE_ONE: [u8; 16] = [
+        0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D, 0xAE, 0xB1, 0x53, 0x78, 0xD0, 0x29, 0x96,
+        0xD3,
+    ];
+
+    let dir = temp_dir("hardening");
+
+    // 1. Oversized file (> MAX_MCP_READ_BYTES) is rejected BEFORE fs::read via sparse file
+    let big = dir.join("huge.txt");
+    let f = fs::File::create(&big).expect("create sparse file");
+    f.set_len(MAX_MCP_READ_BYTES + 1)
+        .expect("set sparse length");
+    drop(f);
+    let big_esc = big.to_str().unwrap().replace('\\', "\\\\");
+    let r_big = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{{"name":"notezero_read_file","arguments":{{"path":"{big_esc}"}}}}}}"#
+    ));
+    assert_eq!(r_big["result"]["isError"].as_bool(), Some(true));
+    let msg_big = r_big["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        msg_big.contains("MCP read cap"),
+        "expected MCP read cap error, got: {msg_big}"
+    );
+
+    // 2. Extensionless OneNote binary (valid MS-ONESTORE magic bytes, .txt extension)
+    //    must be refused by notezero_replace_in_file so it cannot be corrupted in place.
+    let fake_one = dir.join("disguised_notebook.txt");
+    let mut one_bytes = vec![0u8; 1024];
+    const GUID_FILE_FORMAT: [u8; 16] = [
+        0x3F, 0xDD, 0x9A, 0x10, 0x1B, 0x91, 0xF5, 0x49, 0xA5, 0xD0, 0x17, 0x91, 0xED, 0xC8, 0xAE,
+        0xD8,
+    ];
+    one_bytes[0..16].copy_from_slice(&GUID_FILE_TYPE_ONE);
+    one_bytes[48..64].copy_from_slice(&GUID_FILE_FORMAT);
+    fs::write(&fake_one, &one_bytes).expect("write disguised onenote");
+    let one_esc = fake_one.to_str().unwrap().replace('\\', "\\\\");
+    let r_one = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":302,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{one_esc}","query":"a","replacement":"b","dry_run":false}}}}}}"#
+    ));
+    assert_eq!(r_one["result"]["isError"].as_bool(), Some(true));
+    let msg_one = r_one["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        msg_one.contains("read-only"),
+        "expected read-only OneNote refusal, got: {msg_one}"
+    );
+    // Verify file bytes were not modified
+    assert_eq!(fs::read(&fake_one).unwrap(), one_bytes);
+
+    let _ = fs::remove_dir_all(&dir);
+}

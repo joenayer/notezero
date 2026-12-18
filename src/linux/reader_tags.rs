@@ -241,18 +241,280 @@ pub(crate) unsafe fn ensure_reader_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme:
             null,
         );
     }
+    if !has("secret") {
+        let fg = cstr(&p.pill_warn_fg.to_css_hex());
+        let bg = cstr(&p.pill_warn_bg.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("secret").as_ptr(),
+            cstr("family").as_ptr(),
+            cstr("monospace").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
+            cstr("background").as_ptr(),
+            bg.as_ptr(),
+            cstr("weight").as_ptr(),
+            PANGO_WEIGHT_BOLD,
+            null,
+        );
+    }
+    if !has("task") {
+        let fg = cstr(&p.accent.to_css_hex());
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("task").as_ptr(),
+            cstr("foreground").as_ptr(),
+            fg.as_ptr(),
+            cstr("weight").as_ptr(),
+            PANGO_WEIGHT_BOLD,
+            null,
+        );
+    }
 }
 
-/// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags.
+/// Interactive hit target recorded in GtkTextBuffer character coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LinuxHitKind {
+    Link { url: String, safe: bool },
+    TaskCheckbox { line_1based: usize },
+    SecretPill { id: usize, raw: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinuxReaderHit {
+    pub(crate) start_char: usize,
+    pub(crate) end_char: usize,
+    pub(crate) kind: LinuxHitKind,
+}
+
+struct SegmentBuilder<'a> {
+    out: Vec<(String, Vec<&'static str>)>,
+    hits: Vec<LinuxReaderHit>,
+    char_pos: usize,
+    next_secret_id: usize,
+    revealed_secrets: &'a [usize],
+}
+
+impl<'a> SegmentBuilder<'a> {
+    fn push(&mut self, text: String, tags: Vec<&'static str>) -> (usize, usize) {
+        let start = self.char_pos;
+        let len = text.chars().count();
+        self.char_pos += len;
+        self.out.push((text, tags));
+        (start, self.char_pos)
+    }
+
+    fn push_spans(&mut self, spans: &[DocSpan], extra: Option<&'static str>) {
+        for sp in spans {
+            let mut tags = Vec::new();
+            if let Some(ex) = extra {
+                tags.push(ex);
+            }
+            if sp.style.bold {
+                tags.push("bold");
+            }
+            if sp.style.italic {
+                tags.push("italic");
+            }
+            if sp.style.strike {
+                tags.push("strike");
+            }
+            if sp.style.code {
+                tags.push("code");
+            }
+            if let Some(raw) = &sp.style.secret_raw {
+                let id = self.next_secret_id;
+                self.next_secret_id += 1;
+                tags.push("secret");
+                let display = if self.revealed_secrets.contains(&id) {
+                    raw.clone()
+                } else {
+                    sp.text.clone()
+                };
+                let (s, e) = self.push(display, tags);
+                self.hits.push(LinuxReaderHit {
+                    start_char: s,
+                    end_char: e,
+                    kind: LinuxHitKind::SecretPill {
+                        id,
+                        raw: raw.clone(),
+                    },
+                });
+                continue;
+            }
+            if let Some(url) = &sp.style.link {
+                tags.push("link");
+                let (s, e) = self.push(sp.text.clone(), tags);
+                self.hits.push(LinuxReaderHit {
+                    start_char: s,
+                    end_char: e,
+                    kind: LinuxHitKind::Link {
+                        url: url.clone(),
+                        safe: sp.style.link_safe,
+                    },
+                });
+                continue;
+            }
+            self.push(sp.text.clone(), tags);
+        }
+    }
+
+    fn push_blocks(&mut self, blocks: &[DocBlock], extra_tag: Option<&'static str>) {
+        for blk in blocks {
+            match blk {
+                DocBlock::Heading { level, spans, .. } => {
+                    let tag = match *level {
+                        1 => "h1",
+                        2 => "h2",
+                        _ => "h3",
+                    };
+                    self.push_spans(spans, Some(extra_tag.unwrap_or(tag)));
+                    self.push("\n\n".to_owned(), Vec::new());
+                }
+                DocBlock::Paragraph { spans, .. } => {
+                    self.push_spans(spans, extra_tag);
+                    self.push("\n\n".to_owned(), Vec::new());
+                }
+                DocBlock::CodeBlock { lang, code, .. } => {
+                    if !lang.is_empty() {
+                        self.push(format!("[{lang}]\n"), vec!["quote"]);
+                    }
+                    self.push(format!("{code}\n"), vec!["code_block"]);
+                }
+                DocBlock::BlockQuote { blocks: inner, .. } => {
+                    self.push("│ ".to_owned(), vec!["quote"]);
+                    self.push_blocks(inner, Some("quote"));
+                }
+                DocBlock::Alert {
+                    kind,
+                    blocks: inner,
+                    ..
+                } => {
+                    let label = match kind {
+                        AlertKind::Note => "NOTE",
+                        AlertKind::Tip => "TIP",
+                        AlertKind::Important => "IMPORTANT",
+                        AlertKind::Warning => "WARNING",
+                        AlertKind::Caution => "CAUTION",
+                    };
+                    self.push(format!("▸ {label}\n"), vec!["alert"]);
+                    self.push_blocks(inner, None);
+                }
+                DocBlock::List { items } => {
+                    for item in items {
+                        let indent = "  ".repeat(item.depth as usize);
+                        if !indent.is_empty() {
+                            self.push(indent, Vec::new());
+                        }
+                        match item.task {
+                            Some(done) => {
+                                let glyph = if done { "☑ " } else { "☐ " };
+                                let (s, e) = self.push(glyph.to_owned(), vec!["task"]);
+                                if item.source_line > 0 {
+                                    self.hits.push(LinuxReaderHit {
+                                        start_char: s,
+                                        end_char: e,
+                                        kind: LinuxHitKind::TaskCheckbox {
+                                            line_1based: item.source_line,
+                                        },
+                                    });
+                                }
+                            }
+                            None if item.ordered => {
+                                self.push(format!("{}. ", item.index), Vec::new());
+                            }
+                            None => {
+                                self.push("• ".to_owned(), Vec::new());
+                            }
+                        }
+                        self.push_spans(&item.spans, extra_tag);
+                        self.push("\n".to_owned(), Vec::new());
+                    }
+                    self.push("\n".to_owned(), Vec::new());
+                }
+                DocBlock::Table { headers, rows, .. } => {
+                    for (i, h) in headers.iter().enumerate() {
+                        if i > 0 {
+                            self.push("  |  ".to_owned(), vec!["quote"]);
+                        }
+                        self.push_spans(h, Some("bold"));
+                    }
+                    self.push(
+                        "\n────────────────────────────────────────\n".to_owned(),
+                        vec!["quote"],
+                    );
+                    for row in rows {
+                        for (i, cell) in row.iter().enumerate() {
+                            if i > 0 {
+                                self.push("  |  ".to_owned(), vec!["quote"]);
+                            }
+                            self.push_spans(cell, None);
+                        }
+                        self.push("\n".to_owned(), Vec::new());
+                    }
+                    self.push("\n".to_owned(), Vec::new());
+                }
+                DocBlock::Frontmatter { entries } => {
+                    for (k, v) in entries {
+                        self.push(format!("{k}: "), vec!["bold"]);
+                        self.push(format!("{v}\n"), vec!["quote"]);
+                    }
+                    self.push("\n".to_owned(), Vec::new());
+                }
+                DocBlock::ThematicBreak => {
+                    self.push(
+                        "────────────────────────────────────────\n\n".to_owned(),
+                        vec!["quote"],
+                    );
+                }
+                DocBlock::Badge { label, ok, detail } => {
+                    let icon = if *ok { "✓" } else { "!" };
+                    self.push(format!("{icon} {label}: "), vec!["bold"]);
+                    self.push(format!("{detail}\n"), vec!["quote"]);
+                }
+                DocBlock::DiffLine { kind, text, .. } => {
+                    let (prefix, tag) = match kind {
+                        DiffLineKind::Added => ("+", "diff_add"),
+                        DiffLineKind::Removed => ("-", "diff_del"),
+                        DiffLineKind::Hunk => ("@@", "diff_hunk"),
+                        DiffLineKind::Header => ("===", "diff_hunk"),
+                        DiffLineKind::Context => (" ", "code_block"),
+                    };
+                    self.push(format!("{prefix} {text}\n"), vec![tag]);
+                }
+                DocBlock::LogLine { level, text, .. } => {
+                    let lvl = level.as_str();
+                    let tag = if lvl.eq_ignore_ascii_case("ERROR")
+                        || lvl.eq_ignore_ascii_case("FATAL")
+                        || lvl.eq_ignore_ascii_case("CRIT")
+                    {
+                        "diff_del"
+                    } else if lvl.eq_ignore_ascii_case("WARN")
+                        || lvl.eq_ignore_ascii_case("WARNING")
+                    {
+                        "log_warn"
+                    } else {
+                        "code_block"
+                    };
+                    self.push(format!("{text}\n"), vec![tag]);
+                }
+            }
+        }
+    }
+}
+
+/// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags and returns
+/// interactive hit targets in `GtkTextBuffer` character coordinates.
 pub(crate) unsafe fn render_document_rich(
     gtk: &GtkLib,
     rdr_buf: GtkTextBuffer,
     doc: &Document,
     theme: ThemeMode,
-) {
+    revealed_secrets: &[usize],
+) -> Vec<LinuxReaderHit> {
     ensure_reader_tags(gtk, rdr_buf, theme);
     gtk.write_buffer(rdr_buf, "");
-    let segments = build_styled_segments(&doc.blocks);
+    let (segments, hits) = build_styled_segments_with_hits(&doc.blocks, revealed_secrets);
     for (text, tags) in segments {
         if text.is_empty() {
             continue;
@@ -272,162 +534,21 @@ pub(crate) unsafe fn render_document_rich(
             }
         }
     }
+    hits
 }
 
-fn push_spans(
-    spans: &[DocSpan],
-    extra: Option<&'static str>,
-    out: &mut Vec<(String, Vec<&'static str>)>,
-) {
-    for sp in spans {
-        let mut tags = Vec::new();
-        if let Some(ex) = extra {
-            tags.push(ex);
-        }
-        if sp.style.bold {
-            tags.push("bold");
-        }
-        if sp.style.italic {
-            tags.push("italic");
-        }
-        if sp.style.strike {
-            tags.push("strike");
-        }
-        if sp.style.code {
-            tags.push("code");
-        }
-        if sp.style.link.is_some() {
-            tags.push("link");
-        }
-        out.push((sp.text.clone(), tags));
-    }
-}
-
-/// Pure-Rust styled segment builder (unit-testable without a GTK display).
-pub(crate) fn build_styled_segments(blocks: &[DocBlock]) -> Vec<(String, Vec<&'static str>)> {
-    let mut out: Vec<(String, Vec<&'static str>)> = Vec::new();
-    for blk in blocks {
-        match blk {
-            DocBlock::Heading { level, spans, .. } => {
-                let tag = match *level {
-                    1 => "h1",
-                    2 => "h2",
-                    _ => "h3",
-                };
-                push_spans(spans, Some(tag), &mut out);
-                out.push(("\n\n".to_owned(), Vec::new()));
-            }
-            DocBlock::Paragraph { spans, .. } => {
-                push_spans(spans, None, &mut out);
-                out.push(("\n\n".to_owned(), Vec::new()));
-            }
-            DocBlock::CodeBlock { lang, code, .. } => {
-                if !lang.is_empty() {
-                    out.push((format!("[{lang}]\n"), vec!["quote"]));
-                }
-                out.push((format!("{code}\n"), vec!["code_block"]));
-            }
-            DocBlock::BlockQuote { blocks: inner, .. } => {
-                for (t, mut tags) in build_styled_segments(inner) {
-                    tags.push("quote");
-                    out.push((format!("│ {t}"), tags));
-                }
-            }
-            DocBlock::Alert {
-                kind,
-                blocks: inner,
-                ..
-            } => {
-                let label = match kind {
-                    AlertKind::Note => "NOTE",
-                    AlertKind::Tip => "TIP",
-                    AlertKind::Important => "IMPORTANT",
-                    AlertKind::Warning => "WARNING",
-                    AlertKind::Caution => "CAUTION",
-                };
-                out.push((format!("▸ {label}\n"), vec!["alert"]));
-                out.extend(build_styled_segments(inner));
-            }
-            DocBlock::List { items } => {
-                for item in items {
-                    let indent = "  ".repeat(item.depth as usize);
-                    let bullet = match item.task {
-                        Some(true) => "☑ ".to_owned(),
-                        Some(false) => "☐ ".to_owned(),
-                        None if item.ordered => format!("{}. ", item.index),
-                        None => "• ".to_owned(),
-                    };
-                    out.push((format!("{indent}{bullet}"), Vec::new()));
-                    push_spans(&item.spans, None, &mut out);
-                    out.push(("\n".to_owned(), Vec::new()));
-                }
-                out.push(("\n".to_owned(), Vec::new()));
-            }
-            DocBlock::Table { headers, rows, .. } => {
-                for (i, h) in headers.iter().enumerate() {
-                    if i > 0 {
-                        out.push(("  |  ".to_owned(), vec!["quote"]));
-                    }
-                    push_spans(h, Some("bold"), &mut out);
-                }
-                out.push((
-                    "\n────────────────────────────────────────\n".to_owned(),
-                    vec!["quote"],
-                ));
-                for row in rows {
-                    for (i, cell) in row.iter().enumerate() {
-                        if i > 0 {
-                            out.push(("  |  ".to_owned(), vec!["quote"]));
-                        }
-                        push_spans(cell, None, &mut out);
-                    }
-                    out.push(("\n".to_owned(), Vec::new()));
-                }
-                out.push(("\n".to_owned(), Vec::new()));
-            }
-            DocBlock::Frontmatter { entries } => {
-                for (k, v) in entries {
-                    out.push((format!("{k}: "), vec!["bold"]));
-                    out.push((format!("{v}\n"), vec!["quote"]));
-                }
-                out.push(("\n".to_owned(), Vec::new()));
-            }
-            DocBlock::ThematicBreak => {
-                out.push((
-                    "────────────────────────────────────────\n\n".to_owned(),
-                    vec!["quote"],
-                ));
-            }
-            DocBlock::Badge { label, ok, detail } => {
-                let icon = if *ok { "✓" } else { "!" };
-                out.push((format!("{icon} {label}: "), vec!["bold"]));
-                out.push((format!("{detail}\n"), vec!["quote"]));
-            }
-            DocBlock::DiffLine { kind, text, .. } => {
-                let (prefix, tag) = match kind {
-                    DiffLineKind::Added => ("+", "diff_add"),
-                    DiffLineKind::Removed => ("-", "diff_del"),
-                    DiffLineKind::Hunk => ("@@", "diff_hunk"),
-                    DiffLineKind::Header => ("===", "diff_hunk"),
-                    DiffLineKind::Context => (" ", "code_block"),
-                };
-                out.push((format!("{prefix} {text}\n"), vec![tag]));
-            }
-            DocBlock::LogLine { level, text, .. } => {
-                let lvl = level.as_str();
-                let tag = if lvl.eq_ignore_ascii_case("ERROR")
-                    || lvl.eq_ignore_ascii_case("FATAL")
-                    || lvl.eq_ignore_ascii_case("CRIT")
-                {
-                    "diff_del"
-                } else if lvl.eq_ignore_ascii_case("WARN") || lvl.eq_ignore_ascii_case("WARNING") {
-                    "log_warn"
-                } else {
-                    "code_block"
-                };
-                out.push((format!("{text}\n"), vec![tag]));
-            }
-        }
-    }
-    out
+/// Pure-Rust styled segment + interactive hit builder (unit-testable without a GTK display).
+pub(crate) fn build_styled_segments_with_hits(
+    blocks: &[DocBlock],
+    revealed_secrets: &[usize],
+) -> (Vec<(String, Vec<&'static str>)>, Vec<LinuxReaderHit>) {
+    let mut b = SegmentBuilder {
+        out: Vec::new(),
+        hits: Vec::new(),
+        char_pos: 0,
+        next_secret_id: 0,
+        revealed_secrets,
+    };
+    b.push_blocks(blocks, None);
+    (b.out, b.hits)
 }
