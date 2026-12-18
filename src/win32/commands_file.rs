@@ -20,14 +20,12 @@ use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, TabState};
-use crate::win32::async_load::LoadedFileData;
+use crate::win32::async_load::{decode_file_for_tab, LoadedFileData};
 use crate::win32::dialogs::{
     atomic_write_file, format_local_timestamp, prompt_save_changes, save_file_dialog, show_info,
     SaveChoice,
 };
-use crate::win32::large_file::{
-    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
-};
+use crate::win32::large_file::{initial_view_mode, is_large_file, parse_reader_document};
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::{from_wide, to_wide};
 
@@ -114,7 +112,7 @@ impl AppState {
             conflict_notified_stamp: None,
             missing_notified: false,
             follow_tail: false,
-            read_only: false,
+            read_only: data.read_only,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             cursor_byte: 0,
             cursor_line: 1,
@@ -150,9 +148,16 @@ impl AppState {
             );
             return false;
         };
-        let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
+        let (mut text, encoding, line_ending, mut stats, read_only) =
+            match decode_file_for_tab(path, bytes, force_enc) {
+                Ok(v) => v,
+                Err(msg) => {
+                    show_info(self.hwnd, "NoteZero", &msg);
+                    return false;
+                }
+            };
         let mut dirty = false;
-        if is_dot_log(&text) {
+        if !read_only && is_dot_log(&text) {
             if !text.ends_with('\n') {
                 text.push('\n');
             }
@@ -201,7 +206,7 @@ impl AppState {
             conflict_notified_stamp: None,
             missing_notified: false,
             follow_tail: false,
-            read_only: false,
+            read_only,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             cursor_byte: 0,
             cursor_line: 1,
@@ -235,12 +240,23 @@ impl AppState {
         if idx == self.active {
             self.sync_from_editor();
         }
-        let target_path = if !save_as {
+        let force_save_as =
+            save_as || self.tabs[idx].format == notezero::core::reader::DocFormat::OneNote;
+        let suggested = if self.tabs[idx].format == notezero::core::reader::DocFormat::OneNote {
+            let stem = self.tabs[idx]
+                .title
+                .rsplit_once('.')
+                .map_or(self.tabs[idx].title.as_str(), |(s, _)| s);
+            format!("{stem}.md")
+        } else {
+            self.tabs[idx].title.clone()
+        };
+        let target_path = if !force_save_as {
             self.tabs[idx].path.clone()
         } else {
             None
         }
-        .or_else(|| save_file_dialog(self.hwnd, &self.tabs[idx].title, false));
+        .or_else(|| save_file_dialog(self.hwnd, &suggested, false));
 
         let Some(path) = target_path else {
             return false;

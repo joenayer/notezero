@@ -728,6 +728,7 @@ def main() -> int:
     check_v084_linux_fif_and_win32_match_badge(errors)
     check_wave_a_html_secret_shield_and_installer_sync(errors)
     check_craft_waves_1_2_invariants(errors)
+    check_onenote_reader_invariants(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -737,7 +738,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (36/36): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (37/37): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1079,6 +1080,31 @@ def check_craft_waves_1_2_invariants(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 36: {rel} must contain {token!r}")
+
+
+def check_onenote_reader_invariants(errors: list[str]) -> None:
+    """Rule 37: Lock in clean-room, zero-dep, read-only OneNote (.one/.onepkg) reader:
+    MS-CAB + MSZIP DEFLATE, MS-ONESTORE/MS-ONE parser, Reader View/CLI/MCP integration,
+    read-only save protection, and binary fixture tests."""
+    required_tokens = [
+        ("src/core/cab_inflate.rs", "pub fn extract_cab_files"),
+        ("src/core/cab_inflate.rs", "pub fn inflate_raw_into"),
+        ("src/core/onenote_store.rs", "pub fn parse_onestore"),
+        ("src/core/onenote_store.rs", "GUID_FILE_TYPE_ONE"),
+        ("src/core/onenote.rs", "pub fn extract_onenote_markdown"),
+        ("src/core/onenote.rs", "pub fn try_extract_onenote"),
+        ("src/core/reader.rs", "DocFormat::OneNote"),
+        ("src/core/mcp_server.rs", "try_extract_onenote"),
+        ("src/main.rs", "try_extract_onenote"),
+        ("src/win32/async_load.rs", "decode_file_for_tab"),
+        ("src/linux/mod.rs", "try_extract_onenote"),
+        ("tests/onenote_reader_tests.rs", "extracts_one_section_pages_outlines_tables_and_links"),
+        ("tests/onenote_reader_tests.rs", "extracts_mszip_compressed_onepkg_with_sliding_window"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 37: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

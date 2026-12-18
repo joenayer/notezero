@@ -54,7 +54,8 @@ $supportedTypes = @(
     ".yaml", ".yml", ".toml",
     ".env", ".ini", ".conf", ".properties", ".cfg",
     ".xml", ".svg", ".csproj", ".plist", ".xaml", ".axaml",
-    ".props", ".targets", ".nuspec", ".resx", ".rss", ".atom"
+    ".props", ".targets", ".nuspec", ".resx", ".rss", ".atom",
+    ".one", ".onepkg"
 )
 
 $shellKey = "HKCU:\Software\Classes\*\shell\NoteZero"

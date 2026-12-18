@@ -48,6 +48,7 @@ pub(crate) struct LoadedFileData {
     pub(crate) outline: Vec<OutlineEntry>,
     pub(crate) undo: UndoStack,
     pub(crate) file_stamp: Option<FileStamp>,
+    pub(crate) read_only: bool,
 }
 
 pub(crate) struct AsyncLoadResult {
@@ -224,11 +225,28 @@ fn query_reduced_motion() -> bool {
     ok != 0 && anim_enabled == 0
 }
 
+/// Decodes raw file bytes for a GUI tab, intercepting binary OneNote (`.one`/`.onepkg`)
+/// containers into read-only Markdown before text decoding.
+pub(crate) fn decode_file_for_tab(
+    path: &str,
+    bytes: Vec<u8>,
+    force_enc: Option<Encoding>,
+) -> Result<(String, Encoding, LineEnding, TextStats, bool), String> {
+    if let Some(res) = notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
+        let md = res.map_err(|e| format!("Could not read OneNote file:\n{path}\n\n{e}"))?;
+        let stats = compute_stats(&md);
+        return Ok((md, Encoding::Utf8, LineEnding::Lf, stats, true));
+    }
+    let (text, encoding, line_ending, stats) = fast_decode_owned(bytes, force_enc);
+    Ok((text, encoding, line_ending, stats, false))
+}
+
 fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFileData, String> {
     let bytes = std::fs::read(path).map_err(|_| format!("Could not open file:\n{path}"))?;
-    let (mut text, encoding, line_ending, mut stats) = fast_decode_owned(bytes, force_enc);
+    let (mut text, encoding, line_ending, mut stats, read_only) =
+        decode_file_for_tab(path, bytes, force_enc)?;
     let mut dirty = false;
-    if is_dot_log(&text) {
+    if !read_only && is_dot_log(&text) {
         if !text.ends_with('\n') {
             text.push('\n');
         }
@@ -271,6 +289,7 @@ fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFil
         outline,
         undo,
         file_stamp,
+        read_only,
     })
 }
 

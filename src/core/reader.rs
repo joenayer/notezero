@@ -31,6 +31,7 @@ pub enum DocFormat {
     Toml,
     EnvConfig,
     XmlMarkup,
+    OneNote,
     PlainText,
 }
 
@@ -48,6 +49,7 @@ impl DocFormat {
             Self::Toml => "TOML",
             Self::EnvConfig => "ENV",
             Self::XmlMarkup => "XML",
+            Self::OneNote => "ONE",
             Self::PlainText => "TXT",
         }
     }
@@ -226,6 +228,7 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
                 "env" | "ini" | "conf" | "properties" | "cfg" => return DocFormat::EnvConfig,
                 "xml" | "svg" | "csproj" | "plist" | "xaml" | "axaml" | "props" | "targets"
                 | "nuspec" | "resx" | "rss" | "atom" => return DocFormat::XmlMarkup,
+                "one" | "onepkg" => return DocFormat::OneNote,
                 _ => {}
             }
         }
@@ -295,6 +298,11 @@ pub fn parse_document_with_options(
         DocFormat::Toml => parse_config_doc(text, "toml", DocFormat::Toml),
         DocFormat::EnvConfig => parse_env_config_doc_with_options(text, mask_secrets),
         DocFormat::XmlMarkup => parse_xml_markup_doc(text),
+        DocFormat::OneNote => {
+            let mut d = parse_markdown(text);
+            d.format = DocFormat::OneNote;
+            d
+        }
         DocFormat::PlainText => parse_plain_text(text),
     };
     apply_secret_shield(&mut doc, mask_secrets);
