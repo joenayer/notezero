@@ -262,8 +262,9 @@ mod tests {
 
     #[test]
     fn linux_reader_hits_capture_wikilink_checkbox_and_secret_pill() {
-        let md = "# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY=ghp_1234567890abcdef1234567890abcdef1234\n";
-        let doc = parse_document(md, Some("notes.md"));
+        let synthetic_tok = format!("{}{}", "ghp_", "1234567890abcdef1234567890abcdef1234");
+        let md = format!("# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY={synthetic_tok}\n");
+        let doc = parse_document(&md, Some("notes.md"));
         let (segs, hits) = build_styled_segments_with_hits(&doc.blocks, &[]);
         let rendered: String = segs.iter().map(|(t, _)| t.as_str()).collect();
 
@@ -285,14 +286,14 @@ mod tests {
             .find(|h| matches!(h.kind, LinuxHitKind::SecretPill { id: 0, .. }));
         assert!(sec_hit.is_some(), "expected SecretPill hit");
         assert!(
-            !rendered.contains("ghp_1234567890abcdef1234567890abcdef1234"),
+            !rendered.contains(&synthetic_tok),
             "secret must be masked when unrevealed"
         );
 
         let (rev_segs, _) = build_styled_segments_with_hits(&doc.blocks, &[0]);
         let rev_rendered: String = rev_segs.iter().map(|(t, _)| t.as_str()).collect();
         assert!(
-            rev_rendered.contains("ghp_1234567890abcdef1234567890abcdef1234"),
+            rev_rendered.contains(&synthetic_tok),
             "secret must be shown when revealed"
         );
     }
