@@ -76,6 +76,42 @@ pub const CLI_FLAG_SPECS: &[CliFlagSpec] = &[
             "Search folder recursively (--include --exclude --case --regex --extended --whole-word)",
     },
     CliFlagSpec {
+        long: "--include",
+        short: None,
+        value_hint: Some("<GLOB>"),
+        summary: "Include file glob for --find-in-files (e.g. *.rs;*.md)",
+    },
+    CliFlagSpec {
+        long: "--exclude",
+        short: None,
+        value_hint: Some("<GLOB>"),
+        summary: "Exclude file or directory glob for --find-in-files",
+    },
+    CliFlagSpec {
+        long: "--case",
+        short: None,
+        value_hint: None,
+        summary: "Case-sensitive matching for --find-in-files",
+    },
+    CliFlagSpec {
+        long: "--whole-word",
+        short: None,
+        value_hint: None,
+        summary: "Whole-word boundary matching for --find-in-files",
+    },
+    CliFlagSpec {
+        long: "--regex",
+        short: None,
+        value_hint: None,
+        summary: "Regular expression matching for --find-in-files",
+    },
+    CliFlagSpec {
+        long: "--extended",
+        short: None,
+        value_hint: None,
+        summary: "Extended escape sequences (\\n, \\t) for --find-in-files",
+    },
+    CliFlagSpec {
         long: "--mcp",
         short: None,
         value_hint: None,
@@ -289,13 +325,17 @@ pub fn generate_completions(shell: CompletionShell) -> String {
                     .replace('\'', "'\\''")
                     .replace('[', "\\[")
                     .replace(']', "\\]");
-                if let Some(v) = spec.value_hint {
+                let suffix = match spec.value_hint {
+                    Some(v) => format!("[{desc}]:value:{v}"),
+                    None => format!("[{desc}]"),
+                };
+                if let Some(short) = spec.short {
                     out.push_str(&format!(
-                        "        '{}[{}]:value:{}' \\\n",
-                        spec.long, desc, v
+                        "        '({short} {})'{{{short},{}}}'{suffix}' \\\n",
+                        spec.long, spec.long
                     ));
                 } else {
-                    out.push_str(&format!("        '{}[{}]' \\\n", spec.long, desc));
+                    out.push_str(&format!("        '{}{suffix}' \\\n", spec.long));
                 }
             }
             out.push_str("        '*:file:_files'\n}\ncompdef _notezero notezero\n");

@@ -730,6 +730,7 @@ def main() -> int:
     check_craft_waves_1_2_invariants(errors)
     check_onenote_reader_invariants(errors)
     check_v084_honest_audit_invariants(errors)
+    check_v084_hardening_and_linux_parity(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -739,7 +740,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (38/38): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (39/39): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1132,6 +1133,34 @@ def check_v084_honest_audit_invariants(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 38: {rel} must contain {token!r}")
+
+
+
+def check_v084_hardening_and_linux_parity(errors: list[str]) -> None:
+    """Rule 39: Lock in v0.8.4 hardening & Linux GTK Reader interactive parity:
+    MCP pre-read byte cap & magic-byte OneNote write guard, O_CREAT|O_EXCL atomic session writes,
+    Zsh short flags + --find-in-files sub-flag completions, and Linux GTK interactive WikiLinks/checkboxes/Secret Shield."""
+    required_tokens = [
+        ("src/core/mcp_server.rs", "pub const MAX_MCP_READ_BYTES: u64"),
+        ("src/core/mcp_server.rs", "is_onestore_bytes"),
+        ("src/linux/session_io.rs", ".create_new(true)"),
+        ("src/core/command_spec.rs", '"--include"'),
+        ("src/core/command_spec.rs", '"--whole-word"'),
+        ("src/core/command_spec.rs", "if let Some(short) = spec.short"),
+        ("src/linux/reader_interactive.rs", "on_reader_button_press"),
+        ("src/linux/reader_interactive.rs", "toggle_task_line"),
+        ("src/linux/reader_interactive.rs", "resolve_wikilink"),
+        ("src/linux/reader_interactive.rs", "gtk_clipboard_set_text"),
+        ("src/linux/reader_tags.rs", "LinuxHitKind::SecretPill"),
+        ("tests/mcp_server_tests.rs", "mcp_enforces_read_size_cap_and_extensionless_onenote_write_guard"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 39: {rel} must contain {token!r}")
+    sio = (ROOT / "src/linux/session_io.rs").read_text(encoding="utf-8")
+    if "File::create(" in sio:
+        errors.append("Rule 39: src/linux/session_io.rs must use OpenOptions::create_new(true), not File::create")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
 use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
 use crate::core::onenote::{is_onenote_extension, try_extract_onenote};
+use crate::core::onenote_store::is_onestore_bytes;
 use crate::core::reader::{detect_format, extract_outline, parse_document};
 use crate::core::reader_html::export_html_with_palette;
 use crate::core::search::{replace_all_mode, SearchMode, SearchOptions};
@@ -28,6 +29,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+/// Hard byte cap (64 MiB) enforced before `fs::read` in MCP tools to prevent OOM.
+pub const MAX_MCP_READ_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const MCP_TOOL_NAMES: &[&str] = &[
     "notezero_read_file",
@@ -192,9 +195,37 @@ fn dispatch_tool(name: &str, args: &JsonValue, jail: &McpPathJail) -> JsonValue 
     }
 }
 
-fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult), String> {
+fn arg_bool(args: &JsonValue, key: &str, default: bool) -> bool {
+    args.get(key)
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(default)
+}
+
+fn parse_search_mode(args: &JsonValue) -> SearchMode {
+    if arg_bool(args, "regex", false) {
+        SearchMode::Regex
+    } else if arg_bool(args, "extended", false) {
+        SearchMode::Extended
+    } else {
+        SearchMode::Normal
+    }
+}
+
+fn read_checked_bytes(path: &str, jail: &McpPathJail) -> Result<Vec<u8>, String> {
     let checked = jail.check_read(path)?;
-    let bytes = fs::read(&checked).map_err(|e| format!("Failed to read '{path}': {e}"))?;
+    let meta = fs::metadata(&checked).map_err(|e| format!("Failed to stat '{path}': {e}"))?;
+    if meta.len() > MAX_MCP_READ_BYTES {
+        return Err(format!(
+            "File '{path}' is {} bytes (exceeds {} MiB MCP read cap).",
+            meta.len(),
+            MAX_MCP_READ_BYTES / (1024 * 1024)
+        ));
+    }
+    fs::read(&checked).map_err(|e| format!("Failed to read '{path}': {e}"))
+}
+
+fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult), String> {
+    let bytes = read_checked_bytes(path, jail)?;
     if let Some(res) = try_extract_onenote(Some(path), &bytes) {
         let text = res.map_err(|e| format!("Failed to parse OneNote '{path}': {e}"))?;
         let decoded = DecodeResult {
@@ -206,8 +237,7 @@ fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult)
         return Ok((text, decoded));
     }
     let decoded = decode_bytes(&bytes);
-    let text = decoded.text.clone();
-    Ok((text, decoded))
+    Ok((decoded.text.clone(), decoded))
 }
 
 fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
@@ -262,33 +292,13 @@ fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
         .and_then(JsonValue::as_str)
         .unwrap_or("");
 
-    let mode = if args
-        .get("regex")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false)
-    {
-        SearchMode::Regex
-    } else if args
-        .get("extended")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false)
-    {
-        SearchMode::Extended
-    } else {
-        SearchMode::Normal
-    };
+    let mode = parse_search_mode(args);
     let mut opts = FindInFilesOptions::new(checked_root, query);
     opts.include_globs = inc.to_string();
     opts.exclude_globs = exc.to_string();
     opts.search_opts = SearchOptions {
-        case_sensitive: args
-            .get("case_sensitive")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false),
-        whole_word: args
-            .get("whole_word")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false),
+        case_sensitive: arg_bool(args, "case_sensitive", false),
+        whole_word: arg_bool(args, "whole_word", false),
         wrap_around: true,
     };
     opts.mode = mode;
@@ -362,34 +372,19 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
             Err(e) => return tool_err(&e),
         }
     };
-    let (text, decoded) = match read_decoded(path, jail) {
+    let raw = match read_checked_bytes(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
-    let mode = if args
-        .get("regex")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false)
-    {
-        SearchMode::Regex
-    } else if args
-        .get("extended")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false)
-    {
-        SearchMode::Extended
-    } else {
-        SearchMode::Normal
-    };
+    if is_onestore_bytes(&raw) {
+        return tool_err("OneNote (.one/.onepkg) files are read-only in NoteZero and cannot be modified in place.");
+    }
+    let decoded = decode_bytes(&raw);
+    let text = decoded.text.clone();
+    let mode = parse_search_mode(args);
     let opts = SearchOptions {
-        case_sensitive: args
-            .get("case_sensitive")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false),
-        whole_word: args
-            .get("whole_word")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false),
+        case_sensitive: arg_bool(args, "case_sensitive", false),
+        whole_word: arg_bool(args, "whole_word", false),
         wrap_around: true,
     };
     let (updated, count) = replace_all_mode(&text, query, replacement, opts, mode);

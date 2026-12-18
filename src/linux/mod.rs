@@ -3,6 +3,7 @@
 mod actions;
 mod find_in_files_dialog;
 mod gtk_ffi;
+mod reader_interactive;
 mod reader_tags;
 mod session_io;
 mod single_instance;
@@ -12,7 +13,7 @@ use std::path::Path;
 
 use notezero::core::cli::GuiLaunchArgs;
 use notezero::core::encoding::{
-    compute_stats, decode_bytes, decode_bytes_with, encode_bytes, Encoding, LineEnding,
+    decode_bytes, decode_bytes_with, encode_bytes, Encoding, LineEnding,
 };
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
@@ -32,6 +33,9 @@ struct LinuxTab {
     line_ending: LineEnding,
     format: DocFormat,
     dirty: bool,
+    read_only: bool,
+    reader_hits: Vec<reader_tags::LinuxReaderHit>,
+    revealed_secrets: Vec<usize>,
     page_root: GtkWidget,
     paned: GtkWidget,
     src_scroll: GtkWidget,
@@ -96,38 +100,7 @@ impl LinuxApp {
     }
 
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
-        let Some(tab) = self.tabs.get_mut(idx) else {
-            return;
-        };
-        let src_buf = (self.gtk.gtk_text_view_get_buffer)(tab.src_view);
-        let text = self.gtk.read_buffer(src_buf);
-        tab.format = detect_format(tab.path.as_deref(), &text);
-        let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
-        let rdr_buf = (self.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
-        reader_tags::render_document_rich(&self.gtk, rdr_buf, &doc, self.theme);
-
-        let stats = compute_stats(&text);
-        let prefix = if tab.dirty { "*" } else { "" };
-        let tab_lbl = cstr(&format!("{prefix}{}", tab.title));
-        (self.gtk.gtk_notebook_set_tab_label_text)(self.notebook, tab.page_root, tab_lbl.as_ptr());
-
-        let win_title = cstr(&format!("{prefix}{} — NoteZero", tab.title));
-        (self.gtk.gtk_window_set_title)(self.window, win_title.as_ptr());
-        (self.gtk.gtk_header_bar_set_title)(self.header, win_title.as_ptr());
-        let sub = cstr(tab.path.as_deref().unwrap_or("Unsaved buffer"));
-        (self.gtk.gtk_header_bar_set_subtitle)(self.header, sub.as_ptr());
-
-        let status = cstr(&format!(
-            "{} lines  |  {} words  |  {} chars  |  {} min read  |  {}  |  {}  |  {}",
-            stats.lines,
-            stats.words,
-            stats.chars,
-            stats.reading_minutes,
-            tab.format.badge(),
-            tab.line_ending.short_name(),
-            tab.encoding.display_name(),
-        ));
-        (self.gtk.gtk_label_set_text)(self.status_label, status.as_ptr());
+        reader_interactive::refresh_reader_and_status(self, idx);
     }
 
     unsafe fn apply_mode_to_all_tabs(&mut self) {
@@ -184,10 +157,7 @@ impl LinuxApp {
         let rdr_view = (self.gtk.gtk_text_view_new)();
         (self.gtk.gtk_text_view_set_editable)(rdr_view, 0);
         (self.gtk.gtk_text_view_set_wrap_mode)(rdr_view, GTK_WRAP_WORD);
-        (self.gtk.gtk_text_view_set_left_margin)(rdr_view, 28);
-        (self.gtk.gtk_text_view_set_right_margin)(rdr_view, 28);
-        (self.gtk.gtk_text_view_set_top_margin)(rdr_view, 16);
-        (self.gtk.gtk_text_view_set_bottom_margin)(rdr_view, 16);
+        reader_interactive::configure_reader_view(&self.gtk, rdr_view);
         (self.gtk.gtk_container_add)(rdr_scroll, rdr_view);
 
         (self.gtk.gtk_paned_pack1)(paned, src_scroll, 1, 0);
@@ -211,6 +181,7 @@ impl LinuxApp {
             ),
             self_ptr,
         );
+        reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
 
         self.tabs.push(LinuxTab {
             path,
@@ -219,6 +190,9 @@ impl LinuxApp {
             line_ending: eol,
             format,
             dirty: false,
+            read_only: false,
+            reader_hits: Vec::new(),
+            revealed_secrets: Vec::new(),
             page_root: paned,
             paned,
             src_scroll,
@@ -238,16 +212,16 @@ impl LinuxApp {
         let Ok(bytes) = std::fs::read(path) else {
             return;
         };
-        let (text, encoding, line_ending) =
+        let (text, encoding, line_ending, is_ro) =
             match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
-                Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf),
+                Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
                 Some(Err(_)) => return,
                 None => {
                     let dec = match self.force_encoding {
                         Some(enc) => decode_bytes_with(&bytes, enc),
                         None => decode_bytes(&bytes),
                     };
-                    (dec.text, dec.encoding, dec.line_ending)
+                    (dec.text, dec.encoding, dec.line_ending, false)
                 }
             };
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
@@ -258,6 +232,9 @@ impl LinuxApp {
             }
         }
         self.add_tab(Some(path.to_owned()), &text, encoding, line_ending);
+        if is_ro {
+            reader_interactive::mark_last_tab_read_only(self);
+        }
     }
 
     unsafe fn save_active(&mut self, save_as: bool) {
@@ -286,6 +263,8 @@ impl LinuxApp {
             self.tabs[idx].path = Some(path);
             self.tabs[idx].title = title;
             self.tabs[idx].dirty = false;
+            self.tabs[idx].read_only = false;
+            (self.gtk.gtk_text_view_set_editable)(self.tabs[idx].src_view, 1);
             self.refresh_reader_and_status(idx);
         }
     }

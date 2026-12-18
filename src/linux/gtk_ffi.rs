@@ -26,6 +26,7 @@ pub const GTK_RESPONSE_NO: c_int = -9;
 pub const GDK_CONTROL_MASK: c_uint = 1 << 2;
 pub const GDK_SHIFT_MASK: c_uint = 1 << 0;
 pub const GDK_MOD1_MASK: c_uint = 1 << 3;
+pub const GTK_TEXT_WINDOW_TEXT: c_int = 2;
 
 const RTLD_LAZY: c_int = 1;
 const RTLD_LOCAL: c_int = 0;
@@ -147,6 +148,15 @@ pub struct GtkLib {
     pub gtk_dialog_add_button: unsafe extern "C" fn(GtkWidget, *const c_char, c_int) -> GtkWidget,
     pub gdk_event_get_keyval: unsafe extern "C" fn(GPointer, *mut c_uint) -> c_int,
     pub gdk_event_get_state: unsafe extern "C" fn(GPointer, *mut c_uint) -> c_int,
+    pub gdk_event_get_button: unsafe extern "C" fn(GPointer, *mut c_uint) -> c_int,
+    pub gdk_event_get_coords: unsafe extern "C" fn(GPointer, *mut f64, *mut f64) -> c_int,
+    pub gtk_text_view_window_to_buffer_coords:
+        unsafe extern "C" fn(GtkWidget, c_int, c_int, c_int, *mut c_int, *mut c_int),
+    pub gtk_text_view_get_iter_at_location:
+        unsafe extern "C" fn(GtkWidget, *mut GtkTextIter, c_int, c_int),
+    pub gdk_display_get_default: unsafe extern "C" fn() -> GPointer,
+    pub gtk_clipboard_get_default: unsafe extern "C" fn(GPointer) -> GPointer,
+    pub gtk_clipboard_set_text: unsafe extern "C" fn(GPointer, *const c_char, c_int),
     pub gtk_label_new: unsafe extern "C" fn(*const c_char) -> GtkWidget,
     pub gtk_label_set_text: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_label_set_xalign: unsafe extern "C" fn(GtkWidget, f32),
@@ -377,6 +387,26 @@ impl GtkLib {
                     .ok_or("gdk_event_get_keyval")?,
                 gdk_event_get_state: load_sym(handle, b"gdk_event_get_state\0")
                     .ok_or("gdk_event_get_state")?,
+                gdk_event_get_button: load_sym(handle, b"gdk_event_get_button\0")
+                    .ok_or("gdk_event_get_button")?,
+                gdk_event_get_coords: load_sym(handle, b"gdk_event_get_coords\0")
+                    .ok_or("gdk_event_get_coords")?,
+                gtk_text_view_window_to_buffer_coords: load_sym(
+                    handle,
+                    b"gtk_text_view_window_to_buffer_coords\0",
+                )
+                .ok_or("gtk_text_view_window_to_buffer_coords")?,
+                gtk_text_view_get_iter_at_location: load_sym(
+                    handle,
+                    b"gtk_text_view_get_iter_at_location\0",
+                )
+                .ok_or("gtk_text_view_get_iter_at_location")?,
+                gdk_display_get_default: load_sym(handle, b"gdk_display_get_default\0")
+                    .ok_or("gdk_display_get_default")?,
+                gtk_clipboard_get_default: load_sym(handle, b"gtk_clipboard_get_default\0")
+                    .ok_or("gtk_clipboard_get_default")?,
+                gtk_clipboard_set_text: load_sym(handle, b"gtk_clipboard_set_text\0")
+                    .ok_or("gtk_clipboard_set_text")?,
                 gtk_label_new: load_sym(handle, b"gtk_label_new\0").ok_or("gtk_label_new")?,
                 gtk_label_set_text: load_sym(handle, b"gtk_label_set_text\0")
                     .ok_or("gtk_label_set_text")?,
