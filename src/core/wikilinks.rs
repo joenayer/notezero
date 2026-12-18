@@ -45,16 +45,24 @@ pub fn parse_wikilink_at(input: &str, start: usize) -> Option<(String, String, u
     if start + 4 > bytes.len() || bytes[start] != b'[' || bytes[start + 1] != b'[' {
         return None;
     }
-    let rest = &input[start + 2..];
-    let end_rel = rest.find("]]")?;
-    let inner = &rest[..end_rel];
-    if inner.is_empty()
-        || inner.len() > 240
-        || inner.contains('\n')
-        || inner.contains('\r')
-        || inner.contains('[')
-        || inner.contains(']')
-    {
+    let body_start = start + 2;
+    let scan_end = (body_start + 242).min(bytes.len());
+    let mut end_pos = None;
+    let mut j = body_start;
+    while j + 1 < scan_end {
+        let b = bytes[j];
+        if b == b']' && bytes[j + 1] == b']' {
+            end_pos = Some(j);
+            break;
+        }
+        if b == b'\n' || b == b'\r' || b == b'[' || b == b']' {
+            return None;
+        }
+        j += 1;
+    }
+    let end_abs = end_pos?;
+    let inner = input.get(body_start..end_abs)?;
+    if inner.is_empty() || inner.len() > 240 {
         return None;
     }
     let (target_raw, alias_opt) = match inner.split_once('|') {
@@ -68,7 +76,7 @@ pub fn parse_wikilink_at(input: &str, start: usize) -> Option<(String, String, u
         Some(a) if !a.is_empty() => a.to_owned(),
         _ => target_raw.to_owned(),
     };
-    Some((display, target_raw.to_owned(), start + 2 + end_rel + 2))
+    Some((display, target_raw.to_owned(), end_abs + 2))
 }
 
 /// Resolves a `[[target]]` note name against the active file's directory first, then
