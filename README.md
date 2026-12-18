@@ -9,7 +9,7 @@
 
 **A sub-1 MiB native Windows 10/11 & Linux Notepad replacement and universal file reader — written in Rust (Win32 + GTK 3) with zero Electron, zero WebView2, zero telemetry, and zero `unsafe` in core.**
 
-NoteZero `v1.7.0` ships as a single standalone **sub-1 MiB** native executable on both **Windows x64 (`989.0 KiB`)** and **Linux x64 (`763.4 KiB`, zero-crate GTK 3 on X11 & Wayland)**. Opening multiple files from Explorer or the shell automatically forwards them into tabs in **one single process** (`2.8 MB` Private Memory for 5 open files vs. `40.5 MB` for Windows 11 Notepad — or pass `--new-window` / `-n` for separate windows). It pairs native startup speed and low memory overhead with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Portable Mode** (`--portable` or `portable.txt`), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **19-format Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
+NoteZero `v1.7.0` ships as a single standalone **sub-1 MiB** native executable on both **Windows x64 (`989.0 KiB`)** and **Linux x64 (`763.4 KiB`, zero-crate GTK 3 on X11 & Wayland)**. Opening multiple files from Explorer or the shell automatically forwards them into tabs in **one single process** (`2.8 MB` Private Memory for 5 open files vs. `40.5 MB` for Windows 11 Notepad — or pass `--new-window` / `-n` for separate windows). It pairs native startup speed and low memory overhead with a **Fluent 2 Design System** (`System`, `Light Mica`, `Dark Mica`, `Warm Paper`, dynamic `gdiplus.dll` anti-aliased vector rendering, WCAG-clamped DWM accent, Per-Monitor V2 DPI scaling), **Portable Mode** (`--portable` or `portable.txt`), **Native Command Palette (`Ctrl+K`)**, **Native Go To Line Modal (`Ctrl+G`)**, **Syntax-Highlighted Code Blocks**, **Follow File (Tail)**, **AI Output Cleanup & JSON Formatter**, **Instant Large-File Open** (`5 MB` in `~127 ms`, `20 MB` in `~166 ms`), a **43-extension / 13-format (incl. OneNote `.one`/`.onepkg`) Universal Reader**, **Document Outline**, **Copy Rich Text (`CF_HTML`)**, and hardened **CVE-2026-20841** + offline CSP protection.
 
 
 <p align="center"><img src="assets/benchmarks.svg" alt="NoteZero vs Windows 11 Notepad benchmark chart" width="100%" /></p>
@@ -26,7 +26,7 @@ Measured live on Windows 11 x64 (`144 DPI / 150%` scale, local SSD, stripped `x8
 | 5 MB `.txt` open (`5.13 MB`, 3 runs) | **121.6 ms** min / **127.4 ms** avg | Progressive hydration (`WM_SETREDRAW`) |
 | 20 MB `.txt` open (`20.52 MB`, 3 runs) | **156.0 ms** min / **166.3 ms** avg | Progressive hydration (`13.3×` faster than `v0.2.1`) |
 | Live memory & GDI handles | **2.75 MB** Private (`15.19 MB` WS), **44 → 44** GDI | Interactive Reader View (`Responding=True`, 0 leaks) |
-| Core safety & test suite (`v1.7.0`) | **135/135** tests, **22/22** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
+| Core safety & test suite (`v1.7.0`) | **135/135** tests, **38/38** guardrails (`< 600L`/file), **0 `unsafe`** in core, **0 `.unwrap()`/`.expect()`** in `src/` | Enforced in CI via `CONSTRAINTS.md` & `scripts/verify_guardrails.py` |
 
 ## Feature & Benchmark Comparison
 
@@ -153,7 +153,7 @@ Or run `make verify` to execute the full local verification gate.
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — `src/core/` vs `src/win32/` boundary, progressive large-file hydration, `NZS1` journal, design tokens, and SDLC guardrails.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Reproducible benchmark methodology and verified `v0.2.1` → `v0.3.0` results.
-- [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) — Universal 19-format reader reference and `CF_HTML` workflow.
+- [`docs/FILE_FORMATS.md`](docs/FILE_FORMATS.md) — Universal 43-extension / 13-format (incl. OneNote `.one`/`.onepkg`) reader reference and `CF_HTML` workflow.
 - [`DESIGN.md`](DESIGN.md) — 3-layer Fluent 2 design token specification and WCAG invariants.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) & [`AGENTS.md`](AGENTS.md) — Contributor workflow and engineering invariants.
 

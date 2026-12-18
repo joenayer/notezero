@@ -729,6 +729,7 @@ def main() -> int:
     check_wave_a_html_secret_shield_and_installer_sync(errors)
     check_craft_waves_1_2_invariants(errors)
     check_onenote_reader_invariants(errors)
+    check_v084_honest_audit_invariants(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -738,7 +739,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (37/37): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (38/38): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1105,6 +1106,32 @@ def check_onenote_reader_invariants(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 37: {rel} must contain {token!r}")
+
+
+
+def check_v084_honest_audit_invariants(errors: list[str]) -> None:
+    """Rule 38: Lock in honest-audit fixes across OneNote MS-ONESTORE spec bits,
+    Win32 [[WikiLink]] hit-testing, Secret Shield persistence & scroll-safe IDs,
+    Backlinks + Quick Open line jumps, and OneNote Open Dialog / Session Restore."""
+    required_tokens = [
+        ("src/core/onenote_store.rs", "(oids_hdr >> 31) & 1"),
+        ("src/core/onenote_store.rs", "0x025 =>"),
+        ("src/core/onenote_store.rs", "0x026 =>"),
+        ("src/core/onenote.rs", "OLE2_MAGIC"),
+        ("src/core/onenote.rs", "prop_set_errors"),
+        ("src/win32/reader_view.rs", "WIKILINK_SCHEME"),
+        ("src/win32/reader_view.rs", "idx.saturating_mul(64)"),
+        ("src/win32/dialogs.rs", "*.one;*.onepkg"),
+        ("src/win32/commands_file.rs", "tab.read_only = false;"),
+        ("src/win32/session_io.rs", "try_extract_onenote"),
+        ("src/win32/secret_ui.rs", "collect_backlink_items"),
+        ("src/win32/palette_dialog.rs", "PaletteAction::OpenAtLine"),
+        ("tests/onenote_reader_tests.rs", "onenote_encrypted_and_readonly_jcid_diagnostics"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 38: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

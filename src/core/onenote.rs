@@ -77,12 +77,26 @@ pub fn try_extract_onenote(filename: Option<&str>, bytes: &[u8]) -> Option<Resul
 
 /// Extracts structured Markdown (YAML frontmatter + section/page headings, outlines, lists,
 /// tables, and links) from a `.one` section or `.onepkg` Cabinet package.
+const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
 pub fn extract_onenote_markdown(bytes: &[u8], filename: Option<&str>) -> Result<String, String> {
+    if bytes.len() >= 8 && bytes[..8] == OLE2_MAGIC {
+        return Err(
+            "OneNote file is RMS/IRM encrypted (OLE2 container) and cannot be read without decryption"
+                .to_string(),
+        );
+    }
     if is_cab_bytes(bytes) {
         return extract_onepkg_markdown(bytes, filename);
     }
     if is_onestore_bytes(bytes) {
         let store = parse_onestore(bytes)?;
+        if store.objects.is_empty() && store.prop_set_errors > 0 {
+            return Err(
+                "OneNote section appears to be password-protected or encrypted (0 readable object sets)"
+                    .to_string(),
+            );
+        }
         return Ok(render_section_markdown(&store, filename, false));
     }
     Err(
@@ -103,7 +117,9 @@ fn extract_onepkg_markdown(bytes: &[u8], filename: Option<&str>) -> Result<Strin
     if sections.is_empty() {
         return Err("OneNote package (.onepkg) contains no readable .one sections".to_string());
     }
-    compact_sort_by(&mut sections, |a, b| a.0.cmp(&b.0));
+    compact_sort_by(&mut sections, |a, b| {
+        a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())
+    });
 
     let source = base_filename(filename).unwrap_or("notebook.onepkg");
     let mut out = String::new();
@@ -118,7 +134,7 @@ fn extract_onepkg_markdown(bytes: &[u8], filename: Option<&str>) -> Result<Strin
         if idx > 0 {
             out.push_str("\n---\n\n");
         }
-        let sec_label = strip_ext(sec_name);
+        let sec_label = strip_ext(base_filename(Some(sec_name)).unwrap_or(sec_name));
         out.push_str(&format!("## Section: {sec_label}\n\n"));
         match parse_onestore(sec_bytes) {
             Ok(store) => {
@@ -224,7 +240,8 @@ fn collect_section_meta(store: &OneStore, filename: Option<&str>) -> SectionMeta
     let mut modified = None;
 
     for obj in &store.objects {
-        if (obj.jcid == JCID_SECTION_META_DATA || obj.jcid == JCID_SECTION_NODE)
+        if (obj.jcid & 0x000F_FFFF == JCID_SECTION_META_DATA
+            || obj.jcid & 0x000F_FFFF == JCID_SECTION_NODE)
             && section_name.is_empty()
         {
             if let Some(s) = prop_string(obj, PRID_SECTION_DISPLAY_NAME) {
@@ -263,7 +280,7 @@ fn collect_pages(store: &OneStore) -> Vec<RenderedPage> {
     }
     // Also pick up any PageNode not reached via root_oids
     for obj in &store.objects {
-        if obj.jcid == JCID_PAGE_NODE && !page_oids.contains(&obj.oid) {
+        if obj.jcid & 0x000F_FFFF == JCID_PAGE_NODE && !page_oids.contains(&obj.oid) {
             page_oids.push(obj.oid);
         }
     }
@@ -284,7 +301,7 @@ fn collect_page_oids_from(store: &OneStore, oid: ExtGuid, out: &mut Vec<ExtGuid>
     let Some(obj) = store.find_object(&oid) else {
         return;
     };
-    if obj.jcid == JCID_PAGE_NODE {
+    if obj.jcid & 0x000F_FFFF == JCID_PAGE_NODE {
         if !out.contains(&oid) {
             out.push(oid);
         }
@@ -312,7 +329,7 @@ fn render_page(store: &OneStore, page_obj: &StoreObject) -> RenderedPage {
         let Some(child) = store.find_object(&child_oid) else {
             continue;
         };
-        if child.jcid == JCID_TITLE_NODE {
+        if child.jcid & 0x000F_FFFF == JCID_TITLE_NODE {
             let t = extract_subtree_text(store, child, 0);
             if !t.is_empty() {
                 title = t;
@@ -323,7 +340,7 @@ fn render_page(store: &OneStore, page_obj: &StoreObject) -> RenderedPage {
     }
     if title.is_empty() {
         for obj in &store.objects {
-            if obj.jcid == JCID_PAGE_META_DATA {
+            if obj.jcid & 0x000F_FFFF == JCID_PAGE_META_DATA {
                 if let Some(t) = prop_string(obj, PRID_CACHED_TITLE_STRING)
                     .or_else(|| prop_string(obj, PRID_CACHED_TITLE_FROM_PAGE))
                 {
@@ -354,7 +371,7 @@ fn render_block_node(
     }
     visited.push(obj.oid);
 
-    match obj.jcid {
+    match obj.jcid & 0x000F_FFFF {
         JCID_OUTLINE_NODE | JCID_OUTLINE_GROUP => {
             for c in child_oids(obj) {
                 if let Some(ch) = store.find_object(&c) {
@@ -371,7 +388,7 @@ fn render_block_node(
 
             for c in child_oids(obj) {
                 if let Some(ch) = store.find_object(&c) {
-                    if ch.jcid == JCID_RICH_TEXT_OE_NODE {
+                    if ch.jcid & 0x000F_FFFF == JCID_RICH_TEXT_OE_NODE {
                         if prop_bool(ch, PRID_IS_TITLE_TEXT) && title_slot.is_empty() {
                             *title_slot = extract_rich_text(ch);
                         } else {
@@ -448,7 +465,7 @@ fn render_table(store: &OneStore, table_obj: &StoreObject, out: &mut String) {
             let Some(cell_obj) = store.find_object(&cell_oid) else {
                 continue;
             };
-            if cell_obj.jcid == JCID_TABLE_CELL_NODE {
+            if cell_obj.jcid & 0x000F_FFFF == JCID_TABLE_CELL_NODE {
                 let txt = extract_subtree_text(store, cell_obj, 0)
                     .replace('|', "\\|")
                     .replace('\n', " ");
@@ -488,7 +505,7 @@ fn extract_subtree_text(store: &OneStore, obj: &StoreObject, depth: usize) -> St
     if depth > 12 {
         return String::new();
     }
-    if obj.jcid == JCID_RICH_TEXT_OE_NODE {
+    if obj.jcid & 0x000F_FFFF == JCID_RICH_TEXT_OE_NODE {
         return extract_rich_text(obj);
     }
     let mut parts = Vec::new();
@@ -506,7 +523,7 @@ fn extract_subtree_text(store: &OneStore, obj: &StoreObject, depth: usize) -> St
 fn collect_orphan_text(store: &OneStore) -> Vec<String> {
     let mut lines = Vec::new();
     for obj in &store.objects {
-        if obj.jcid == JCID_RICH_TEXT_OE_NODE {
+        if obj.jcid & 0x000F_FFFF == JCID_RICH_TEXT_OE_NODE {
             let t = extract_rich_text(obj);
             if !t.is_empty() {
                 lines.push(t);
@@ -539,7 +556,7 @@ fn has_list_marker(store: &OneStore, obj: &StoreObject) -> bool {
     }) || child_oids(obj).iter().any(|id| {
         store
             .find_object(id)
-            .is_some_and(|o| o.jcid == JCID_NUMBER_LIST_NODE)
+            .is_some_and(|o| o.jcid & 0x000F_FFFF == JCID_NUMBER_LIST_NODE)
     })
 }
 
@@ -547,8 +564,12 @@ fn is_numbered_list(store: &OneStore, obj: &StoreObject) -> bool {
     obj.props.iter().any(|p| {
         p.prid == PRID_LIST_NODES
             && matches!(&p.val, PropVal::ObjIds(ids) if ids.iter().any(|id| {
-                store.find_object(id).is_some_and(|o| o.jcid == JCID_NUMBER_LIST_NODE)
+                store.find_object(id).is_some_and(|o| o.jcid & 0x000F_FFFF == JCID_NUMBER_LIST_NODE)
             }))
+    }) || child_oids(obj).iter().any(|id| {
+        store
+            .find_object(id)
+            .is_some_and(|o| o.jcid & 0x000F_FFFF == JCID_NUMBER_LIST_NODE)
     })
 }
 

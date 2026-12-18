@@ -1,15 +1,15 @@
 # NoteZero
 
-> Sub-1 MiB native Rust + Win32 Windows 11 Notepad replacement and 19-format universal file reader. Zero Electron, zero WebView2, zero telemetry, zero `unsafe` in `src/core/`.
+> Sub-1 MiB native Rust + Win32 Windows 11 Notepad replacement and 43-extension / 13-format universal file reader (including OneNote .one/.onepkg). Zero Electron, zero WebView2, zero telemetry, zero `unsafe` in `src/core/`.
 
 ## Core Docs
 
 - [README.md](README.md): Overview, Windows 11 benchmarks, feature comparison, and 1-command zero-admin installer.
-- [AGENTS.md](AGENTS.md): Engineering contract, RFC 2119 agent rules, architecture boundaries, and all 22 mechanical guardrails.
+- [AGENTS.md](AGENTS.md): Engineering contract, RFC 2119 agent rules, architecture boundaries, and all 38 mechanical guardrails.
 - [ENDSTATE.md](ENDSTATE.md): Priority-ordered canonical completion roadmap (P0–P3) with verified test-path citations.
 - [CONSTRAINTS.md](CONSTRAINTS.md): Non-negotiable quality gates and measured performance/size ratchets.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Module boundaries (`src/core/` vs `src/win32/`).
-- [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md): All 19 supported universal reader formats and safety rules.
+- [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md): All 43 supported universal reader extensions (13 formats incl. OneNote .one/.onepkg) and safety rules.
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): Reproducible Windows 11 startup, 5 MB/20 MB open, RAM, and GDI handle methodology.
 - [docs/PITFALLS.md](docs/PITFALLS.md): Append-only engineering postmortems and prevention rules.
 - [docs/PRIVACY.md](docs/PRIVACY.md): Offline-first zero-telemetry guarantee.

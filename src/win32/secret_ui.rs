@@ -148,13 +148,30 @@ pub(crate) fn update_selection_inspector(app: &mut AppState, start_u16: u32, end
 /// tab, or opens safe external links via `ShellExecuteW` (blocking CVE-2026-20841 schemes).
 pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
     if let Some(target) = url.strip_prefix(notezero::core::wikilinks::WIKILINK_SCHEME) {
+        let (note_target, heading_opt) = match target.split_once('#') {
+            Some((n, h)) => (n.trim(), Some(h.trim())),
+            None => (target.trim(), None),
+        };
         let active_path = app.tab().path.as_deref().map(std::path::Path::new);
         let ws_root = app.parity.workspace.tree.root();
         if let Some(resolved) =
-            notezero::core::wikilinks::resolve_wikilink(target, active_path, ws_root)
+            notezero::core::wikilinks::resolve_wikilink(note_target, active_path, ws_root)
         {
             if let Some(s) = resolved.to_str() {
-                let _ = app.open_file(s, None);
+                if app.open_file(s, None) {
+                    if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
+                        let needle = heading.to_ascii_lowercase();
+                        if let Some(item) = app
+                            .tab()
+                            .outline
+                            .iter()
+                            .find(|o| o.title.to_ascii_lowercase().contains(&needle))
+                        {
+                            let line = item.source_line.max(1);
+                            app.jump_to_source_line(line);
+                        }
+                    }
+                }
             }
         } else {
             app.status_notice = Some(StatusNotice::warn(format!("Note not found: [[{target}]]")));
@@ -190,4 +207,62 @@ fn utf16_crlf_to_utf8_lf(text: &str, target_u16: usize) -> usize {
         u16_pos += if ch == '\n' { 2 } else { ch.len_utf16() };
     }
     text.len()
+}
+
+/// Collects lightweight backlinks to the active note for Command Palette navigation.
+pub(crate) fn collect_backlink_items(app: &AppState) -> Vec<(String, String, usize)> {
+    let Some(active_str) = app.tab().path.as_deref() else {
+        return Vec::new();
+    };
+    let active_path = std::path::Path::new(active_str);
+    let root = app
+        .parity
+        .workspace
+        .tree
+        .root()
+        .or_else(|| active_path.parent());
+    let Some(root_dir) = root else {
+        return Vec::new();
+    };
+    notezero::core::wikilinks::find_backlinks(active_path, root_dir, 40)
+        .into_iter()
+        .filter_map(|b| {
+            let p = b.full_path.to_str()?.to_owned();
+            let label = format!("Backlink: {}:{} — {}", b.rel_path, b.line_1based, b.snippet);
+            Some((label, p, b.line_1based))
+        })
+        .collect()
+}
+
+/// Collects Quick Open workspace files + `#tag` / `todo:` PKM items for the palette modal.
+pub(crate) fn collect_quick_open_items(app: &AppState) -> Vec<(String, String, usize)> {
+    let mut items: Vec<(String, String, usize)> = app
+        .parity
+        .workspace
+        .tree
+        .fuzzy_search_files("", 2000)
+        .into_iter()
+        .filter_map(|f| {
+            f.full_path
+                .to_str()
+                .map(|p| (f.rel_path.clone(), p.to_owned(), 1))
+        })
+        .collect();
+    if let Some(root) = app.parity.workspace.tree.root() {
+        for item in notezero::core::wikilinks::scan_workspace_pkm_index(root, 400) {
+            if let Some(p) = item.full_path.to_str() {
+                items.push((item.label, p.to_owned(), item.line_1based));
+            }
+        }
+    }
+    items
+}
+
+/// Opens a file and jumps to a 1-based line number (used by Quick Open `todo:` & Backlinks).
+pub(crate) fn open_file_at_line(app: &mut AppState, path: &str, line_1based: usize) {
+    if line_1based <= 1 {
+        app.open_file_async(path, None);
+    } else if app.open_file(path, None) {
+        app.jump_to_source_line(line_1based);
+    }
 }

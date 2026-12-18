@@ -55,6 +55,7 @@ enum PaletteAction {
     Command(usize),
     SwitchTab(usize),
     OpenRecent(String),
+    OpenAtLine(String, usize),
 }
 
 #[derive(Clone)]
@@ -259,6 +260,12 @@ fn build_entries(app: &AppState) -> Vec<PaletteEntry> {
             action: PaletteAction::SwitchTab(idx),
         });
     }
+    for (label, path, line) in crate::win32::secret_ui::collect_backlink_items(app) {
+        out.push(PaletteEntry {
+            label,
+            action: PaletteAction::OpenAtLine(path, line),
+        });
+    }
     for recent in &app.settings.recent_files {
         out.push(PaletteEntry {
             label: format!("Recent: {recent}"),
@@ -281,29 +288,13 @@ pub(crate) fn show_command_palette(app: &mut AppState) {
 /// Opens the native fuzzy Quick Open file switcher (`Ctrl+Alt+O`) over the workspace tree,
 /// including lightweight `#tag` and open `todo:` PKM rollups (zero SQLite).
 pub(crate) fn show_quick_open_palette(app: &mut AppState) {
-    let mut entries: Vec<PaletteEntry> = app
-        .parity
-        .workspace
-        .tree
-        .fuzzy_search_files("", 2000)
+    let entries: Vec<PaletteEntry> = crate::win32::secret_ui::collect_quick_open_items(app)
         .into_iter()
-        .filter_map(|f| {
-            f.full_path.to_str().map(|p| PaletteEntry {
-                label: f.rel_path.clone(),
-                action: PaletteAction::OpenRecent(p.to_owned()),
-            })
+        .map(|(label, path, line)| PaletteEntry {
+            label,
+            action: PaletteAction::OpenAtLine(path, line),
         })
         .collect();
-    if let Some(root) = app.parity.workspace.tree.root() {
-        for item in notezero::core::wikilinks::scan_workspace_pkm_index(root, 400) {
-            if let Some(p) = item.full_path.to_str() {
-                entries.push(PaletteEntry {
-                    label: item.label,
-                    action: PaletteAction::OpenRecent(p.to_owned()),
-                });
-            }
-        }
-    }
     let title = format!(
         "Quick Open — {} ({} items; type #tag or todo:)",
         app.parity.workspace.tree.root_name(),
@@ -523,8 +514,9 @@ fn run_palette_modal(app: &mut AppState, title_str: &str, entries: Vec<PaletteEn
                     app.select_tab(idx);
                 }
             }
-            PaletteAction::OpenRecent(path) => {
-                app.open_file_async(&path, None);
+            PaletteAction::OpenRecent(path) => app.open_file_async(&path, None),
+            PaletteAction::OpenAtLine(path, line) => {
+                crate::win32::secret_ui::open_file_at_line(app, &path, line)
             }
         }
     }

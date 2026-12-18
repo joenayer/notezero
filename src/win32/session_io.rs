@@ -14,9 +14,7 @@ use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, StatusNotice, TabState};
 use crate::win32::dialogs::{atomic_write_file, portable_data_dir};
-use crate::win32::large_file::{
-    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
-};
+use crate::win32::large_file::{fast_decode_owned, initial_view_mode, is_large_file};
 use crate::win32::reader_view::ReaderViewState;
 
 fn session_file_path() -> Option<PathBuf> {
@@ -110,7 +108,19 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
                 let Ok(disk_bytes) = std::fs::read(file_path) else {
                     continue;
                 };
-                let (text, encoding, line_ending, stats) = fast_decode_owned(disk_bytes, None);
+                let (text, encoding, line_ending, stats) = if let Some(Ok(md)) =
+                    notezero::core::onenote::try_extract_onenote(Some(file_path), &disk_bytes)
+                {
+                    let st_md = compute_stats(&md);
+                    (
+                        md,
+                        notezero::core::encoding::Encoding::Utf8,
+                        notezero::core::encoding::LineEnding::Lf,
+                        st_md,
+                    )
+                } else {
+                    fast_decode_owned(disk_bytes, None)
+                };
                 let stamp = FileStamp::read_from_path(file_path);
                 (text, encoding, line_ending, stats, stamp, false)
             } else {
@@ -137,7 +147,11 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
         let parse_now =
             state.settings.reader_mode != ReaderMode::Source && !is_large_file(text.len());
         let (doc, outline) = if parse_now {
-            let parsed = parse_reader_document(&text, st.path.as_deref());
+            let parsed = crate::win32::large_file::parse_reader_document_with_options(
+                &text,
+                st.path.as_deref(),
+                state.settings.mask_secrets,
+            );
             let ol = extract_outline(&parsed);
             (Some(parsed), ol)
         } else {
@@ -150,6 +164,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
         };
         let reader = ReaderViewState {
             scroll_y: st.scroll_y.max(0),
+            unmask_secrets: !state.settings.mask_secrets,
             ..Default::default()
         };
         let cursor_byte = st.cursor_byte.min(text.len());
@@ -174,7 +189,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             conflict_notified_stamp: None,
             missing_notified: false,
             follow_tail: false,
-            read_only: false,
+            read_only: format == notezero::core::reader::DocFormat::OneNote,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             cursor_byte,
             cursor_line: 1,

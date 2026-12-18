@@ -329,6 +329,14 @@ Inline math: $E = mc^2$
     $report.bench_20mb = $m20
     Add-Check -Name "bench_20mb_live_open" -Passed ($m20.responding -and $m20.ready_ms -lt 8000) -Detail "ready=$($m20.ready_ms)ms ram=$($m20.private_ram_mb)MB gdi=$($m20.gdi_objects)"
 
+    # 6b. Craft CLI completions & --automation-read-root MCP path-jail alias check
+    $compRes = Invoke-NoteZeroCli -Arguments "--completions powershell"
+    $compOk = ($compRes.exit_code -eq 0) -and ($compRes.stdout -match "Register-ArgumentCompleter")
+    $jailReq = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' + "`n"
+    $jailRes = Invoke-NoteZeroCli -Arguments "--mcp --automation-read-root `"$WorkDir`" --automation-write-root `"$WorkDir`"" -StdinText $jailReq
+    $jailOk = ($jailRes.exit_code -eq 0) -and ($jailRes.stdout -match "notezero_read_file")
+    Add-Check -Name "craft_cli_completions_and_jail_aliases" -Passed ($compOk -and $jailOk) -Detail "completions_ps=$compOk automation_jail=$jailOk"
+
     # 7. Zero-admin Default-App & Registry Association checks
     if (-not $SkipRegistryChecks) {
         $appPathKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\App Paths\notezero.exe")

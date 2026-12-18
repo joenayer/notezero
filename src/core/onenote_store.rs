@@ -69,6 +69,7 @@ pub struct OneStore {
     pub is_toc: bool,
     pub root_oids: Vec<ExtGuid>,
     pub objects: Vec<StoreObject>,
+    pub prop_set_errors: usize,
 }
 
 impl OneStore {
@@ -127,8 +128,10 @@ pub fn parse_onestore(bytes: &[u8]) -> Result<OneStore, String> {
             is_toc,
             root_oids: Vec::new(),
             objects: Vec::new(),
+            prop_set_errors: 0,
         },
         visited_stps: Vec::new(),
+        prev_global_ids: Vec::new(),
     };
     let mut global_ids: Vec<(u32, [u8; 16])> = Vec::new();
     ctx.walk_fragment_chain(root_stp, root_cb, &mut global_ids, 0)?;
@@ -146,6 +149,7 @@ struct ParseCtx<'a> {
     bytes: &'a [u8],
     store: OneStore,
     visited_stps: Vec<u64>,
+    prev_global_ids: Vec<(u32, [u8; 16])>,
 }
 
 impl<'a> ParseCtx<'a> {
@@ -251,8 +255,11 @@ impl<'a> ParseCtx<'a> {
                     }
                 }
             }
-            // GlobalIdTableStart2FND
-            0x022 => {
+            // GlobalIdTableStartFNDX (0x021) / GlobalIdTableStart2FND (0x022)
+            0x021 | 0x022 => {
+                if !global_ids.is_empty() {
+                    self.prev_global_ids = global_ids.clone();
+                }
                 global_ids.clear();
             }
             // GlobalIdTableEntryFNDX: index (u32) + guid (16B)
@@ -261,10 +268,39 @@ impl<'a> ParseCtx<'a> {
                     let idx = read_u32(fnd, cursor)?;
                     let mut guid = [0u8; 16];
                     guid.copy_from_slice(&fnd[cursor + 4..cursor + 20]);
-                    if let Some(slot) = global_ids.iter_mut().find(|(k, _)| *k == idx) {
-                        slot.1 = guid;
-                    } else {
-                        global_ids.push((idx, guid));
+                    upsert_global_id(global_ids, idx, guid);
+                }
+            }
+            // GlobalIdTableEntry2FNDX: remap iIndexMapFrom -> iIndexMapTo from prior table
+            0x025 => {
+                if fnd.len() >= cursor + 8 {
+                    let from_idx = read_u32(fnd, cursor)?;
+                    let to_idx = read_u32(fnd, cursor + 4)?;
+                    if let Some((_, guid)) =
+                        self.prev_global_ids.iter().find(|(k, _)| *k == from_idx)
+                    {
+                        upsert_global_id(global_ids, to_idx, *guid);
+                    }
+                }
+            }
+            // GlobalIdTableEntry3FNDX: copy range from prior table
+            0x026 => {
+                if fnd.len() >= cursor + 12 {
+                    let from_start = read_u32(fnd, cursor)?;
+                    let count = read_u32(fnd, cursor + 4)?.min(1024);
+                    let to_start = read_u32(fnd, cursor + 8)?;
+                    for off in 0..count {
+                        let Some(src_k) = from_start.checked_add(off) else {
+                            break;
+                        };
+                        let Some(dst_k) = to_start.checked_add(off) else {
+                            break;
+                        };
+                        if let Some((_, guid)) =
+                            self.prev_global_ids.iter().find(|(k, _)| *k == src_k)
+                        {
+                            upsert_global_id(global_ids, dst_k, *guid);
+                        }
                     }
                 }
             }
@@ -300,10 +336,14 @@ impl<'a> ParseCtx<'a> {
                         let jcid = read_u32(fnd, cursor + 4)?;
                         let oid = resolve_compact_id(oid_cid, global_ids);
                         if !is_fcr_empty(blob_stp, blob_cb) {
-                            if let Ok(props) =
-                                self.parse_object_prop_set(blob_stp, blob_cb, global_ids)
-                            {
-                                self.store.upsert_object(StoreObject { oid, jcid, props });
+                            match self.parse_object_prop_set(blob_stp, blob_cb, global_ids) {
+                                Ok(props) => {
+                                    self.store.upsert_object(StoreObject { oid, jcid, props });
+                                }
+                                Err(_) => {
+                                    self.store.prop_set_errors =
+                                        self.store.prop_set_errors.saturating_add(1);
+                                }
                             }
                         }
                     }
@@ -332,17 +372,23 @@ impl<'a> ParseCtx<'a> {
 
         let mut pos = 0usize;
         let (oids_hdr, oids) = read_compact_id_stream(buf, &mut pos, global_ids)?;
-        let osid_absent = ((oids_hdr >> 25) & 1) != 0;
+        // [MS-ONESTORE] §2.6.1 ObjectSpaceObjectStreamHeader:
+        // bit 31 = OsidStreamNotPresent, bit 30 = ExtendedStreamsPresent.
+        let osid_absent = ((oids_hdr >> 31) & 1) != 0;
+        let ext_on_oids = ((oids_hdr >> 30) & 1) != 0;
         let mut osids = Vec::new();
         let mut ctx_ids = Vec::new();
         if !osid_absent {
             let (osids_hdr, parsed_osids) = read_compact_id_stream(buf, &mut pos, global_ids)?;
             osids = parsed_osids;
-            let ext_present = ((osids_hdr >> 24) & 1) != 0;
+            let ext_present = ext_on_oids || ((osids_hdr >> 30) & 1) != 0;
             if ext_present {
                 let (_, parsed_ctx) = read_compact_id_stream(buf, &mut pos, global_ids)?;
                 ctx_ids = parsed_ctx;
             }
+        } else if ext_on_oids {
+            let (_, parsed_ctx) = read_compact_id_stream(buf, &mut pos, global_ids)?;
+            ctx_ids = parsed_ctx;
         }
 
         let mut streams = IdStreams {
@@ -526,6 +572,14 @@ fn read_compact_id_stream(
         out.push(resolve_compact_id(cid, global_ids));
     }
     Ok((hdr, out))
+}
+
+fn upsert_global_id(global_ids: &mut Vec<(u32, [u8; 16])>, idx: u32, guid: [u8; 16]) {
+    if let Some(slot) = global_ids.iter_mut().find(|(k, _)| *k == idx) {
+        slot.1 = guid;
+    } else {
+        global_ids.push((idx, guid));
+    }
 }
 
 fn resolve_compact_id(cid: u32, global_ids: &[(u32, [u8; 16])]) -> ExtGuid {
