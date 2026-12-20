@@ -44,6 +44,7 @@ pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBa
 
     let find_row = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let find_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(find_entry, "Find");
     (gtk.gtk_entry_set_placeholder_text)(
         find_entry,
         cstr("Find in document (Enter / Shift+Enter)…").as_ptr(),
@@ -55,6 +56,7 @@ pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBa
 
     let replace_row = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let replace_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(replace_entry, "Replace");
     (gtk.gtk_entry_set_placeholder_text)(replace_entry, cstr("Replace with…").as_ptr());
     let replace_btn = (gtk.gtk_button_new_with_label)(cstr("Replace").as_ptr());
     let replace_all_btn = (gtk.gtk_button_new_with_label)(cstr("Replace All").as_ptr());

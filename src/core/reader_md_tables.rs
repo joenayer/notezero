@@ -313,10 +313,12 @@ pub(crate) fn try_footnote_ref(input: &str, start: usize) -> Option<(&str, usize
 }
 
 /// Extracts top-level `[^id]: body` GFM footnote definitions outside fenced code blocks,
-/// returning `(content_lines, footnotes)`.
-pub(crate) fn extract_footnotes<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(String, String)>) {
+/// returning `(content_lines, footnotes)` where each footnote carries `(id, body, line_1based)`.
+pub(crate) fn extract_footnotes<'a>(
+    lines: &[&'a str],
+) -> (Vec<&'a str>, Vec<(String, String, usize)>) {
     let mut out_lines: Vec<&'a str> = Vec::with_capacity(lines.len());
-    let mut notes: Vec<(String, String)> = Vec::new();
+    let mut notes: Vec<(String, String, usize)> = Vec::new();
     let mut in_fence: Option<(u8, usize)> = None;
     let mut i = 0usize;
     while i < lines.len() {
@@ -350,6 +352,7 @@ pub(crate) fn extract_footnotes<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(St
                 if let Some(colon_idx) = after.find("]:") {
                     let id = &after[..colon_idx];
                     if is_valid_footnote_id(id) {
+                        let start_line = i + 1;
                         let mut body = after[colon_idx + 2..].trim().to_owned();
                         i += 1;
                         while i < lines.len() {
@@ -364,7 +367,7 @@ pub(crate) fn extract_footnotes<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(St
                                 break;
                             }
                         }
-                        notes.push((id.to_owned(), body));
+                        notes.push((id.to_owned(), body, start_line));
                         continue;
                     }
                 }
@@ -378,7 +381,7 @@ pub(crate) fn extract_footnotes<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<(St
 
 /// Appends a rendered Footnotes list section when GFM footnote definitions were collected.
 pub(crate) fn append_footnote_blocks(
-    footnotes: &[(String, String)],
+    footnotes: &[(String, String, usize)],
     defs: &[(String, String)],
     blocks: &mut Vec<DocBlock>,
 ) {
@@ -387,7 +390,7 @@ pub(crate) fn append_footnote_blocks(
     }
     blocks.push(DocBlock::ThematicBreak);
     let mut items = Vec::with_capacity(footnotes.len());
-    for (idx, (id, body)) in footnotes.iter().enumerate() {
+    for (idx, (id, body, src_line)) in footnotes.iter().enumerate() {
         let mut spans = vec![DocSpan {
             text: format!("[{id}] "),
             style: SpanStyle {
@@ -401,7 +404,7 @@ pub(crate) fn append_footnote_blocks(
             index: (idx + 1) as u64,
             task: None,
             depth: 0,
-            source_line: 0,
+            source_line: *src_line,
             spans,
         });
     }

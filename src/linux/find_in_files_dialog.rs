@@ -70,6 +70,7 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
 
     let row1 = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let query_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(query_entry, "Search Query");
     (gtk.gtk_entry_set_placeholder_text)(query_entry, cstr("Search text or regex…").as_ptr());
     let search_btn = (gtk.gtk_button_new_with_label)(cstr("Search").as_ptr());
     (gtk.gtk_box_pack_start)(row1, query_entry, 1, 1, 8);
@@ -78,6 +79,7 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
 
     let row2 = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let folder_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(folder_entry, "Search Folder");
     (gtk.gtk_entry_set_placeholder_text)(folder_entry, cstr("Folder path…").as_ptr());
     (gtk.gtk_entry_set_text)(folder_entry, cstr(&default_dir).as_ptr());
     let browse_btn = (gtk.gtk_button_new_with_label)(cstr("Browse…").as_ptr());
@@ -87,11 +89,13 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
 
     let row3 = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let include_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(include_entry, "Include Globs");
     (gtk.gtk_entry_set_placeholder_text)(
         include_entry,
         cstr("Include globs (e.g. *.rs, *.md)").as_ptr(),
     );
     let exclude_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(exclude_entry, "Exclude Globs");
     (gtk.gtk_entry_set_placeholder_text)(
         exclude_entry,
         cstr("Exclude globs (e.g. target/**)").as_ptr(),
@@ -117,6 +121,7 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
 
     let scroll = (gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
     let list_box = (gtk.gtk_list_box_new)();
+    gtk.set_accessible_name(list_box, "Search Results");
     (gtk.gtk_container_add)(scroll, list_box);
     (gtk.gtk_box_pack_start)(root, scroll, 1, 1, 4);
 

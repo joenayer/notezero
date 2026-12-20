@@ -736,6 +736,7 @@ def main() -> int:
     check_v084_linux_undo_and_portable_fixes(errors)
     check_v084_large_file_undo_budget(errors)
     check_v084_round6_qa_fixes(errors)
+    check_v084_round7_qa_fixes(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -745,7 +746,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (44/44): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (45/45): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1282,6 +1283,30 @@ def check_v084_round6_qa_fixes(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 44: {rel} must contain {token!r}")
+
+
+def check_v084_round7_qa_fixes(errors: list[str]) -> None:
+    """Rule 45: Lock in HTML heading/footnote IDs + GTK Reader footnote anchors (#74) and GTK AT-SPI names (#75)."""
+    required_tokens = [
+        ("src/core/reader.rs", "pub fn footnote_anchor_id"),
+        ("src/core/reader_html.rs", "fn unique_anchor_id"),
+        ("src/core/reader_html.rs", "<h{lvl} id=\\\"{}\\\">"),
+        ("src/core/reader_html.rs", "<li id=\\\"{}\\\">"),
+        ("src/linux/reader_tags.rs", "footnote_anchor_id(item)"),
+        ("src/linux/reader_interactive.rs", "h.title.eq_ignore_ascii_case(heading)"),
+        ("src/linux/gtk_ffi.rs", "pub unsafe fn set_accessible_name"),
+        ("src/linux/mod.rs", 'set_accessible_name(src_view, "Editor")'),
+        ("src/linux/mod.rs", 'set_accessible_name(rdr_view, "Reader View")'),
+        ("src/linux/mod.rs", 'set_accessible_name(btn_new, "New Tab")'),
+        ("src/linux/mod.rs", 'set_accessible_name(btn_close, "Close Tab")'),
+        ("src/linux/actions.rs", 'set_accessible_name(find_entry, "Find")'),
+        ("src/linux/actions.rs", 'set_accessible_name(replace_entry, "Replace")'),
+        ("src/linux/find_in_files_dialog.rs", 'set_accessible_name(query_entry, "Search Query")'),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 45: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

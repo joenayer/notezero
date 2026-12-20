@@ -132,6 +132,28 @@ pub struct ListItem {
     pub spans: Vec<DocSpan>,
 }
 
+/// Returns the deterministic anchor ID (e.g. `"fn-1"`) when `item` is a rendered GFM footnote item.
+pub fn footnote_anchor_id(item: &ListItem) -> Option<String> {
+    if !item.ordered || item.task.is_some() || item.depth != 0 {
+        return None;
+    }
+    let first = item.spans.first()?;
+    if !first.style.bold {
+        return None;
+    }
+    let id = first.text.strip_prefix('[')?.strip_suffix("] ")?;
+    if !id.is_empty()
+        && id.len() <= 48
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        Some(format!("fn-{id}"))
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocBlock {
     Heading {

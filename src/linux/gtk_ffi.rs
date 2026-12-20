@@ -82,6 +82,8 @@ pub struct GtkLib {
     pub gtk_widget_set_visible: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_widget_destroy: unsafe extern "C" fn(GtkWidget),
     pub gtk_widget_set_tooltip_text: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_widget_get_accessible: Option<unsafe extern "C" fn(GtkWidget) -> GPointer>,
+    pub atk_object_set_name: Option<unsafe extern "C" fn(GPointer, *const c_char)>,
     pub gtk_widget_set_size_request: unsafe extern "C" fn(GtkWidget, c_int, c_int),
     pub gtk_widget_grab_focus: unsafe extern "C" fn(GtkWidget),
     pub gtk_button_new_with_label: unsafe extern "C" fn(*const c_char) -> GtkWidget,
@@ -255,6 +257,8 @@ impl GtkLib {
                     .ok_or("gtk_widget_destroy")?,
                 gtk_widget_set_tooltip_text: load_sym(handle, b"gtk_widget_set_tooltip_text\0")
                     .ok_or("gtk_widget_set_tooltip_text")?,
+                gtk_widget_get_accessible: load_sym(handle, b"gtk_widget_get_accessible\0"),
+                atk_object_set_name: load_sym(handle, b"atk_object_set_name\0"),
                 gtk_widget_set_size_request: load_sym(handle, b"gtk_widget_set_size_request\0")
                     .ok_or("gtk_widget_set_size_request")?,
                 gtk_widget_grab_focus: load_sym(handle, b"gtk_widget_grab_focus\0")
@@ -473,6 +477,18 @@ impl GtkLib {
     pub unsafe fn write_buffer(&self, buf: GtkTextBuffer, text: &str) {
         let (clean, _) = sanitize_for_gtk_utf8(text);
         (self.gtk_text_buffer_set_text)(buf, clean.as_ptr().cast(), clean.len() as c_int);
+    }
+
+    /// Sets the AT-SPI / ATK programmatic accessible name on a GTK 3 widget (WCAG 4.1.2).
+    pub unsafe fn set_accessible_name(&self, widget: GtkWidget, name: &str) {
+        if let (Some(get_acc), Some(set_name)) =
+            (self.gtk_widget_get_accessible, self.atk_object_set_name)
+        {
+            let acc = get_acc(widget);
+            if !acc.is_null() {
+                set_name(acc, cstr(name).as_ptr());
+            }
+        }
     }
 }
 
