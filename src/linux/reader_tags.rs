@@ -3,7 +3,9 @@
 use std::ffi::c_int;
 
 use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::reader::{AlertKind, DiffLineKind, DocBlock, DocSpan, Document};
+use notezero::core::reader::{
+    footnote_anchor_id, AlertKind, DiffLineKind, DocBlock, DocSpan, Document,
+};
 use notezero::core::settings::ThemeMode;
 
 /// Builds the GTK 3 CSS stylesheet for the active `ThemeMode` and zoom percentage.
@@ -421,6 +423,13 @@ impl<'a> SegmentBuilder<'a> {
                 }
                 DocBlock::List { items } => {
                     for item in items {
+                        if let Some(fn_id) = footnote_anchor_id(item) {
+                            self.headings.push(LinuxHeadingAnchor {
+                                title: fn_id,
+                                source_line: item.source_line.max(1),
+                                rdr_char_offset: self.char_pos,
+                            });
+                        }
                         let indent = "  ".repeat(item.depth as usize);
                         if !indent.is_empty() {
                             self.push(indent, Vec::new());

@@ -356,3 +356,37 @@ fn secret_shield_masks_fenced_code_blocks_in_reader_and_html_export() {
     });
     assert!(raw_code.expect("raw code block").contains(&fake_key));
 }
+
+#[test]
+fn export_html_emits_deterministic_heading_and_footnote_ids() {
+    use notezero::core::reader::footnote_anchor_id;
+    use notezero::core::reader_html::export_html;
+
+    let md = "# Document Title\n\n\
+              - [Jump to Section Two](#section-two)\n\
+              - [Jump to Footnote](#fn-1)\n\n\
+              ## Section One\nBody text.\n\n\
+              ## Section Two\nTarget heading[^1].\n\n\
+              ## Section Two\nDuplicate heading.\n\n\
+              [^1]: Footnote target.\n";
+    let doc = parse_document_with_options(md, Some("toc.md"), true);
+    let html = export_html(&doc, "toc.md", false);
+
+    assert!(html.contains("<h1 id=\"document-title\">Document Title</h1>"));
+    assert!(html.contains("<h2 id=\"section-one\">Section One</h2>"));
+    assert!(html.contains("<h2 id=\"section-two\">Section Two</h2>"));
+    assert!(html.contains("<h2 id=\"section-two-1\">Section Two</h2>"));
+    assert!(html.contains("<li id=\"fn-1\"><strong>[1] </strong>Footnote target.</li>"));
+
+    let fn_item = doc.blocks.iter().find_map(|b| match b {
+        DocBlock::List { items } => items
+            .iter()
+            .find(|it| footnote_anchor_id(it).as_deref() == Some("fn-1")),
+        _ => None,
+    });
+    let fn_item = fn_item.expect("footnote list item present");
+    assert!(
+        fn_item.source_line > 0,
+        "footnote item must carry 1-based source line"
+    );
+}

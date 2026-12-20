@@ -226,7 +226,7 @@ fn reader_html_export_respects_light_and_dark_themes() {
     let light = export_html(&doc, "T", false);
     assert!(dark.contains("#1e1e1e"));
     assert!(light.contains("#ffffff"));
-    assert!(dark.contains("<h1>Hello</h1>"));
+    assert!(dark.contains("<h1 id=\"hello\">Hello</h1>"));
 }
 
 #[test]

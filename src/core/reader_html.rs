@@ -3,10 +3,12 @@
 
 use crate::core::design_tokens::SemanticPalette;
 use crate::core::reader::{
-    spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document,
+    footnote_anchor_id, spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan,
+    Document,
 };
 use crate::core::reader_html_rich::render_rich_blocks;
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
+use crate::core::wikilinks::slugify_heading;
 
 /// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
 /// NoteZero's `light_mica()` or `dark_mica()` semantic palette.
@@ -300,12 +302,40 @@ fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
     }
 }
 
+fn unique_anchor_id(used: &mut Vec<String>, base: &str) -> String {
+    if !used.iter().any(|u| u == base) {
+        let id = base.to_owned();
+        used.push(id.clone());
+        return id;
+    }
+    let mut suffix = 1usize;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if !used.iter().any(|u| u == &candidate) {
+            used.push(candidate.clone());
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn render_blocks(blocks: &[DocBlock], out: &mut String) {
+    let mut used_ids = Vec::new();
+    render_blocks_with_ids(blocks, &mut used_ids, out);
+}
+
+fn render_blocks_with_ids(blocks: &[DocBlock], used_ids: &mut Vec<String>, out: &mut String) {
     for block in blocks {
         match block {
             DocBlock::Heading { level, spans, .. } => {
                 let lvl = (*level).clamp(1, 6);
-                out.push_str(&format!("<h{lvl}>"));
+                let slug = slugify_heading(&spans_plain_text(spans));
+                if slug.is_empty() {
+                    out.push_str(&format!("<h{lvl}>"));
+                } else {
+                    let id = unique_anchor_id(used_ids, &slug);
+                    out.push_str(&format!("<h{lvl} id=\"{}\">", escape_html_attr(&id)));
+                }
                 render_spans(spans, out);
                 out.push_str(&format!("</h{lvl}>\n"));
             }
@@ -328,7 +358,7 @@ fn render_blocks(blocks: &[DocBlock], out: &mut String) {
             }
             DocBlock::BlockQuote { blocks: inner, .. } => {
                 out.push_str("<blockquote>\n");
-                render_blocks(inner, out);
+                render_blocks_with_ids(inner, used_ids, out);
                 out.push_str("</blockquote>\n");
             }
             DocBlock::Alert {
@@ -347,7 +377,7 @@ fn render_blocks(blocks: &[DocBlock], out: &mut String) {
                     "<div class=\"alert {cls}\"><div class=\"alert-title\">{}</div>\n",
                     kind.label()
                 ));
-                render_blocks(inner, out);
+                render_blocks_with_ids(inner, used_ids, out);
                 out.push_str("</div>\n");
             }
             DocBlock::List { items } => {
@@ -378,6 +408,9 @@ fn render_blocks(blocks: &[DocBlock], out: &mut String) {
                         out.push_str(&format!(
                             "<li style=\"list-style-type:none\"><input type=\"checkbox\" disabled{attr}> "
                         ));
+                    } else if let Some(fn_id) = footnote_anchor_id(item) {
+                        let id = unique_anchor_id(used_ids, &fn_id);
+                        out.push_str(&format!("<li id=\"{}\">", escape_html_attr(&id)));
                     } else {
                         out.push_str("<li>");
                     }

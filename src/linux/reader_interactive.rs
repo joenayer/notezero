@@ -339,7 +339,12 @@ unsafe fn scroll_tab_to_heading(app: &mut LinuxApp, idx: usize, heading: &str) -
     let target = app.tabs.get(idx).and_then(|tab| {
         tab.reader_headings
             .iter()
-            .find(|h| heading_matches_anchor(&h.title, heading))
+            .find(|h| h.title.eq_ignore_ascii_case(heading))
+            .or_else(|| {
+                tab.reader_headings
+                    .iter()
+                    .find(|h| heading_matches_anchor(&h.title, heading))
+            })
             .map(|h| (h.source_line.max(1), h.rdr_char_offset))
     });
     let Some((line_1based, rdr_char_off)) = target else {
@@ -494,7 +499,7 @@ mod tests {
     fn linux_reader_hits_capture_wikilink_checkbox_and_secret_pill() {
         let synthetic_tok = format!("{}{}", "ghp_", "1234567890abcdef1234567890abcdef1234");
         let md = format!(
-            "# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY={synthetic_tok}\n\n## Deep Section\n"
+            "# Notes\n\n- [ ] Ship [[Roadmap#Phase 1]]\n\nAPI_KEY={synthetic_tok}\n\n## Deep Section\nSee ref[^1].\n\n[^1]: Footnote target.\n"
         );
         let doc = parse_document(&md, Some("notes.md"));
         let styled = build_styled_segments_with_hits(&doc.blocks, &[]);
@@ -530,14 +535,11 @@ mod tests {
             "secret must be shown when revealed"
         );
 
-        // Issue #59: heading anchors match both slugified (#deep-section) and WikiLink (#Deep Section)
-        let deep = headings
-            .iter()
-            .find(|h| heading_matches_anchor(&h.title, "deep-section"));
-        assert!(deep.is_some(), "expected Deep Section heading anchor");
+        let has_anchor = |q: &str| headings.iter().any(|h| heading_matches_anchor(&h.title, q));
+        assert!(has_anchor("deep-section") && has_anchor("Deep Section"));
         assert!(headings
             .iter()
-            .any(|h| heading_matches_anchor(&h.title, "Deep Section")));
+            .any(|h| h.title == "fn-1" && h.rdr_char_offset > 0));
     }
 
     #[test]

@@ -149,6 +149,7 @@ impl LinuxApp {
             (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
 
         let src_view = (self.gtk.gtk_text_view_new)();
+        self.gtk.set_accessible_name(src_view, "Editor");
         (self.gtk.gtk_text_view_set_monospace)(src_view, 1);
         (self.gtk.gtk_text_view_set_wrap_mode)(src_view, GTK_WRAP_WORD);
         (self.gtk.gtk_text_view_set_left_margin)(src_view, 16);
@@ -158,6 +159,7 @@ impl LinuxApp {
         (self.gtk.gtk_container_add)(src_scroll, src_view);
 
         let rdr_view = (self.gtk.gtk_text_view_new)();
+        self.gtk.set_accessible_name(rdr_view, "Reader View");
         (self.gtk.gtk_text_view_set_editable)(rdr_view, 0);
         (self.gtk.gtk_text_view_set_wrap_mode)(rdr_view, GTK_WRAP_WORD);
         reader_interactive::configure_reader_view(&self.gtk, rdr_view);
@@ -404,8 +406,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
 
         let btn_new = (gtk.gtk_button_new_with_label)(cstr("+").as_ptr());
         (gtk.gtk_widget_set_tooltip_text)(btn_new, cstr("New Tab (Ctrl+N)").as_ptr());
+        gtk.set_accessible_name(btn_new, "New Tab");
         let btn_close = (gtk.gtk_button_new_with_label)(cstr("×").as_ptr());
         (gtk.gtk_widget_set_tooltip_text)(btn_close, cstr("Close Tab (Ctrl+W)").as_ptr());
+        gtk.set_accessible_name(btn_close, "Close Tab");
         let btn_open = (gtk.gtk_button_new_with_label)(cstr("Open").as_ptr());
         let btn_save = (gtk.gtk_button_new_with_label)(cstr("Save").as_ptr());
         let btn_find = (gtk.gtk_button_new_with_label)(cstr("Find").as_ptr());

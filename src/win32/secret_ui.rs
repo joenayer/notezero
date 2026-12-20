@@ -155,6 +155,19 @@ fn jump_to_heading_anchor(app: &mut AppState, heading: &str) -> bool {
     {
         let line = item.source_line.max(1);
         app.jump_to_source_line(line);
+        return true;
+    }
+    let fn_line = app.tab().doc.as_ref().and_then(|d| {
+        d.blocks.iter().find_map(|b| match b {
+            notezero::core::reader::DocBlock::List { items } => items.iter().find_map(|it| {
+                let id = notezero::core::reader::footnote_anchor_id(it)?;
+                (id.eq_ignore_ascii_case(heading) && it.source_line > 0).then_some(it.source_line)
+            }),
+            _ => None,
+        })
+    });
+    if let Some(line) = fn_line {
+        app.jump_to_source_line(line);
         true
     } else {
         false
