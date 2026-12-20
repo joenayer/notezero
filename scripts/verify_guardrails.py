@@ -735,6 +735,7 @@ def main() -> int:
     check_v084_readonly_mutation_guards(errors)
     check_v084_linux_undo_and_portable_fixes(errors)
     check_v084_large_file_undo_budget(errors)
+    check_v084_round6_qa_fixes(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -744,7 +745,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (43/43): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (44/44): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1261,6 +1262,26 @@ def check_v084_large_file_undo_budget(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 43: {rel} must contain {token!r}")
+
+
+def check_v084_round6_qa_fixes(errors: list[str]) -> None:
+    """Rule 44: Lock in fenced code block Secret Shield (#70), regex whole-word (#71), and undo-to-saved dirty state (#72)."""
+    required_tokens = [
+        ("src/core/secret_shield.rs", "DocBlock::CodeBlock { code: text, .. }"),
+        ("src/core/secret_shield.rs", "fn mask_plain_text_in_place"),
+        ("src/core/search.rs", "!opts.whole_word || satisfies_whole_word(haystack, m.start, m.end)"),
+        ("src/core/search_badge.rs", "opts.whole_word && !satisfies_whole_word(haystack, m.start, m.end)"),
+        ("src/core/undo.rs", "pub fn mark_saved"),
+        ("src/core/undo.rs", "pub fn is_at_saved"),
+        ("src/linux/reader_interactive.rs", "app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();"),
+        ("src/linux/reader_interactive.rs", "app.tabs[idx].undo.mark_saved();"),
+        ("src/win32/commands.rs", "tab.dirty = !tab.undo.is_at_saved();"),
+        ("src/win32/commands_file.rs", "tab.undo.mark_saved();"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 44: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

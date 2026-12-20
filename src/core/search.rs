@@ -267,6 +267,7 @@ pub fn find_all_mode(
             .map(|re| {
                 re.find_all(haystack)
                     .into_iter()
+                    .filter(|m| !opts.whole_word || satisfies_whole_word(haystack, m.start, m.end))
                     .map(|m| MatchSpan {
                         start: m.start,
                         end: m.end,
@@ -381,7 +382,11 @@ pub fn replace_first_mode(
         }
         SearchMode::Regex => {
             let re = CompiledRegex::compile(needle, opts.case_sensitive)?;
-            let all = re.find_all(haystack);
+            let all: Vec<_> = re
+                .find_all(haystack)
+                .into_iter()
+                .filter(|m| !opts.whole_word || satisfies_whole_word(haystack, m.start, m.end))
+                .collect();
             let m = all.iter().find(|m| m.start >= from_byte).or_else(|| {
                 if opts.wrap_around {
                     all.first()
@@ -422,7 +427,11 @@ pub fn replace_all_mode(
             let Some(re) = CompiledRegex::compile(needle, opts.case_sensitive) else {
                 return (haystack.to_owned(), 0);
             };
-            let matches = re.find_all(haystack);
+            let matches: Vec<_> = re
+                .find_all(haystack)
+                .into_iter()
+                .filter(|m| !opts.whole_word || satisfies_whole_word(haystack, m.start, m.end))
+                .collect();
             if matches.is_empty() {
                 return (haystack.to_owned(), 0);
             }

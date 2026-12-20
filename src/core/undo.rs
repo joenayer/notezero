@@ -14,6 +14,7 @@ pub const MAX_SINGLE_UNDO_BYTES: usize = MAX_UNDO_BUDGET_BYTES / 2;
 pub struct UndoStack {
     snapshots: Vec<String>,
     index: usize,
+    saved_index: Option<usize>,
     max_levels: usize,
     max_bytes: usize,
     total_bytes: usize,
@@ -33,6 +34,7 @@ impl UndoStack {
         Self {
             snapshots: Vec::new(),
             index: 0,
+            saved_index: Some(0),
             max_levels: MAX_UNDO_LEVELS,
             max_bytes: MAX_UNDO_BUDGET_BYTES,
             total_bytes: 0,
@@ -52,6 +54,7 @@ impl UndoStack {
             return Self {
                 snapshots: Vec::new(),
                 index: 0,
+                saved_index: None,
                 max_levels: max_levels.max(2),
                 max_bytes: limit,
                 total_bytes: 0,
@@ -62,6 +65,7 @@ impl UndoStack {
         Self {
             snapshots: vec![initial],
             index: 0,
+            saved_index: Some(0),
             max_levels: max_levels.max(2),
             max_bytes: limit,
             total_bytes: bytes,
@@ -89,6 +93,9 @@ impl UndoStack {
             for dropped in self.snapshots.drain(self.index + 1..) {
                 self.total_bytes = self.total_bytes.saturating_sub(dropped.len());
             }
+            if self.saved_index.is_some_and(|s| s > self.index) {
+                self.saved_index = None;
+            }
         }
         self.total_bytes = self.total_bytes.saturating_add(text.len());
         self.snapshots.push(text);
@@ -97,10 +104,30 @@ impl UndoStack {
         {
             let removed = self.snapshots.remove(0);
             self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            self.saved_index = match self.saved_index {
+                Some(0) | None => None,
+                Some(s) => Some(s - 1),
+            };
         }
         self.index = self.snapshots.len() - 1;
         self.skipped_large = false;
         true
+    }
+
+    /// Marks the current snapshot as matching the last saved state on disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_index = Some(self.index);
+    }
+
+    /// Clears the saved-state marker (e.g. when restoring an unsaved dirty draft).
+    pub fn clear_saved(&mut self) {
+        self.saved_index = None;
+    }
+
+    /// Returns `true` when the active snapshot matches the last saved state on disk.
+    pub fn is_at_saved(&self) -> bool {
+        self.saved_index
+            .is_some_and(|s| s == self.index && !self.snapshots.is_empty())
     }
 
     /// Records a `before -> after` transition, lazily seeding `before` when the stack is empty
@@ -168,11 +195,54 @@ impl UndoStack {
         self.total_bytes = 0;
         self.index = 0;
         if text.len() > self.max_bytes / 2 {
+            self.saved_index = None;
             self.skipped_large = true;
         } else {
             self.total_bytes = text.len();
             self.snapshots.push(text);
+            self.saved_index = Some(0);
             self.skipped_large = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_stack_tracks_saved_state_across_undo_redo_and_save() {
+        let mut s = UndoStack::new("orig".into());
+        assert!(s.is_at_saved());
+        assert!(s.push("origZ".into()));
+        assert!(!s.is_at_saved());
+        assert_eq!(s.undo(), Some("orig"));
+        assert!(s.is_at_saved());
+        assert_eq!(s.redo(), Some("origZ"));
+        assert!(!s.is_at_saved());
+
+        s.mark_saved();
+        assert!(s.is_at_saved());
+        assert_eq!(s.undo(), Some("orig"));
+        assert!(!s.is_at_saved());
+        assert_eq!(s.redo(), Some("origZ"));
+        assert!(s.is_at_saved());
+
+        // Diverging after undo clears saved_index when saved state was on discarded redo branch.
+        assert_eq!(s.undo(), Some("orig"));
+        assert!(s.push("branch".into()));
+        assert!(!s.is_at_saved());
+        assert_eq!(s.undo(), Some("orig"));
+        assert!(!s.is_at_saved());
+
+        s.clear_saved();
+        assert!(!s.is_at_saved());
+
+        // Lazy-seeded large-file stack also tracks saved state on first transition.
+        let mut lazy = UndoStack::new_empty();
+        assert!(lazy.record_transition("large-orig", "large-edit".into()));
+        assert!(!lazy.is_at_saved());
+        assert_eq!(lazy.undo(), Some("large-orig"));
+        assert!(lazy.is_at_saved());
     }
 }

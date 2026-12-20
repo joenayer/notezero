@@ -203,6 +203,9 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
         app.add_tab(st.path, &text, enc, eol);
         if let Some(tab) = app.tabs.last_mut() {
             tab.dirty = dirty;
+            if dirty {
+                tab.undo.clear_saved();
+            }
             if st.cursor_byte > 0 {
                 let char_off = byte_to_char(&text, st.cursor_byte) as c_int;
                 let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);

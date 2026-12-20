@@ -271,7 +271,7 @@ impl AppState {
                     let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
                     tab.text = prev;
-                    tab.dirty = true;
+                    tab.dirty = !tab.undo.is_at_saved();
                     tab.reparse(parse_now);
                     self.load_active_tab_into_editor();
                     self.invalidate();
@@ -293,7 +293,7 @@ impl AppState {
                     let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
                     tab.text = next;
-                    tab.dirty = true;
+                    tab.dirty = !tab.undo.is_at_saved();
                     tab.reparse(parse_now);
                     self.load_active_tab_into_editor();
                     self.invalidate();

@@ -327,3 +327,32 @@ fn status_bar_selection_inspector_decodes_hex_timestamp_and_base64() {
     // Plain English word should NOT falsely match Base64
     assert_eq!(inspect_selection("hello"), None);
 }
+
+#[test]
+fn secret_shield_masks_fenced_code_blocks_in_reader_and_html_export() {
+    use notezero::core::reader_html::export_html;
+
+    // Synthesize a realistic OpenAI-style key dynamically (Rule 19 safe).
+    let fake_key = format!("sk-proj-{}", "1234567890abcdefghijklmnopqrstuvwxyz12345678");
+    let md = format!("# Secrets\n\n```bash\nexport OPENAI_API_KEY={fake_key}\n```\n");
+
+    let masked_doc = parse_document_with_options(&md, Some("secrets.md"), true);
+    let code_block = masked_doc.blocks.iter().find_map(|b| match b {
+        DocBlock::CodeBlock { code, .. } => Some(code.as_str()),
+        _ => None,
+    });
+    let code_text = code_block.expect("fenced code block present");
+    assert!(!code_text.contains(&fake_key));
+    assert!(code_text.contains("5678"));
+
+    let html = export_html(&masked_doc, "secrets.md", false);
+    assert!(!html.contains(&fake_key));
+    assert!(html.contains("5678"));
+
+    let unmasked_doc = parse_document_with_options(&md, Some("secrets.md"), false);
+    let raw_code = unmasked_doc.blocks.iter().find_map(|b| match b {
+        DocBlock::CodeBlock { code, .. } => Some(code.as_str()),
+        _ => None,
+    });
+    assert!(raw_code.expect("raw code block").contains(&fake_key));
+}

@@ -331,7 +331,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
     if let Some(idx) = target_idx {
         let text = app.gtk.read_buffer(buf);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &text);
-        app.tabs[idx].dirty = true;
+        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
         app.status_notice = None;
         if app.active_index() == Some(idx) {
             app.refresh_reader_and_status(idx);
