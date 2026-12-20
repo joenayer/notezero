@@ -170,6 +170,9 @@ fn apply_active_tab_transform(state: &mut AppState, updated: String, notice: Str
 
 /// Runs `clean_llm_paste` + `clean_ai_output` on the active tab buffer (`Ctrl+Shift+K`).
 pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
+    if crate::win32::text_actions::reject_if_read_only(state) {
+        return;
+    }
     state.sync_from_editor();
     let original = state.tab().text.clone();
     let unescaped = clean_llm_paste(&original);
@@ -195,6 +198,9 @@ pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
 
 /// Pretty-prints JSON in the active tab buffer (`Ctrl+Shift+J`).
 pub(crate) fn pretty_print_active_json(state: &mut AppState) {
+    if crate::win32::text_actions::reject_if_read_only(state) {
+        return;
+    }
     state.sync_from_editor();
     let original = state.tab().text.clone();
     let Some(pretty) = format_json_pretty(&original) else {

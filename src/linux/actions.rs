@@ -3,7 +3,7 @@
 use std::ffi::{c_int, c_uint, CStr};
 
 use notezero::core::encoding::{Encoding, LineEnding};
-use notezero::core::search::{replace_all_mode, replace_first_mode, SearchMode, SearchOptions};
+use notezero::core::search::SearchOptions;
 use notezero::core::settings::{step_zoom, ReaderMode, ThemeMode};
 
 use crate::linux::gtk_ffi::{
@@ -11,6 +11,9 @@ use crate::linux::gtk_ffi::{
     GDK_SHIFT_MASK, GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_HORIZONTAL,
     GTK_ORIENTATION_VERTICAL, GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
     GTK_WRAP_NONE, GTK_WRAP_WORD,
+};
+use crate::linux::reader_interactive::{
+    guarded_replace_all, guarded_replace_first, reject_if_read_only, set_status_notice,
 };
 use crate::linux::{session_io, LinuxApp};
 
@@ -430,16 +433,18 @@ unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String {
 
 /// Replaces the next match at or after the active selection/caret in the current Linux tab.
 pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
-    let query = read_entry_text(app, app.find_entry);
-    if query.is_empty() {
-        let msg = cstr("Replace: enter search text");
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
-        return;
-    }
-    let replacement = read_entry_text(app, app.replace_entry);
     let Some(idx) = app.active_index() else {
         return;
     };
+    if reject_if_read_only(app, idx) {
+        return;
+    }
+    let query = read_entry_text(app, app.find_entry);
+    if query.is_empty() {
+        set_status_notice(app, "Replace: enter search text");
+        return;
+    }
+    let replacement = read_entry_text(app, app.replace_entry);
     let src_view = app.tabs[idx].src_view;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
     let text = app.gtk.read_buffer(src_buf);
@@ -457,22 +462,20 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
             (app.gtk.gtk_text_iter_get_offset)(&sel_start).max(0) as usize
         };
     let from_byte = char_to_byte(&text, start_char);
-
     let opts = SearchOptions {
         case_sensitive: true,
         whole_word: false,
         wrap_around: true,
     };
-    let Some((updated, next_byte)) = replace_first_mode(
+    let Ok(Some((updated, next_byte))) = guarded_replace_first(
+        app.tabs[idx].read_only,
         &text,
         &query,
         &replacement,
         from_byte,
         opts,
-        SearchMode::Normal,
     ) else {
-        let msg = cstr(&format!("Replace '{query}': 0 matches"));
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        set_status_notice(app, &format!("Replace '{query}': 0 matches"));
         return;
     };
 
@@ -480,44 +483,45 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
     app.tabs[idx].dirty = true;
-
     let next_char = byte_to_char(&updated, next_byte);
     app.last_find_char_offset = next_char;
     let mut it = GtkTextIter::zeroed();
     (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut it, next_char as c_int);
     (app.gtk.gtk_text_buffer_select_range)(src_buf, &it, &it);
     (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut it, 0.15, 0, 0.0, 0.5);
-
     app.refresh_reader_and_status(idx);
-    let msg = cstr(&format!("Replaced 1 occurrence of '{query}'"));
-    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+    set_status_notice(app, &format!("Replaced 1 occurrence of '{query}'"));
 }
 
 /// Replaces every occurrence of the Find query with the Replace text in the current Linux tab.
 pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
-    let query = read_entry_text(app, app.find_entry);
-    if query.is_empty() {
-        let msg = cstr("Replace All: enter search text");
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
-        return;
-    }
-    let replacement = read_entry_text(app, app.replace_entry);
     let Some(idx) = app.active_index() else {
         return;
     };
+    if reject_if_read_only(app, idx) {
+        return;
+    }
+    let query = read_entry_text(app, app.find_entry);
+    if query.is_empty() {
+        set_status_notice(app, "Replace All: enter search text");
+        return;
+    }
+    let replacement = read_entry_text(app, app.replace_entry);
     let src_view = app.tabs[idx].src_view;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
     let text = app.gtk.read_buffer(src_buf);
-
     let opts = SearchOptions {
         case_sensitive: true,
         whole_word: false,
         wrap_around: true,
     };
-    let (updated, count) = replace_all_mode(&text, &query, &replacement, opts, SearchMode::Normal);
+    let Ok((updated, count)) =
+        guarded_replace_all(app.tabs[idx].read_only, &text, &query, &replacement, opts)
+    else {
+        return;
+    };
     if count == 0 {
-        let msg = cstr(&format!("Replace All '{query}': 0 matches"));
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        set_status_notice(app, &format!("Replace All '{query}': 0 matches"));
         return;
     }
 
@@ -526,10 +530,8 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     app.suppress_change = false;
     app.tabs[idx].dirty = true;
     app.last_find_char_offset = 0;
-
     app.refresh_reader_and_status(idx);
-    let msg = cstr(&format!("Replaced {count} occurrence(s) of '{query}'"));
-    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+    set_status_notice(app, &format!("Replaced {count} occurrence(s) of '{query}'"));
 }
 
 pub(crate) unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {

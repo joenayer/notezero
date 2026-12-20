@@ -11,9 +11,7 @@ use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, Lin
 use notezero::core::reader::{
     clean_llm_paste, detect_format, export_html_with_palette, extract_outline, Document,
 };
-use notezero::core::search::{
-    find_next_mode, find_prev_mode, replace_all_mode, replace_first_mode,
-};
+use notezero::core::search::{find_next_mode, find_prev_mode};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::agent_ui::{
@@ -59,7 +57,8 @@ use crate::win32::parity_features::{
 use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::text_actions::{
     close_other_tabs, close_tabs_to_right, copy_tab_path, open_tab_folder, open_tab_in_new_window,
-    run_text_action, toggle_read_only, TextAction,
+    reject_if_read_only, run_replace_all_guarded, run_replace_next_guarded, run_text_action,
+    toggle_read_only, TextAction,
 };
 use crate::win32::*;
 
@@ -152,67 +151,11 @@ impl AppState {
     }
 
     pub(crate) fn run_replace_next(&mut self) {
-        self.sync_from_editor();
-        let query = self.find_bar.query();
-        let rep = self.find_bar.replacement();
-        let opts = self.find_bar.options();
-        let mode = self.find_bar.mode();
-        if query.is_empty() {
-            return;
-        }
-        let text = self.tab().text.clone();
-        if let Some((updated, next_pos)) =
-            replace_first_mode(&text, &query, &rep, self.tab().cursor_byte, opts, mode)
-        {
-            let parse_now = self.settings.reader_mode != ReaderMode::Source;
-            let tab = self.tab_mut();
-            tab.text = updated.clone();
-            tab.dirty = true;
-            if tab.text.len() <= LARGE_FILE_THRESHOLD {
-                tab.undo.push(updated);
-            }
-            tab.cursor_byte = next_pos;
-            tab.reparse(parse_now);
-            self.load_active_tab_into_editor();
-            self.set_editor_selection(next_pos, next_pos);
-            crate::win32::find_bar::refresh_badge(self);
-            self.invalidate();
-        }
+        run_replace_next_guarded(self);
     }
 
     pub(crate) fn run_replace_all(&mut self) {
-        self.sync_from_editor();
-        let query = self.find_bar.query();
-        let rep = self.find_bar.replacement();
-        let opts = self.find_bar.options();
-        let mode = self.find_bar.mode();
-        if query.is_empty() {
-            return;
-        }
-        let (updated, count) = replace_all_mode(&self.tab().text, &query, &rep, opts, mode);
-        record_macro_step(
-            self,
-            notezero::core::macros::MacroStep::ReplaceAll {
-                query,
-                replacement: rep,
-                case_sensitive: opts.case_sensitive,
-                whole_word: opts.whole_word,
-                mode,
-            },
-        );
-        if count > 0 {
-            let parse_now = self.settings.reader_mode != ReaderMode::Source;
-            let tab = self.tab_mut();
-            tab.text = updated.clone();
-            tab.dirty = true;
-            if tab.text.len() <= LARGE_FILE_THRESHOLD {
-                tab.undo.push(updated);
-            }
-            tab.reparse(parse_now);
-            self.load_active_tab_into_editor();
-        }
-        crate::win32::find_bar::refresh_badge(self);
-        self.invalidate();
+        run_replace_all_guarded(self);
     }
 
     pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
@@ -321,6 +264,9 @@ impl AppState {
                 SendMessageW(self.hwnd, WM_CLOSE, 0, 0);
             },
             IDM_EDIT_UNDO => {
+                if reject_if_read_only(self) {
+                    return;
+                }
                 if let Some(prev) = self.tab_mut().undo.undo().map(str::to_owned) {
                     let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
@@ -336,6 +282,9 @@ impl AppState {
                 }
             }
             IDM_EDIT_REDO => {
+                if reject_if_read_only(self) {
+                    return;
+                }
                 if let Some(next) = self.tab_mut().undo.redo().map(str::to_owned) {
                     let parse_now = self.settings.reader_mode != ReaderMode::Source;
                     let tab = self.tab_mut();
@@ -391,6 +340,9 @@ impl AppState {
             IDM_EDIT_MD_CODE => run_text_action(self, TextAction::MdCode),
             IDM_EDIT_READ_ONLY => toggle_read_only(self),
             IDM_EDIT_PASTE_CLEAN => {
+                if reject_if_read_only(self) {
+                    return;
+                }
                 if let Some(clip) = read_text_from_clipboard(self.hwnd) {
                     let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);
                     let w = to_wide(&cleaned);
@@ -443,6 +395,9 @@ impl AppState {
                 }
             }
             IDM_EDIT_TIME_DATE => {
+                if reject_if_read_only(self) {
+                    return;
+                }
                 let ts = to_wide(&format_local_timestamp());
                 unsafe {
                     SendMessageW(self.editor, EM_REPLACESEL, 1, ts.as_ptr() as LPARAM);

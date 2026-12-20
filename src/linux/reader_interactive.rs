@@ -11,6 +11,7 @@ use std::path::Path;
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::{compute_stats, encode_bytes};
 use notezero::core::reader::detect_format;
+use notezero::core::search::{replace_all_mode, replace_first_mode, SearchMode, SearchOptions};
 use notezero::core::security::is_safe_link;
 use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
 
@@ -168,6 +169,59 @@ pub(crate) fn hit_at_char_offset(
         .find(|h| char_off >= h.start_char && char_off < h.end_char)
 }
 
+pub(crate) const READ_ONLY_NOTICE: &str = "Read-only document — Save As to edit.";
+
+/// Blocks buffer-mutating actions on a read-only Linux tab and surfaces `READ_ONLY_NOTICE`.
+pub(crate) unsafe fn reject_if_read_only(app: &mut LinuxApp, idx: usize) -> bool {
+    if app.tabs.get(idx).is_some_and(|t| t.read_only) {
+        set_status_notice(app, READ_ONLY_NOTICE);
+        return true;
+    }
+    false
+}
+
+/// Pure-Rust read-only-guarded Replace Next (unit-testable without GTK).
+pub(crate) fn guarded_replace_first(
+    read_only: bool,
+    text: &str,
+    query: &str,
+    replacement: &str,
+    from_byte: usize,
+    opts: SearchOptions,
+) -> Result<Option<(String, usize)>, &'static str> {
+    if read_only {
+        return Err(READ_ONLY_NOTICE);
+    }
+    Ok(replace_first_mode(
+        text,
+        query,
+        replacement,
+        from_byte,
+        opts,
+        SearchMode::Normal,
+    ))
+}
+
+/// Pure-Rust read-only-guarded Replace All (unit-testable without GTK).
+pub(crate) fn guarded_replace_all(
+    read_only: bool,
+    text: &str,
+    query: &str,
+    replacement: &str,
+    opts: SearchOptions,
+) -> Result<(String, usize), &'static str> {
+    if read_only {
+        return Err(READ_ONLY_NOTICE);
+    }
+    Ok(replace_all_mode(
+        text,
+        query,
+        replacement,
+        opts,
+        SearchMode::Normal,
+    ))
+}
+
 pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
     app.status_notice = Some(msg.to_owned());
     let s = cstr(msg);
@@ -322,8 +376,7 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
 
     match hit {
         LinuxHitKind::TaskCheckbox { line_1based } => {
-            if app.tabs[idx].read_only {
-                set_status_notice(app, "Read-only document — Save As to edit.");
+            if reject_if_read_only(app, idx) {
                 return 1;
             }
             let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
@@ -439,5 +492,37 @@ mod tests {
         let tabs = [Some("/tmp/daily.md"), None, Some("/tmp/project-alpha.md")];
         assert_eq!(find_open_tab_index(&tabs, "/tmp/project-alpha.md"), Some(2));
         assert_eq!(find_open_tab_index(&tabs, "/tmp/other.md"), None);
+    }
+
+    #[test]
+    fn guarded_replace_blocks_read_only_buffers_and_allows_writable() {
+        let opts = SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+            wrap_around: true,
+        };
+        let src = "# Read Only Note\n\n- [ ] Cannot toggle this\n";
+        assert_eq!(
+            guarded_replace_first(true, src, "Cannot", "MUTATED", 0, opts),
+            Err(READ_ONLY_NOTICE)
+        );
+        assert_eq!(
+            guarded_replace_all(true, src, "Cannot", "MUTATED", opts),
+            Err(READ_ONLY_NOTICE)
+        );
+
+        let Ok(Some((first_out, _))) =
+            guarded_replace_first(false, src, "Cannot", "Allowed", 0, opts)
+        else {
+            panic!("expected writable single replace to succeed");
+        };
+        assert!(first_out.contains("Allowed toggle this"));
+
+        let Ok((all_out, count)) = guarded_replace_all(false, src, "Cannot", "Allowed", opts)
+        else {
+            panic!("expected writable replace all to succeed");
+        };
+        assert_eq!(count, 1);
+        assert!(all_out.contains("Allowed toggle this"));
     }
 }
