@@ -13,7 +13,8 @@ use crate::linux::gtk_ffi::{
     GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::reader_interactive::{
-    guarded_replace_all, guarded_replace_first, reject_if_read_only, set_status_notice,
+    guarded_replace_all, guarded_replace_first, record_undo_snapshot, redo_active_tab,
+    reject_if_read_only, set_status_notice, undo_active_tab,
 };
 use crate::linux::{session_io, LinuxApp};
 
@@ -301,6 +302,14 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             app.apply_theme();
             1
         }
+        Some('z') if !shift => {
+            undo_active_tab(app);
+            1
+        }
+        Some('y') | Some('z') => {
+            redo_active_tab(app);
+            1
+        }
         Some('s') => {
             app.save_active(shift);
             1
@@ -367,11 +376,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
 /// Finds, selects, and scrolls to the next (`forward = true`) or previous (`forward = false`)
 /// match in the active tab's source view.
 pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
-    let raw = (app.gtk.gtk_entry_get_text)(app.find_entry);
-    if raw.is_null() {
-        return;
-    }
-    let query = CStr::from_ptr(raw).to_string_lossy().into_owned();
+    let query = read_entry_text(app, app.find_entry);
     let Some(idx) = app.active_index() else {
         return;
     };
@@ -379,8 +384,7 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
     let text = app.gtk.read_buffer(src_buf);
     if query.is_empty() {
-        let msg = cstr("Find: enter search text");
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        set_status_notice(app, "Find: enter search text");
         return;
     }
     let matches: Vec<usize> = text
@@ -388,8 +392,7 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
         .map(|(byte_off, _)| text[..byte_off].chars().count())
         .collect();
     if matches.is_empty() {
-        let msg = cstr(&format!("Find '{query}': 0 matches"));
-        (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+        set_status_notice(app, &format!("Find '{query}': 0 matches"));
         return;
     }
     let next_pos = if forward {
@@ -414,12 +417,10 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     (app.gtk.gtk_text_buffer_select_range)(src_buf, &s_it, &e_it);
     (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut s_it, 0.15, 0, 0.0, 0.5);
 
-    let msg = cstr(&format!(
-        "Find '{query}': match {}/{}",
-        next_pos + 1,
-        matches.len()
-    ));
-    (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+    set_status_notice(
+        app,
+        &format!("Find '{query}': match {}/{}", next_pos + 1, matches.len()),
+    );
 }
 
 unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String {
@@ -482,6 +483,7 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
+    record_undo_snapshot(&mut app.tabs[idx], &updated);
     app.tabs[idx].dirty = true;
     let next_char = byte_to_char(&updated, next_byte);
     app.last_find_char_offset = next_char;
@@ -528,6 +530,7 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
+    record_undo_snapshot(&mut app.tabs[idx], &updated);
     app.tabs[idx].dirty = true;
     app.last_find_char_offset = 0;
     app.refresh_reader_and_status(idx);

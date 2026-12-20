@@ -16,6 +16,7 @@ use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEn
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
+use notezero::core::undo::UndoStack;
 
 use gtk_ffi::{
     cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE,
@@ -42,6 +43,7 @@ struct LinuxTab {
     src_view: GtkWidget,
     rdr_view: GtkWidget,
     ast_cache: IncrementalReaderCache,
+    pub(crate) undo: UndoStack,
 }
 
 struct LinuxApp {
@@ -202,6 +204,7 @@ impl LinuxApp {
             src_view,
             rdr_view,
             ast_cache: IncrementalReaderCache::new(),
+            undo: reader_interactive::new_undo_stack(text),
         });
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
         self.apply_mode_to_all_tabs();
@@ -326,6 +329,8 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         .position(|t| (app.gtk.gtk_text_view_get_buffer)(t.src_view) == buf)
         .or_else(|| app.active_index());
     if let Some(idx) = target_idx {
+        let text = app.gtk.read_buffer(buf);
+        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &text);
         app.tabs[idx].dirty = true;
         app.status_notice = None;
         if app.active_index() == Some(idx) {
@@ -363,6 +368,7 @@ unsafe extern "C" fn on_benchmark_quit(data: GPointer) -> c_int {
 
 /// Launches the native Linux GTK 3 desktop GUI (X11 & Wayland).
 pub fn run(args: GuiLaunchArgs) -> i32 {
+    session_io::set_portable_mode(args.portable);
     if !args.new_window && !args.benchmark_exit && try_forward_to_existing(&args.files) {
         return 0;
     }

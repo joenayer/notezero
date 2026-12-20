@@ -8,6 +8,7 @@
 use std::ffi::c_int;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use notezero::core::encoding::decode_bytes;
 use notezero::core::session::{
@@ -18,24 +19,57 @@ use crate::linux::actions::{byte_to_char, char_to_byte};
 use crate::linux::gtk_ffi::{cstr, GtkTextIter};
 use crate::linux::LinuxApp;
 
-/// Resolves the Linux session file path (`$XDG_CONFIG_HOME/notezero/session.nzs1`).
-pub(crate) fn session_file_path() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join("notezero.portable").exists() {
-                let sessions = dir.join("sessions");
-                let _ = std::fs::create_dir_all(&sessions);
-                return Some(sessions.join("session.nzs1"));
-            }
+static PORTABLE_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Enables portable mode (`--portable`) so Linux session state stays beside the executable.
+pub(crate) fn set_portable_mode(enabled: bool) {
+    PORTABLE_MODE.store(enabled, Ordering::Relaxed);
+}
+
+/// Pure-Rust session path resolver (unit-testable without mutating process env):
+/// returns `<exe_dir>/session.nzs1` when `--portable` or a `portable.txt`/`notezero.portable`
+/// marker is present beside the executable; otherwise `$XDG_CONFIG_HOME/notezero/session.nzs1`.
+pub(crate) fn resolve_session_file_path(
+    portable_flag: bool,
+    exe_dir: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    home_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(dir) = exe_dir {
+        if portable_flag
+            || dir.join("notezero.portable").exists()
+            || dir.join("portable.txt").exists()
+        {
+            return Some(dir.join("session.nzs1"));
         }
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    let base = xdg_config_home
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| home_dir.map(|h| h.join(".config")))?;
+    Some(base.join("notezero").join("session.nzs1"))
+}
+
+/// Resolves the Linux session file path (`<exe_dir>/session.nzs1` in portable mode,
+/// otherwise `$XDG_CONFIG_HOME/notezero/session.nzs1`).
+pub(crate) fn session_file_path() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    let dir = base.join("notezero");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join("session.nzs1"))
+        .map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path = resolve_session_file_path(
+        PORTABLE_MODE.load(Ordering::Relaxed),
+        exe_dir.as_deref(),
+        xdg.as_deref(),
+        home.as_deref(),
+    )?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    Some(path)
 }
 
 /// Atomically writes `bytes` to `path` via an exclusively created (`O_CREAT|O_EXCL`)
@@ -193,4 +227,46 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
         (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_flag_and_marker_files_resolve_session_beside_executable() {
+        let base =
+            std::env::temp_dir().join(format!("notezero_portable_test_{}", std::process::id()));
+        let exe_dir = base.join("bin_dir");
+        let xdg_dir = base.join("xdg_cfg");
+        let home_dir = base.join("home_dir");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&exe_dir).expect("create exe dir");
+
+        // 1. Explicit --portable flag resolves beside executable without touching XDG.
+        let p_flag =
+            resolve_session_file_path(true, Some(&exe_dir), Some(&xdg_dir), Some(&home_dir));
+        assert_eq!(p_flag, Some(exe_dir.join("session.nzs1")));
+        assert!(!xdg_dir.exists());
+
+        // 2. Without --portable or marker, falls back to $XDG_CONFIG_HOME/notezero/session.nzs1.
+        let p_xdg =
+            resolve_session_file_path(false, Some(&exe_dir), Some(&xdg_dir), Some(&home_dir));
+        assert_eq!(p_xdg, Some(xdg_dir.join("notezero").join("session.nzs1")));
+
+        // 3. notezero.portable marker beside executable activates portable mode automatically.
+        std::fs::write(exe_dir.join("notezero.portable"), b"").expect("write marker");
+        let p_marker =
+            resolve_session_file_path(false, Some(&exe_dir), Some(&xdg_dir), Some(&home_dir));
+        assert_eq!(p_marker, Some(exe_dir.join("session.nzs1")));
+
+        // 4. portable.txt marker also activates portable mode automatically.
+        let _ = std::fs::remove_file(exe_dir.join("notezero.portable"));
+        std::fs::write(exe_dir.join("portable.txt"), b"").expect("write portable.txt");
+        let p_txt =
+            resolve_session_file_path(false, Some(&exe_dir), Some(&xdg_dir), Some(&home_dir));
+        assert_eq!(p_txt, Some(exe_dir.join("session.nzs1")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
