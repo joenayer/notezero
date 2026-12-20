@@ -10,6 +10,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_SEPARATOR, MF_STRING, SW_SHOW, TPM_LEFTALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
+use notezero::core::search::{replace_all_mode, replace_first_mode};
 use notezero::core::settings::ReaderMode;
 use notezero::core::text_ops::{
     convert_case, duplicate_line_or_selection, move_lines_down, move_lines_up,
@@ -65,10 +66,87 @@ pub(crate) fn editor_selection_utf8(app: &mut AppState) -> (usize, usize) {
     (s.min(e), s.max(e))
 }
 
-pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
+pub(crate) fn reject_if_read_only(app: &mut AppState) -> bool {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Document is read-only"));
+        app.status_notice = Some(StatusNotice::warn("Read-only document — Save As to edit."));
         app.invalidate();
+        return true;
+    }
+    false
+}
+
+pub(crate) fn run_replace_next_guarded(app: &mut AppState) {
+    if reject_if_read_only(app) {
+        return;
+    }
+    app.sync_from_editor();
+    let query = app.find_bar.query();
+    let rep = app.find_bar.replacement();
+    let opts = app.find_bar.options();
+    let mode = app.find_bar.mode();
+    if query.is_empty() {
+        return;
+    }
+    let text = app.tab().text.clone();
+    if let Some((updated, next_pos)) =
+        replace_first_mode(&text, &query, &rep, app.tab().cursor_byte, opts, mode)
+    {
+        let parse_now = app.settings.reader_mode != ReaderMode::Source;
+        let tab = app.tab_mut();
+        tab.text = updated.clone();
+        tab.dirty = true;
+        if tab.text.len() <= LARGE_FILE_THRESHOLD {
+            tab.undo.push(updated);
+        }
+        tab.cursor_byte = next_pos;
+        tab.reparse(parse_now);
+        app.load_active_tab_into_editor();
+        app.set_editor_selection(next_pos, next_pos);
+        crate::win32::find_bar::refresh_badge(app);
+        app.invalidate();
+    }
+}
+
+pub(crate) fn run_replace_all_guarded(app: &mut AppState) {
+    if reject_if_read_only(app) {
+        return;
+    }
+    app.sync_from_editor();
+    let query = app.find_bar.query();
+    let rep = app.find_bar.replacement();
+    let opts = app.find_bar.options();
+    let mode = app.find_bar.mode();
+    if query.is_empty() {
+        return;
+    }
+    let (updated, count) = replace_all_mode(&app.tab().text, &query, &rep, opts, mode);
+    crate::win32::macro_ui::record_macro_step(
+        app,
+        notezero::core::macros::MacroStep::ReplaceAll {
+            query,
+            replacement: rep,
+            case_sensitive: opts.case_sensitive,
+            whole_word: opts.whole_word,
+            mode,
+        },
+    );
+    if count > 0 {
+        let parse_now = app.settings.reader_mode != ReaderMode::Source;
+        let tab = app.tab_mut();
+        tab.text = updated.clone();
+        tab.dirty = true;
+        if tab.text.len() <= LARGE_FILE_THRESHOLD {
+            tab.undo.push(updated);
+        }
+        tab.reparse(parse_now);
+        app.load_active_tab_into_editor();
+    }
+    crate::win32::find_bar::refresh_badge(app);
+    app.invalidate();
+}
+
+pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
+    if reject_if_read_only(app) {
         return;
     }
     app.sync_from_editor();
