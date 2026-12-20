@@ -162,6 +162,10 @@ fn run_export_html(
 }
 
 fn run_find_in_files(opts: &notezero::core::find_in_files::FindInFilesOptions) -> ExitCode {
+    if let Err(err) = notezero::core::find_in_files::validate_search_root(&opts.root) {
+        eprintln!("error: {err}");
+        return ExitCode::FAILURE;
+    }
     let summary = notezero::core::find_in_files::search_directory(opts, &[]);
     for m in &summary.matches {
         println!(

@@ -225,6 +225,22 @@ fn canonical_key(p: &Path) -> String {
     }
 }
 
+/// Validates that `root` exists, is a directory, and is readable before starting a search.
+/// Fails loudly with an OS diagnostic instead of silently reporting 0 matches.
+pub fn validate_search_root(root: &Path) -> Result<(), String> {
+    let meta = fs::metadata(root)
+        .map_err(|err| format!("Failed to access search root '{}': {err}", root.display()))?;
+    if !meta.is_dir() {
+        return Err(format!(
+            "Search root '{}' is not a directory",
+            root.display()
+        ));
+    }
+    fs::read_dir(root)
+        .map_err(|err| format!("Failed to read search root '{}': {err}", root.display()))?;
+    Ok(())
+}
+
 /// Recursively searches `opts.root` for `opts.query`, preferring `open_buffers` for any
 /// file currently open in memory.
 pub fn search_directory(
