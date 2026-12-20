@@ -734,6 +734,7 @@ def main() -> int:
     check_v084_linux_qa_dogfood_fixes(errors)
     check_v084_readonly_mutation_guards(errors)
     check_v084_linux_undo_and_portable_fixes(errors)
+    check_v084_large_file_undo_budget(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -743,7 +744,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (42/42): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (43/43): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1243,6 +1244,23 @@ def check_v084_linux_undo_and_portable_fixes(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 42: {rel} must contain {token!r}")
+
+
+def check_v084_large_file_undo_budget(errors: list[str]) -> None:
+    """Rule 43: Lock in 32 MiB byte-budgeted UndoStack + 16 MB honest notice (#68)."""
+    required_tokens = [
+        ("src/core/undo.rs", "pub const MAX_UNDO_BUDGET_BYTES: usize = 32 * 1024 * 1024;"),
+        ("src/core/undo.rs", "pub fn record_transition"),
+        ("src/core/undo.rs", "pub fn is_budget_exceeded"),
+        ("src/linux/reader_interactive.rs", "Undo unavailable for files over 16 MB"),
+        ("src/linux/actions.rs", "record_undo_transition"),
+        ("src/win32/text_actions.rs", "tab.undo.record_transition"),
+        ("src/win32/commands.rs", "Undo unavailable for files over 16 MB"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 43: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

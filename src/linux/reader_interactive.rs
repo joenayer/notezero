@@ -23,20 +23,16 @@ use crate::linux::gtk_ffi::{
 use crate::linux::reader_tags::{LinuxHitKind, LinuxReaderHit};
 use crate::linux::{LinuxApp, LinuxTab};
 
-const MAX_UNDO_BYTES: usize = 2 * 1024 * 1024;
-
 pub(crate) fn new_undo_stack(initial: &str) -> UndoStack {
-    if initial.len() <= MAX_UNDO_BYTES {
-        UndoStack::new(initial.to_owned())
-    } else {
-        UndoStack::new_empty()
-    }
+    UndoStack::new(initial.to_owned())
 }
 
 pub(crate) fn record_undo_snapshot(tab: &mut LinuxTab, text: &str) {
-    if text.len() <= MAX_UNDO_BYTES {
-        tab.undo.push(text.to_owned());
-    }
+    let _ = tab.undo.push(text.to_owned());
+}
+
+pub(crate) fn record_undo_transition(tab: &mut LinuxTab, before: &str, after: &str) {
+    let _ = tab.undo.record_transition(before, after.to_owned());
 }
 
 pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
@@ -47,7 +43,12 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
         return;
     }
     let Some(prev) = app.tabs[idx].undo.undo().map(str::to_owned) else {
-        set_status_notice(app, "Nothing to undo");
+        let msg = if app.tabs[idx].undo.is_budget_exceeded() {
+            "Undo unavailable for files over 16 MB"
+        } else {
+            "Nothing to undo"
+        };
+        set_status_notice(app, msg);
         return;
     };
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
@@ -67,7 +68,12 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
         return;
     }
     let Some(next) = app.tabs[idx].undo.redo().map(str::to_owned) else {
-        set_status_notice(app, "Nothing to redo");
+        let msg = if app.tabs[idx].undo.is_budget_exceeded() {
+            "Redo unavailable for files over 16 MB"
+        } else {
+            "Nothing to redo"
+        };
+        set_status_notice(app, msg);
         return;
     };
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);

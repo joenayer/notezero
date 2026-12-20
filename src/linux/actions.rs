@@ -13,7 +13,7 @@ use crate::linux::gtk_ffi::{
     GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::reader_interactive::{
-    guarded_replace_all, guarded_replace_first, record_undo_snapshot, redo_active_tab,
+    guarded_replace_all, guarded_replace_first, record_undo_transition, redo_active_tab,
     reject_if_read_only, set_status_notice, undo_active_tab,
 };
 use crate::linux::{session_io, LinuxApp};
@@ -483,7 +483,7 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
-    record_undo_snapshot(&mut app.tabs[idx], &updated);
+    record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = true;
     let next_char = byte_to_char(&updated, next_byte);
     app.last_find_char_offset = next_char;
@@ -530,7 +530,7 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
-    record_undo_snapshot(&mut app.tabs[idx], &updated);
+    record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = true;
     app.last_find_char_offset = 0;
     app.refresh_reader_and_status(idx);
