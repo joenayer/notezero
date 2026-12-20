@@ -733,6 +733,7 @@ def main() -> int:
     check_v084_hardening_and_linux_parity(errors)
     check_v084_linux_qa_dogfood_fixes(errors)
     check_v084_readonly_mutation_guards(errors)
+    check_v084_linux_undo_and_portable_fixes(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -742,7 +743,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (41/41): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (42/42): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1223,6 +1224,25 @@ def check_v084_readonly_mutation_guards(errors: list[str]) -> None:
         errors.append(
             "Rule 41: src/win32/commands.rs must guard UNDO, REDO, PASTE_CLEAN, and TIME_DATE with reject_if_read_only"
         )
+
+
+def check_v084_linux_undo_and_portable_fixes(errors: list[str]) -> None:
+    """Rule 42: Lock in Linux GTK 3 Ctrl+Z/Ctrl+Y Undo/Redo (#65) and --portable session path (#66)."""
+    required_tokens = [
+        ("src/linux/mod.rs", "pub(crate) undo: UndoStack"),
+        ("src/linux/mod.rs", "session_io::set_portable_mode(args.portable)"),
+        ("src/linux/mod.rs", "record_undo_snapshot"),
+        ("src/linux/reader_interactive.rs", "pub(crate) unsafe fn undo_active_tab"),
+        ("src/linux/reader_interactive.rs", "pub(crate) unsafe fn redo_active_tab"),
+        ("src/linux/actions.rs", "undo_active_tab(app)"),
+        ("src/linux/actions.rs", "redo_active_tab(app)"),
+        ("src/linux/session_io.rs", "pub(crate) fn set_portable_mode"),
+        ("src/linux/session_io.rs", "pub(crate) fn resolve_session_file_path"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 42: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

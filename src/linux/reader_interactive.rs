@@ -13,6 +13,7 @@ use notezero::core::encoding::{compute_stats, encode_bytes};
 use notezero::core::reader::detect_format;
 use notezero::core::search::{replace_all_mode, replace_first_mode, SearchMode, SearchOptions};
 use notezero::core::security::is_safe_link;
+use notezero::core::undo::UndoStack;
 use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
 
 use crate::linux::gtk_ffi::{
@@ -20,7 +21,63 @@ use crate::linux::gtk_ffi::{
     GTK_TEXT_WINDOW_TEXT,
 };
 use crate::linux::reader_tags::{LinuxHitKind, LinuxReaderHit};
-use crate::linux::LinuxApp;
+use crate::linux::{LinuxApp, LinuxTab};
+
+const MAX_UNDO_BYTES: usize = 2 * 1024 * 1024;
+
+pub(crate) fn new_undo_stack(initial: &str) -> UndoStack {
+    if initial.len() <= MAX_UNDO_BYTES {
+        UndoStack::new(initial.to_owned())
+    } else {
+        UndoStack::new_empty()
+    }
+}
+
+pub(crate) fn record_undo_snapshot(tab: &mut LinuxTab, text: &str) {
+    if text.len() <= MAX_UNDO_BYTES {
+        tab.undo.push(text.to_owned());
+    }
+}
+
+pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    if reject_if_read_only(app, idx) {
+        return;
+    }
+    let Some(prev) = app.tabs[idx].undo.undo().map(str::to_owned) else {
+        set_status_notice(app, "Nothing to undo");
+        return;
+    };
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    app.suppress_change = true;
+    app.gtk.write_buffer(src_buf, &prev);
+    app.suppress_change = false;
+    app.tabs[idx].dirty = true;
+    app.status_notice = None;
+    app.refresh_reader_and_status(idx);
+}
+
+pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    if reject_if_read_only(app, idx) {
+        return;
+    }
+    let Some(next) = app.tabs[idx].undo.redo().map(str::to_owned) else {
+        set_status_notice(app, "Nothing to redo");
+        return;
+    };
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    app.suppress_change = true;
+    app.gtk.write_buffer(src_buf, &next);
+    app.suppress_change = false;
+    app.tabs[idx].dirty = true;
+    app.status_notice = None;
+    app.refresh_reader_and_status(idx);
+}
 
 pub(crate) unsafe fn configure_reader_view(gtk: &GtkLib, rdr_view: GtkWidget) {
     (gtk.gtk_text_view_set_left_margin)(rdr_view, 28);
@@ -386,6 +443,7 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
                 app.suppress_change = true;
                 app.gtk.write_buffer(src_buf, &updated);
                 app.suppress_change = false;
+                record_undo_snapshot(&mut app.tabs[idx], &updated);
                 app.tabs[idx].dirty = true;
                 app.refresh_reader_and_status(idx);
             }
