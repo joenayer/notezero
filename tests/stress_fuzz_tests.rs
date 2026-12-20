@@ -353,3 +353,105 @@ fn adversarial_markdown_redos_depth_and_cve_2026_20841_hardening() {
         );
     }
 }
+
+#[test]
+fn issue_78_multibyte_utf8_markdown_and_export_html_never_panic() {
+    use notezero::core::reader::parse_document;
+    use notezero::core::reader_html::export_html;
+
+    // Exact #78 reproducer (em-dash '—' straddling byte 13 after '&').
+    let repro_cases = [
+        "Café & C++ / 100% — 日本語!",
+        "## Café & C++ / 100% — 日本語!",
+        "Line 1\n\n## Café & C++ / 100% — 日本語!\n\nBody with & and — and 🦀.",
+    ];
+    for md in repro_cases {
+        let doc = parse_document(md, Some("repro78.md"));
+        assert!(!doc.blocks.is_empty());
+        let html = export_html(&doc, "Repro 78", false);
+        assert!(html.contains("日本語!"));
+        assert!(html.contains("&amp;"));
+    }
+
+    // Sibling bug 1: try_html_entity cap=13 swept across every padding offset 0..=16
+    // with 2-, 3-, and 4-byte UTF-8 characters.
+    for ch in ["é", "—", "日", "🦀"] {
+        for pad in 0..=16 {
+            let sample = format!("&{}{ch} tail", "a".repeat(pad));
+            let doc = parse_document(&sample, Some("entity_utf8.md"));
+            assert!(!doc.blocks.is_empty());
+        }
+    }
+
+    // Sibling bug 2: try_autolink cap=2048 swept around byte 2048 with multi-byte chars.
+    for ch in ["é", "—", "日", "🦀"] {
+        for pad in 2044..=2050 {
+            let sample = format!("<{}{ch} tail", "a".repeat(pad));
+            let doc = parse_document(&sample, Some("autolink_utf8.md"));
+            assert!(!doc.blocks.is_empty());
+        }
+    }
+
+    // Sibling bug 3: try_footnote_ref cap=33 swept around byte 33 with multi-byte chars.
+    for ch in ["é", "—", "日", "🦀"] {
+        for pad in 29..=35 {
+            let sample = format!("[^{}{ch} tail", "a".repeat(pad));
+            let doc = parse_document(&sample, Some("footnote_utf8.md"));
+            assert!(!doc.blocks.is_empty());
+        }
+    }
+
+    // Sibling bug 4: <br> / <br/> / <br /> probe in reader_md_inline.rs around bytes 4, 5, 6.
+    for sample in [
+        "<日本語>",
+        "<—>",
+        "<🦀>",
+        "<aé>",
+        "<ab—>",
+        "<abc日>",
+        "<abcd🦀>",
+        "<br>ok<BR/>ok<Br />ok",
+    ] {
+        let doc = parse_document(sample, Some("br_utf8.md"));
+        assert!(!doc.blocks.is_empty());
+    }
+}
+
+#[test]
+fn adversarial_multibyte_utf8_sweep_across_core_parsers() {
+    use notezero::core::reader::parse_document;
+    use notezero::core::reader_html::export_html;
+    use notezero::core::search::{find_all_mode, SearchMode, SearchOptions};
+    use notezero::core::status_inspector::inspect_selection;
+
+    let hostile = concat!(
+        "# Café & C++ / 100% — 日本語! 🦀\n",
+        "<日本語> <—> <🦀> <br> <BR/> <br />\n",
+        "[^é—日🦀] &é—日🦀; [[Café#—日本語]] [x] **—** *日* `🦀` ~~é~~\n",
+        "$$\\alpha + — + 日$$\n",
+        "{ \"k—é\": \"日本語🦀\", \"url\": \"https://example.com/—\" }\n",
+        "[section—日]\nkey—é = value🦀\n",
+        "<tag attr=\"—\">日本語 & é</tag>\n",
+        "2026-12-20T12:00:00Z ERROR Café — 日本語 🦀\n",
+        "col1,col2\n\"Café & —\",\"日本語🦀\"\n",
+    );
+
+    for name in [
+        "t.md", "t.json", "t.yaml", "t.toml", "t.xml", "t.ini", "t.csv", "t.log", "t.sql", "t.txt",
+    ] {
+        let doc = parse_document(hostile, Some(name));
+        assert!(!doc.blocks.is_empty(), "empty blocks for {name}");
+    }
+    let md_doc = parse_document(hostile, Some("t.md"));
+    let html = export_html(&md_doc, "Hostile UTF-8", false);
+    assert!(html.contains("日本語"));
+    let _ = inspect_selection("#ééé");
+    let _ = inspect_selection("Café — 日本語 🦀");
+    let hits = find_all_mode(
+        hostile,
+        "日本語",
+        SearchOptions::default(),
+        SearchMode::Normal,
+    );
+    assert!(!hits.is_empty());
+}

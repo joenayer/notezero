@@ -215,7 +215,7 @@ pub(crate) fn unescape_url(raw: &str) -> String {
 pub(crate) fn try_autolink(input: &str, start: usize) -> Option<(String, String, usize)> {
     let rest = &input[start + 1..];
     let cap = rest.len().min(2048);
-    let end = rest[..cap].find('>')?;
+    let end = rest.as_bytes()[..cap].iter().position(|&b| b == b'>')?;
     let inner = &rest[..end];
     if inner.is_empty() || inner.bytes().any(|b| b.is_ascii_whitespace() || b == b'<') {
         return None;
@@ -243,7 +243,7 @@ pub(crate) fn try_autolink(input: &str, start: usize) -> Option<(String, String,
 pub(crate) fn try_html_entity(input: &str, start: usize) -> Option<(String, usize)> {
     let rest = &input[start + 1..];
     let cap = rest.len().min(13);
-    let semi = rest[..cap].find(';')?;
+    let semi = rest.as_bytes()[..cap].iter().position(|&b| b == b';')?;
     if semi == 0 || semi > 12 {
         return None;
     }
@@ -299,7 +299,7 @@ fn is_valid_footnote_id(id: &str) -> bool {
 pub(crate) fn try_footnote_ref(input: &str, start: usize) -> Option<(&str, usize)> {
     let rest = input.get(start..)?.strip_prefix("[^")?;
     let cap = rest.len().min(33);
-    let close = rest[..cap].find(']')?;
+    let close = rest.as_bytes()[..cap].iter().position(|&b| b == b']')?;
     let id = &rest[..close];
     if !is_valid_footnote_id(id) {
         return None;

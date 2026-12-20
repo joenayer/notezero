@@ -235,11 +235,21 @@ fn parse_inlines_inner(
                     continue;
                 }
             }
-            let br_len = if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("<br>") {
+            let rest_b = rest.as_bytes();
+            let br_len = if rest_b
+                .get(..4)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"<br>"))
+            {
                 Some(4)
-            } else if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("<br/>") {
+            } else if rest_b
+                .get(..5)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"<br/>"))
+            {
                 Some(5)
-            } else if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("<br />") {
+            } else if rest_b
+                .get(..6)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"<br />"))
+            {
                 Some(6)
             } else {
                 None

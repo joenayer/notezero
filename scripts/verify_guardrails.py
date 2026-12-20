@@ -737,6 +737,7 @@ def main() -> int:
     check_v084_large_file_undo_budget(errors)
     check_v084_round6_qa_fixes(errors)
     check_v084_round7_qa_fixes(errors)
+    check_v084_utf8_safe_slicing(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -746,7 +747,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (45/45): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (46/46): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1307,6 +1308,52 @@ def check_v084_round7_qa_fixes(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 45: {rel} must contain {token!r}")
+
+
+def check_v084_utf8_safe_slicing(errors: list[str]) -> None:
+    """Rule 46: Ban unsafe capped/fixed-index &str slicing in src/core/ (#78) and lock UTF-8 tests."""
+    unsafe_slice_re = re.compile(r"\[\s*\.\.\s*(?:cap|limit|max|end_cap|\d+)\s*\]")
+    safe_byte_receivers = (
+        "as_bytes()",
+        "bytes[",
+        "buf[",
+        "data[",
+        "raw[",
+        "out[",
+        "slice[",
+        "utf16[",
+        "items[",
+        "lines[",
+        "vec[",
+        "payload[",
+        "b[",
+    )
+    for path in sorted((ROOT / "src/core").glob("*.rs")):
+        text = path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+            if unsafe_slice_re.search(line) and not any(
+                tok in line for tok in safe_byte_receivers
+            ):
+                rel = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"Rule 46: {rel}:{lineno} uses unsafe capped/fixed-index &str slice "
+                    f"(use .as_bytes() or .get(..)): {stripped}"
+                )
+    required_tokens = [
+        ("src/core/reader_md_tables.rs", "rest.as_bytes()[..cap].iter().position(|&b| b == b'>')?"),
+        ("src/core/reader_md_tables.rs", "rest.as_bytes()[..cap].iter().position(|&b| b == b';')?"),
+        ("src/core/reader_md_tables.rs", "rest.as_bytes()[..cap].iter().position(|&b| b == b']')?"),
+        ("src/core/reader_md_inline.rs", "let rest_b = rest.as_bytes();"),
+        ("tests/stress_fuzz_tests.rs", "fn issue_78_multibyte_utf8_markdown_and_export_html_never_panic"),
+        ("tests/stress_fuzz_tests.rs", "fn adversarial_multibyte_utf8_sweep_across_core_parsers"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 46: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
