@@ -290,6 +290,7 @@ impl AppState {
         tab.path = Some(path.clone());
         tab.title = title;
         tab.dirty = false;
+        tab.undo.mark_saved();
         tab.read_only = false;
         tab.file_stamp = FileStamp::read_from_path(&path);
         tab.conflict_notified_stamp = None;

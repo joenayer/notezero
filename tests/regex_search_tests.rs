@@ -162,3 +162,26 @@ fn match_summary_capped_and_badge_formatting_cover_all_modes_and_caps() {
     assert_eq!((ch, th, caph), (0, 0, true));
     assert_eq!(format_match_badge(ch, th, caph, true), "");
 }
+
+#[test]
+fn regex_mode_honors_whole_word_in_find_replace_and_badge() {
+    use notezero::core::search_badge::match_summary_capped;
+
+    let opts = SearchOptions {
+        case_sensitive: false,
+        whole_word: true,
+        wrap_around: true,
+    };
+    let hay = "FOO 1234 bar\nfoobar\nmy_foo\nfoo!\n";
+    let matches = find_all_mode(hay, "foo", opts, SearchMode::Regex);
+    assert_eq!(matches.len(), 2);
+    assert_eq!(&hay[matches[0].start..matches[0].end], "FOO");
+    assert_eq!(&hay[matches[1].start..matches[1].end], "foo");
+
+    let (replaced, count) = replace_all_mode(hay, "foo", "baz", opts, SearchMode::Regex);
+    assert_eq!(count, 2);
+    assert_eq!(replaced, "baz 1234 bar\nfoobar\nmy_foo\nbaz!\n");
+
+    let (cur, total, capped) = match_summary_capped(hay, "foo", 0, opts, SearchMode::Regex, 50);
+    assert_eq!((cur, total, capped), (1, 2, false));
+}

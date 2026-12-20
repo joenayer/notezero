@@ -124,6 +124,9 @@ pub fn match_summary_capped(
             }
             if let Some(re) = CompiledRegex::compile(needle, opts.case_sensitive) {
                 for m in re.find_all(haystack) {
+                    if opts.whole_word && !satisfies_whole_word(haystack, m.start, m.end) {
+                        continue;
+                    }
                     if !record(m.start, m.end) {
                         break;
                     }

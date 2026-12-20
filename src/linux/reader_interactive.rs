@@ -55,7 +55,7 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &prev);
     app.suppress_change = false;
-    app.tabs[idx].dirty = true;
+    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
     app.refresh_reader_and_status(idx);
 }
@@ -80,7 +80,7 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &next);
     app.suppress_change = false;
-    app.tabs[idx].dirty = true;
+    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
     app.refresh_reader_and_status(idx);
 }
@@ -180,6 +180,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
             app.tabs[idx].dirty = false;
+            app.tabs[idx].undo.mark_saved();
             app.tabs[idx].read_only = false;
             app.status_notice = None;
             (app.gtk.gtk_text_view_set_editable)(app.tabs[idx].src_view, 1);

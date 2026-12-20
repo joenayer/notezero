@@ -352,31 +352,35 @@ fn apply_to_blocks(blocks: &mut [DocBlock]) {
             DocBlock::BlockQuote { blocks: inner, .. } | DocBlock::Alert { blocks: inner, .. } => {
                 apply_to_blocks(inner);
             }
-            DocBlock::LogLine { text, .. } => {
-                let found = find_secrets(text);
-                if !found.is_empty() {
-                    let mut masked = String::with_capacity(text.len());
-                    let mut cursor = 0;
-                    for m in found {
-                        if m.start > cursor {
-                            masked.push_str(&text[cursor..m.start]);
-                        }
-                        masked.push_str(&mask_secret_display(&text[m.start..m.end]));
-                        cursor = m.end;
-                    }
-                    if cursor < text.len() {
-                        masked.push_str(&text[cursor..]);
-                    }
-                    *text = masked;
-                }
+            DocBlock::LogLine { text, .. } | DocBlock::CodeBlock { code: text, .. } => {
+                mask_plain_text_in_place(text);
             }
-            DocBlock::CodeBlock { .. }
-            | DocBlock::ThematicBreak
+            DocBlock::ThematicBreak
             | DocBlock::Frontmatter { .. }
             | DocBlock::Badge { .. }
             | DocBlock::DiffLine { .. } => {}
         }
     }
+}
+
+fn mask_plain_text_in_place(text: &mut String) {
+    let found = find_secrets(text);
+    if found.is_empty() {
+        return;
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for m in found {
+        if m.start > cursor {
+            masked.push_str(&text[cursor..m.start]);
+        }
+        masked.push_str(&mask_secret_display(&text[m.start..m.end]));
+        cursor = m.end;
+    }
+    if cursor < text.len() {
+        masked.push_str(&text[cursor..]);
+    }
+    *text = masked;
 }
 
 /// Applies deterministic Secret Shield masking across a parsed `Document` when `mask_secrets` is true.
