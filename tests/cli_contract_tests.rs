@@ -260,7 +260,7 @@ fn issue_80_cli_find_in_files_and_sibling_path_flags_fail_loudly_on_invalid_root
         "expected MCP isError for missing root, got: {resp}"
     );
 
-    // 6. Unreadable directory (chmod 000 on Unix) must fail loudly for both --find-in-files and --mcp --read-root.
+    // 6. Unreadable directory (chmod 000 on non-root Unix) must fail loudly for both --find-in-files and --mcp --read-root.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -268,32 +268,38 @@ fn issue_80_cli_find_in_files_and_sibling_path_flags_fail_loudly_on_invalid_root
         std::fs::create_dir_all(&unreadable).unwrap();
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let out_fif = Command::new(bin)
-            .args(["--find-in-files", unreadable.to_str().unwrap(), "needle"])
-            .output()
-            .unwrap();
-        let out_mcp = Command::new(bin)
-            .args(["--mcp", "--read-root", unreadable.to_str().unwrap()])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+        // Only assert permission denial when the OS actually denies read_dir on mode 000
+        // (Docker CI containers running as root/CAP_DAC_OVERRIDE bypass mode 000).
+        if std::fs::read_dir(&unreadable).is_err() {
+            let out_fif = Command::new(bin)
+                .args(["--find-in-files", unreadable.to_str().unwrap(), "needle"])
+                .output()
+                .unwrap();
+            let out_mcp = Command::new(bin)
+                .args(["--mcp", "--read-root", unreadable.to_str().unwrap()])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
 
-        // Restore permissions before asserting so cleanup always succeeds even on failure.
-        let _ = std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755));
+            // Restore permissions before asserting so cleanup always succeeds even on failure.
+            let _ = std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755));
 
-        assert!(
-            !out_fif.status.success(),
-            "expected non-zero exit for unreadable dir in --find-in-files"
-        );
-        let fif_err = String::from_utf8_lossy(&out_fif.stderr);
-        assert!(
-            !fif_err.trim().is_empty() && !fif_err.contains("0 matches"),
-            "expected permission diagnostic on stderr, got: {fif_err:?}"
-        );
-        assert!(
-            !out_mcp.status.success(),
-            "expected non-zero exit for unreadable dir in --mcp --read-root"
-        );
+            assert!(
+                !out_fif.status.success(),
+                "expected non-zero exit for unreadable dir in --find-in-files"
+            );
+            let fif_err = String::from_utf8_lossy(&out_fif.stderr);
+            assert!(
+                !fif_err.trim().is_empty() && !fif_err.contains("0 matches"),
+                "expected permission diagnostic on stderr, got: {fif_err:?}"
+            );
+            assert!(
+                !out_mcp.status.success(),
+                "expected non-zero exit for unreadable dir in --mcp --read-root"
+            );
+        } else {
+            let _ = std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755));
+        }
     }
 
     let _ = std::fs::remove_dir_all(&base);
