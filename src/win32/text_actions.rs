@@ -93,11 +93,9 @@ pub(crate) fn run_replace_next_guarded(app: &mut AppState) {
     {
         let parse_now = app.settings.reader_mode != ReaderMode::Source;
         let tab = app.tab_mut();
-        tab.text = updated.clone();
+        let _ = tab.undo.record_transition(&text, updated.clone());
+        tab.text = updated;
         tab.dirty = true;
-        if tab.text.len() <= LARGE_FILE_THRESHOLD {
-            tab.undo.push(updated);
-        }
         tab.cursor_byte = next_pos;
         tab.reparse(parse_now);
         app.load_active_tab_into_editor();
@@ -133,11 +131,9 @@ pub(crate) fn run_replace_all_guarded(app: &mut AppState) {
     if count > 0 {
         let parse_now = app.settings.reader_mode != ReaderMode::Source;
         let tab = app.tab_mut();
-        tab.text = updated.clone();
+        let before = std::mem::replace(&mut tab.text, updated.clone());
         tab.dirty = true;
-        if tab.text.len() <= LARGE_FILE_THRESHOLD {
-            tab.undo.push(updated);
-        }
+        let _ = tab.undo.record_transition(&before, updated);
         tab.reparse(parse_now);
         app.load_active_tab_into_editor();
     }

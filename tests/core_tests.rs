@@ -566,3 +566,33 @@ fn reader_tooltips_handle_safe_blocked_long_urls_and_code_langs() {
     assert!(lang_tip.ends_with(" code block"));
     assert!(lang_tip.chars().count() <= 52);
 }
+
+#[test]
+fn undo_stack_byte_budget_evicts_oldest_and_flags_oversized() {
+    use notezero::core::undo::{UndoStack, MAX_SINGLE_UNDO_BYTES, MAX_UNDO_BUDGET_BYTES};
+
+    assert_eq!(MAX_UNDO_BUDGET_BYTES, 32 * 1024 * 1024);
+    assert_eq!(MAX_SINGLE_UNDO_BYTES, 16 * 1024 * 1024);
+
+    // Byte budget of 30 bytes (max single snapshot 15 bytes): retains <= 30 bytes while keeping >= 2.
+    let mut stack = UndoStack::with_budget("aaaaaaaaaa".into(), 128, 30);
+    assert!(stack.push("bbbbbbbbbb".into()));
+    assert!(stack.push("cccccccccc".into()));
+    assert!(stack.push("dddddddddd".into()));
+    assert!(stack.total_bytes() <= 30);
+    assert_eq!(stack.undo(), Some("cccccccccc"));
+    assert_eq!(stack.redo(), Some("dddddddddd"));
+    assert!(!stack.is_budget_exceeded());
+
+    // Oversized (> max_bytes / 2) flags budget_exceeded without blowing up memory.
+    assert!(!stack.push("x".repeat(16)));
+    assert!(stack.is_budget_exceeded());
+
+    // Lazy-seeded empty stack (large file open -> Replace All) records before -> after cleanly.
+    let mut lazy = UndoStack::new_empty();
+    let before = "## Section 1\n".repeat(1024);
+    let after = "## Chapter 1\n".repeat(1024);
+    assert!(lazy.record_transition(&before, after.clone()));
+    assert_eq!(lazy.undo(), Some(before.as_str()));
+    assert_eq!(lazy.redo(), Some(after.as_str()));
+}

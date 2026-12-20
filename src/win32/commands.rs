@@ -275,6 +275,10 @@ impl AppState {
                     tab.reparse(parse_now);
                     self.load_active_tab_into_editor();
                     self.invalidate();
+                } else if self.tab().undo.is_budget_exceeded() {
+                    self.status_notice =
+                        Some(StatusNotice::warn("Undo unavailable for files over 16 MB"));
+                    self.invalidate();
                 } else if self.tab().text.len() > LARGE_FILE_THRESHOLD {
                     unsafe {
                         SendMessageW(self.editor, EM_UNDO, 0, 0);
