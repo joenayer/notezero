@@ -171,3 +171,130 @@ fn cli_find_in_files_parses_dir_query_filters_and_search_modes() {
         }
     );
 }
+
+#[test]
+fn issue_80_cli_find_in_files_and_sibling_path_flags_fail_loudly_on_invalid_roots() {
+    use std::process::{Command, Stdio};
+
+    let bin = env!("CARGO_BIN_EXE_notezero");
+    let base = std::env::temp_dir().join(format!("notezero_issue80_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // 1. Non-existent directory must exit non-zero with stderr diagnostic (never "0 matches").
+    let missing = base.join("does_not_exist");
+    let out = Command::new(bin)
+        .args(["--find-in-files", missing.to_str().unwrap(), "needle"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit for missing dir, got {:?}",
+        out.status
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.trim().is_empty() && !stderr.contains("0 matches"),
+        "expected diagnostic on stderr, got: {stderr:?}"
+    );
+
+    // 2. Regular file passed as root directory must exit non-zero.
+    let file_path = base.join("plain.txt");
+    std::fs::write(&file_path, "needle\n").unwrap();
+    let out = Command::new(bin)
+        .args(["--find-in-files", file_path.to_str().unwrap(), "needle"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit when root is a file"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not a directory"),
+        "expected 'not a directory' on stderr, got: {stderr:?}"
+    );
+
+    // 3. Valid empty directory still exits 0 with 0 matches.
+    let empty_dir = base.join("empty_ok");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    let out = Command::new(bin)
+        .args(["--find-in-files", empty_dir.to_str().unwrap(), "needle"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "valid empty dir must exit 0, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("0 matches"));
+
+    // 4. Sibling CLI path-taking flags: --export-html on missing input and --mcp --read-root on missing dir.
+    let out_html = base.join("out.html");
+    let out = Command::new(bin)
+        .args([
+            "--export-html",
+            missing.to_str().unwrap(),
+            out_html.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    let out = Command::new(bin)
+        .args(["--mcp", "--read-root", missing.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // 5. MCP tool notezero_find_in_files must return isError on missing root or file root.
+    let jail = notezero::core::mcp_jail::McpPathJail::unrestricted();
+    let req = format!(
+        r#"{{"jsonrpc":"2.0","id":80,"method":"tools/call","params":{{"name":"notezero_find_in_files","arguments":{{"root":"{}","query":"needle"}}}}}}"#,
+        missing.to_string_lossy().replace('\\', "\\\\")
+    );
+    let resp = notezero::core::mcp_server::handle_jsonrpc_line_with_jail(&req, &jail).unwrap();
+    assert!(
+        resp.contains("\"isError\":true"),
+        "expected MCP isError for missing root, got: {resp}"
+    );
+
+    // 6. Unreadable directory (chmod 000 on Unix) must fail loudly for both --find-in-files and --mcp --read-root.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let unreadable = base.join("unreadable_000");
+        std::fs::create_dir_all(&unreadable).unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let out_fif = Command::new(bin)
+            .args(["--find-in-files", unreadable.to_str().unwrap(), "needle"])
+            .output()
+            .unwrap();
+        let out_mcp = Command::new(bin)
+            .args(["--mcp", "--read-root", unreadable.to_str().unwrap()])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+
+        // Restore permissions before asserting so cleanup always succeeds even on failure.
+        let _ = std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755));
+
+        assert!(
+            !out_fif.status.success(),
+            "expected non-zero exit for unreadable dir in --find-in-files"
+        );
+        let fif_err = String::from_utf8_lossy(&out_fif.stderr);
+        assert!(
+            !fif_err.trim().is_empty() && !fif_err.contains("0 matches"),
+            "expected permission diagnostic on stderr, got: {fif_err:?}"
+        );
+        assert!(
+            !out_mcp.status.success(),
+            "expected non-zero exit for unreadable dir in --mcp --read-root"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}

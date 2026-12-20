@@ -738,6 +738,7 @@ def main() -> int:
     check_v084_round6_qa_fixes(errors)
     check_v084_round7_qa_fixes(errors)
     check_v084_utf8_safe_slicing(errors)
+    check_v084_cli_root_validation(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -747,7 +748,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (46/46): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (47/47): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1354,6 +1355,21 @@ def check_v084_utf8_safe_slicing(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 46: {rel} must contain {token!r}")
+
+
+def check_v084_cli_root_validation(errors: list[str]) -> None:
+    """Rule 47: Lock fail-loud root validation for --find-in-files, MCP find_in_files, and MCP path jail (#80)."""
+    required_tokens = [
+        ("src/core/find_in_files.rs", "pub fn validate_search_root(root: &Path) -> Result<(), String>"),
+        ("src/main.rs", "validate_search_root(&opts.root)"),
+        ("src/core/mcp_server.rs", "validate_search_root(&checked_root)"),
+        ("src/core/mcp_jail.rs", "fs::read_dir(&canon)"),
+        ("tests/cli_contract_tests.rs", "fn issue_80_cli_find_in_files_and_sibling_path_flags_fail_loudly_on_invalid_roots"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 47: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

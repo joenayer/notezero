@@ -26,12 +26,18 @@ impl McpPathJail {
         for raw in read_roots {
             let canon =
                 fs::canonicalize(raw).map_err(|e| format!("Invalid read root '{raw}': {e}"))?;
+            if canon.is_dir() {
+                fs::read_dir(&canon).map_err(|e| format!("Invalid read root '{raw}': {e}"))?;
+            }
             r.push(canon);
         }
         let mut w = Vec::with_capacity(write_roots.len());
         for raw in write_roots {
             let canon =
                 fs::canonicalize(raw).map_err(|e| format!("Invalid write root '{raw}': {e}"))?;
+            if canon.is_dir() {
+                fs::read_dir(&canon).map_err(|e| format!("Invalid write root '{raw}': {e}"))?;
+            }
             w.push(canon);
         }
         Ok(Self {

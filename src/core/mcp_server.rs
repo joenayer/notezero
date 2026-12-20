@@ -8,7 +8,7 @@ use crate::core::diff_engine::compute_unified_diff;
 use crate::core::encoding::{
     compute_stats, decode_bytes, encode_bytes, DecodeResult, Encoding, LineEnding,
 };
-use crate::core::find_in_files::{search_directory, FindInFilesOptions};
+use crate::core::find_in_files::{search_directory, validate_search_root, FindInFilesOptions};
 use crate::core::macros::{parse_macro, replay_macro};
 use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
@@ -293,6 +293,9 @@ fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
         .unwrap_or("");
 
     let mode = parse_search_mode(args);
+    if let Err(err) = validate_search_root(&checked_root) {
+        return tool_err(&err);
+    }
     let mut opts = FindInFilesOptions::new(checked_root, query);
     opts.include_globs = inc.to_string();
     opts.exclude_globs = exc.to_string();
