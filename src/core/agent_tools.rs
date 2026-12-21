@@ -8,8 +8,68 @@ pub struct CleanReport {
     pub removed_preamble: bool,
 }
 
-fn is_zero_width(ch: char) -> bool {
-    matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}')
+fn is_emoji_joinable(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x1F000..=0x1FAFF
+            | 0x2600..=0x27BF
+            | 0x2300..=0x23FF
+            | 0x2B00..=0x2BFF
+            | 0xFE0F
+            | 0x20E3
+            | 0x203C
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x2194..=0x21AA
+            | 0x2934..=0x2935
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+            | 0x00A9
+            | 0x00AE
+    )
+}
+
+fn is_joining_script_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0600..=0x06FF
+            | 0x0700..=0x077F
+            | 0x08A0..=0x08FF
+            | 0x0900..=0x0DFF
+            | 0x1000..=0x109F
+            | 0x1780..=0x17FF
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFE
+    )
+}
+
+fn should_strip_zero_width(ch: char, prev: Option<char>, next: Option<char>) -> bool {
+    match ch {
+        '\u{200B}' | '\u{FEFF}' => true,
+        '\u{200D}' => {
+            let preserve = match (prev, next) {
+                (Some(p), Some(n)) => {
+                    (is_emoji_joinable(p) && is_emoji_joinable(n))
+                        || (is_joining_script_char(p) && is_joining_script_char(n))
+                }
+                _ => false,
+            };
+            !preserve
+        }
+        '\u{200C}' => {
+            let preserve = match (prev, next) {
+                (Some(p), Some(n)) => is_joining_script_char(p) && is_joining_script_char(n),
+                _ => false,
+            };
+            !preserve
+        }
+        _ => false,
+    }
 }
 
 fn is_ai_preamble(line: &str) -> bool {
@@ -34,8 +94,10 @@ pub fn clean_ai_output(input: &str) -> CleanReport {
     let mut removed_zero_width = 0usize;
     let mut normalized = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
+    let mut last_kept: Option<char> = None;
     while let Some(ch) = chars.next() {
-        if is_zero_width(ch) {
+        let next = chars.peek().copied();
+        if should_strip_zero_width(ch, last_kept, next) {
             removed_zero_width += 1;
             continue;
         }
@@ -44,8 +106,10 @@ pub fn clean_ai_output(input: &str) -> CleanReport {
                 chars.next();
             }
             normalized.push('\n');
+            last_kept = Some('\n');
         } else {
             normalized.push(ch);
+            last_kept = Some(ch);
         }
     }
 

@@ -72,6 +72,58 @@ fn clean_ai_output_strips_zw_trailing_ws_blank_runs_and_preamble() {
 }
 
 #[test]
+fn issue_88_clean_ai_preserves_zwj_emoji_and_scripts_while_stripping_stray_zw() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let rainbow = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}";
+    let technologist = "\u{1F469}\u{200D}\u{1F4BB}";
+    let facepalm_tone = "\u{1F926}\u{1F3FD}\u{200D}\u{2642}\u{FE0F}";
+    let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+
+    let raw = format!(
+        "Zero-width\u{200B}space.\n\
+         Family: {family} Rainbow: {rainbow} Dev: {technologist} Tone: {facepalm_tone}\n\
+         Persian: {persian}\n\
+         Ident: foo\u{200D}bar and baz\u{200C}qux and \u{FEFF}bom\u{200D}\n"
+    );
+    let report = clean_ai_output(&raw);
+
+    // Valid ZWJ emoji sequences and Persian ZWNJ must be preserved verbatim
+    assert!(
+        report.text.contains(family),
+        "family ZWJ emoji must be preserved, got: {:?}",
+        report.text
+    );
+    assert!(
+        report.text.contains(rainbow),
+        "rainbow flag VS16+ZWJ emoji must be preserved, got: {:?}",
+        report.text
+    );
+    assert!(
+        report.text.contains(technologist),
+        "technologist ZWJ emoji must be preserved, got: {:?}",
+        report.text
+    );
+    assert!(
+        report.text.contains(facepalm_tone),
+        "skin-tone+ZWJ+gender emoji must be preserved, got: {:?}",
+        report.text
+    );
+    assert!(
+        report.text.contains(persian),
+        "Persian ZWNJ must be preserved, got: {:?}",
+        report.text
+    );
+
+    // Stray/adversarial zero-width chars in prose/identifiers must still be stripped
+    assert!(report.text.contains("Zero-widthspace."));
+    assert!(report.text.contains("Ident: foobar and bazqux and bom"));
+    assert!(!report.text.contains('\u{200B}'));
+    assert!(!report.text.contains('\u{FEFF}'));
+    // Exactly 5 stray zero-width chars stripped: \u{200B}, foo\u{200D}bar, baz\u{200C}qux, \u{FEFF}, trailing \u{200D}
+    assert_eq!(report.removed_zero_width, 5);
+}
+
+#[test]
 fn format_json_pretty_handles_nested_and_rejects_invalid() {
     let compact = r#"{"a":1,"b":[true,{"c":"x \"y\" z"},[]]}"#;
     let pretty = format_json_pretty(compact).expect("valid JSON should format");
