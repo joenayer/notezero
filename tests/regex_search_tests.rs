@@ -185,3 +185,80 @@ fn regex_mode_honors_whole_word_in_find_replace_and_badge() {
     let (cur, total, capped) = match_summary_capped(hay, "foo", 0, opts, SearchMode::Regex, 50);
     assert_eq!((cur, total, capped), (1, 2, false));
 }
+
+#[test]
+fn issue_82_regex_search_and_replace_scales_past_100kib_and_10k_lines() {
+    use notezero::core::find_in_files::{search_directory, FindInFilesOptions};
+    use notezero::core::mcp_jail::McpPathJail;
+    use notezero::core::mcp_server::handle_jsonrpc_line_with_jail;
+    use std::time::Instant;
+
+    // Build a ~300 KiB, 15,000-line file (well past the old ~100 KiB / 50k-step silent cap).
+    let mut big = String::with_capacity(320_000);
+    for i in 1..=15_000 {
+        use std::fmt::Write;
+        let _ = writeln!(big, "row_{i:05}: key={i}");
+    }
+    assert!(big.len() > 250_000);
+
+    let opts = SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        wrap_around: true,
+    };
+
+    // 1. Literal-prefixed regex near EOF.
+    let hits = find_all_mode(&big, r"key=14995$", opts, SearchMode::Regex);
+    assert_eq!(hits.len(), 1, "expected regex match at line 14995");
+    assert_eq!(&big[hits[0].start..hits[0].end], "key=14995");
+
+    // 2. Non-literal-prefixed regex (char class) near EOF.
+    let class_hits = find_all_mode(&big, r"[a-z]+=14995$", opts, SearchMode::Regex);
+    assert_eq!(class_hits.len(), 1, "expected class regex match at EOF");
+
+    // 3. Line-anchored regex near EOF.
+    let anchor_hits = find_all_mode(&big, r"^row_14995: key=\d+$", opts, SearchMode::Regex);
+    assert_eq!(anchor_hits.len(), 1, "expected anchored regex match at EOF");
+
+    // 4. Regex replace_all_mode near EOF.
+    let (replaced, count) =
+        replace_all_mode(&big, r"key=14995$", "key=REPLACED", opts, SearchMode::Regex);
+    assert_eq!(count, 1);
+    assert!(replaced.contains("row_14995: key=REPLACED"));
+
+    // 5. Find-in-Files + MCP notezero_replace_in_file on disk (>250 KiB).
+    let dir = std::env::temp_dir().join(format!("notezero_issue82_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file_path = dir.join("big15k.txt");
+    std::fs::write(&file_path, &big).unwrap();
+
+    let mut fif = FindInFilesOptions::new(dir.clone(), r"key=14995$");
+    fif.mode = SearchMode::Regex;
+    let summary = search_directory(&fif, &[]);
+    assert_eq!(summary.matches.len(), 1);
+    assert_eq!(summary.matches[0].line_1based, 14_995);
+
+    let jail = McpPathJail::unrestricted();
+    let req = format!(
+        r#"{{"jsonrpc":"2.0","id":82,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{}","query":"key=14995$","replacement":"key=OK","regex":true,"dry_run":true}}}}}}"#,
+        file_path.to_string_lossy().replace('\\', "\\\\")
+    );
+    let resp = handle_jsonrpc_line_with_jail(&req, &jail).unwrap();
+    assert!(
+        resp.contains("1 replacement(s)"),
+        "expected MCP regex replace to find 1 replacement, got: {resp}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 6. Catastrophic backtracking ReDoS must still abort rapidly (< 200 ms even in debug).
+    let re = CompiledRegex::compile("(a+)+b", true).unwrap();
+    let evil = "a".repeat(2_000);
+    let t0 = Instant::now();
+    assert!(re.find_all(&evil).is_empty());
+    assert!(
+        t0.elapsed().as_millis() < 200,
+        "ReDoS took {} ms",
+        t0.elapsed().as_millis()
+    );
+}

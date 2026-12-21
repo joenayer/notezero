@@ -3,7 +3,7 @@
 //! match counting, and infinite-loop-free Replace All.
 
 pub use crate::core::regex::SearchMode;
-use crate::core::regex::{expand_replacement, unescape_extended, CompiledRegex};
+use crate::core::regex::{CompiledRegex, RegexMatch};
 pub use crate::core::search_badge::{
     format_match_badge, match_summary_capped, LIVE_REGEX_MAX_BYTES, MAX_LIVE_MATCH_BADGE,
 };
@@ -462,4 +462,73 @@ pub fn parse_goto_line(input: &str, total_lines: usize) -> Option<usize> {
     }
     let max_line = total_lines.max(1);
     Some((parsed.min(max_line as u64)) as usize)
+}
+
+/// Expands Notepad++ Extended escape sequences (`\n`, `\r`, `\t`, `\\`, `\0`).
+pub fn unescape_extended(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('0') => out.push('\0'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Expands `$0`..`$9`, `\1`..`\9`, `\n`, `\r`, `\t`, and `\\` in a regex replacement template.
+pub fn expand_replacement(template: &str, haystack: &str, m: &RegexMatch) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '$' {
+            if let Some(idx) = chars.peek().and_then(|d| d.to_digit(10)) {
+                chars.next();
+                push_group(&mut out, haystack, m, idx as usize);
+                continue;
+            }
+            out.push('$');
+        } else if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(d) if d.is_ascii_digit() => {
+                    if let Some(idx) = d.to_digit(10) {
+                        push_group(&mut out, haystack, m, idx as usize);
+                    }
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn push_group(out: &mut String, haystack: &str, m: &RegexMatch, idx: usize) {
+    if let Some((s, e)) = m.groups.get(idx).copied().flatten() {
+        if let Some(slice) = haystack.get(s..e) {
+            out.push_str(slice);
+        }
+    }
 }

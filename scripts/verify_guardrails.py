@@ -739,6 +739,7 @@ def main() -> int:
     check_v084_round7_qa_fixes(errors)
     check_v084_utf8_safe_slicing(errors)
     check_v084_cli_root_validation(errors)
+    check_v084_regex_large_file_scaling(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -748,7 +749,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (47/47): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (48/48): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1370,6 +1371,28 @@ def check_v084_cli_root_validation(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 47: {rel} must contain {token!r}")
+
+
+def check_v084_regex_large_file_scaling(errors: list[str]) -> None:
+    """Rule 48: Ban global step caps on regex find_all (#82) and lock per-position ReDoS + depth guards."""
+    regex_path = ROOT / "src/core/regex.rs"
+    regex_src = regex_path.read_text(encoding="utf-8") if regex_path.is_file() else ""
+    if "while ci <= chars.len() && ctx.steps <" in regex_src:
+        errors.append(
+            "Rule 48: src/core/regex.rs must not apply a global ctx.steps cap across the whole file"
+        )
+    required_tokens = [
+        ("src/core/regex.rs", "const MAX_STEPS_PER_POS: usize"),
+        ("src/core/regex.rs", "const MAX_BACKTRACK_ABORTS: usize"),
+        ("src/core/regex.rs", "const MAX_RECURSION_DEPTH: usize"),
+        ("src/core/regex.rs", "ctx.steps = 0;"),
+        ("src/core/regex.rs", "fn leading_hint"),
+        ("tests/regex_search_tests.rs", "fn issue_82_regex_search_and_replace_scales_past_100kib_and_10k_lines"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 48: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
