@@ -239,3 +239,95 @@ fn mcp_enforces_read_size_cap_and_extensionless_onenote_write_guard() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_replace_in_file_refuses_readonly_target_without_atomic_rename_bypass() {
+    let dir = temp_dir("readonly_guard");
+    let target = dir.join("immutable.txt");
+    let original = "IMMUTABLE_CONTENT\n";
+    fs::write(&target, original).expect("write immutable fixture");
+
+    // Mark file read-only cross-platform (chmod 0444 on Unix, FILE_ATTRIBUTE_READONLY on Windows)
+    let orig_perms = fs::metadata(&target).expect("metadata").permissions();
+    let mut ro = orig_perms.clone();
+    ro.set_readonly(true);
+    fs::set_permissions(&target, ro).expect("set readonly");
+    assert!(fs::metadata(&target)
+        .expect("meta")
+        .permissions()
+        .readonly());
+
+    let target_esc = target.to_str().unwrap().replace('\\', "\\\\");
+
+    // dry_run=true may still preview read-only files without writing
+    let r_dry = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":401,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{target_esc}","query":"IMMUTABLE_CONTENT","replacement":"MUTATED_CONTENT","dry_run":true}}}}}}"#
+    ));
+    assert_eq!(r_dry["result"]["isError"].as_bool(), Some(false));
+
+    // dry_run=false MUST fail loudly with a read-only/permission error and leave content + mode intact
+    let r_write = call_rpc(&format!(
+        r#"{{"jsonrpc":"2.0","id":402,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{target_esc}","query":"IMMUTABLE_CONTENT","replacement":"MUTATED_CONTENT","dry_run":false}}}}}}"#
+    ));
+    assert_eq!(
+        r_write["result"]["isError"].as_bool(),
+        Some(true),
+        "expected isError=true for read-only file, got: {r_write:?}"
+    );
+    let err_text = r_write["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        err_text.to_lowercase().contains("read-only")
+            || err_text.to_lowercase().contains("permission"),
+        "expected read-only/permission diagnostic, got: {err_text}"
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("read immutable"),
+        original,
+        "read-only file contents must remain untouched"
+    );
+    assert!(
+        fs::metadata(&target)
+            .expect("meta after")
+            .permissions()
+            .readonly(),
+        "read-only file permissions must remain intact"
+    );
+
+    // Restore original permissions so cleanup succeeds on Windows and Linux
+    let _ = fs::set_permissions(&target, orig_perms);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ensure_writable_target_allows_new_and_writable_rejects_readonly() {
+    use notezero::core::mcp_jail::ensure_writable_target;
+
+    let dir = temp_dir("writable_target_helper");
+
+    // 1. Non-existent target returns Ok(None) (creating new file is allowed)
+    let fresh = dir.join("brand_new.txt");
+    assert!(ensure_writable_target(&fresh)
+        .expect("fresh path")
+        .is_none());
+
+    // 2. Existing writable target returns Ok(Some(perms)) without modifying contents
+    let writable = dir.join("writable.txt");
+    fs::write(&writable, "keep-me").expect("write writable");
+    assert!(ensure_writable_target(&writable)
+        .expect("writable path")
+        .is_some());
+    assert_eq!(fs::read_to_string(&writable).unwrap(), "keep-me");
+
+    // 3. Existing read-only target returns Err(PermissionDenied)
+    let orig_perms = fs::metadata(&writable).expect("meta").permissions();
+    let mut ro = orig_perms.clone();
+    ro.set_readonly(true);
+    fs::set_permissions(&writable, ro).expect("set readonly");
+    let err = ensure_writable_target(&writable).expect_err("must reject readonly");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+    let _ = fs::set_permissions(&writable, orig_perms);
+    let _ = fs::remove_dir_all(&dir);
+}

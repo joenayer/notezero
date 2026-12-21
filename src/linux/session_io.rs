@@ -75,6 +75,7 @@ pub(crate) fn session_file_path() -> Option<PathBuf> {
 /// Atomically writes `bytes` to `path` via an exclusively created (`O_CREAT|O_EXCL`)
 /// sibling temp file, `sync_all`, and `rename`, cleaning up on error.
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let existing_perms = notezero::core::mcp_jail::ensure_writable_target(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
@@ -94,6 +95,9 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
                     return Err(e);
                 }
                 drop(f);
+                if let Some(perms) = existing_perms {
+                    let _ = std::fs::set_permissions(&tmp, perms);
+                }
                 if let Err(e) = std::fs::rename(&tmp, path) {
                     let _ = std::fs::remove_file(&tmp);
                     return Err(e);
