@@ -3,6 +3,9 @@
 //! Pure-Rust, zero-dependency, UTF-8-safe multi-caret editing and rectangular column
 //! selection copy/paste with zero panics and zero `unsafe`.
 
+/// Upper bound on lines in a single rectangular column selection to prevent OOM caret allocation.
+pub const MAX_COLUMN_RECT_LINES: usize = 100_000;
+
 /// 0-based `(line, col)` caret position where `col` is a Unicode scalar (`char`) index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Caret {
@@ -124,9 +127,12 @@ impl MultiCursorState {
     }
 
     /// Sets an explicit rectangular column selection spanning `[l1..=l2]` and `[c1..c2)`.
+    /// Clamps the line span to `MAX_COLUMN_RECT_LINES` to prevent unbounded caret allocation.
     pub fn set_column_rect(&mut self, l1: usize, c1: usize, l2: usize, c2: usize) {
         let top_line = l1.min(l2);
-        let bottom_line = l1.max(l2);
+        let bottom_line = l1
+            .max(l2)
+            .min(top_line.saturating_add(MAX_COLUMN_RECT_LINES - 1));
         let left_col = c1.min(c2);
         let right_col = c1.max(c2);
         self.column_rect = Some(ColumnRect {
@@ -307,4 +313,68 @@ fn char_slice(s: &str, start_col: usize, end_col: usize) -> &str {
     let sb = char_to_byte(s, start_col);
     let eb = char_to_byte(s, end_col.max(start_col));
     &s[sb..eb]
+}
+
+/// Bounded column-edit entrypoint used by MCP `notezero_column_edit` to prevent unbounded
+/// caret allocation or output expansion (#90).
+pub fn run_column_edit_checked(
+    text: &str,
+    op: &str,
+    rect: ColumnRect,
+    value: &str,
+    max_output_bytes: usize,
+) -> Result<String, String> {
+    let top = rect.top_line.min(rect.bottom_line);
+    let bottom = rect.top_line.max(rect.bottom_line);
+    let span = bottom.saturating_sub(top).saturating_add(1);
+    if span > MAX_COLUMN_RECT_LINES {
+        return Err(format!(
+            "Column selection span ({span} lines) exceeds the {MAX_COLUMN_RECT_LINES}-line safety limit."
+        ));
+    }
+    let line_count = split_lines_keep_empty(text).len();
+    let affected = if top >= line_count {
+        0
+    } else {
+        bottom.min(line_count - 1) - top + 1
+    };
+    if matches!(op, "insert" | "paste_block") {
+        let single_row = !value.contains('\n');
+        let added = if op == "insert" || single_row {
+            affected.checked_mul(value.len())
+        } else {
+            Some(value.len())
+        };
+        let est = added.and_then(|add| text.len().checked_add(add));
+        if est.is_none_or(|n| n > max_output_bytes) {
+            return Err(format!(
+                "Column edit output would exceed the {max_output_bytes}-byte safety limit."
+            ));
+        }
+    }
+    let mut mc = MultiCursorState::default();
+    mc.set_column_rect(
+        rect.top_line,
+        rect.left_col,
+        rect.bottom_line,
+        rect.right_col,
+    );
+    let out = match op {
+        "insert" => mc.apply_insert(text, value),
+        "backspace" => mc.apply_backspace(text),
+        "copy_block" => mc.copy_column_block(text),
+        "paste_block" => mc.paste_column_block(text, value),
+        other => {
+            return Err(format!(
+                "Unsupported column op '{other}'. Use insert, backspace, copy_block, or paste_block."
+            ));
+        }
+    };
+    if out.len() > max_output_bytes {
+        return Err(format!(
+            "Column edit output ({} bytes) exceeds the {max_output_bytes}-byte safety limit.",
+            out.len()
+        ));
+    }
+    Ok(out)
 }
