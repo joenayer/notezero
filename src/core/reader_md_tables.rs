@@ -295,7 +295,9 @@ fn is_valid_footnote_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Parses an inline GFM footnote reference `[^id]` (not followed by `(` or `:`).
+/// Parses an inline GFM footnote reference `[^id]` (not followed by `(` which starts a normal link).
+/// Top-level `[^id]: body` definitions are already extracted by `extract_footnotes` before inline parsing,
+/// so an inline `[^id]:` followed by a colon (e.g. `Key findings[^1]:`) is a valid footnote reference.
 pub(crate) fn try_footnote_ref(input: &str, start: usize) -> Option<(&str, usize)> {
     let rest = input.get(start..)?.strip_prefix("[^")?;
     let cap = rest.len().min(33);
@@ -306,7 +308,7 @@ pub(crate) fn try_footnote_ref(input: &str, start: usize) -> Option<(&str, usize
     }
     let next = start + 2 + close + 1;
     let trailing = input.as_bytes().get(next).copied();
-    if matches!(trailing, Some(b'(' | b':')) {
+    if trailing == Some(b'(') {
         return None;
     }
     Some((id, next))

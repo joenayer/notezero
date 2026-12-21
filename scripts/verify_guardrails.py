@@ -741,6 +741,7 @@ def main() -> int:
     check_v084_cli_root_validation(errors)
     check_v084_regex_large_file_scaling(errors)
     check_v084_readonly_atomic_write_guard(errors)
+    check_v084_inline_footnote_colon_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -750,7 +751,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (49/49): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (50/50): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1418,6 +1419,27 @@ def check_v084_readonly_atomic_write_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 49: {rel} must contain {token!r}")
+
+
+def check_v084_inline_footnote_colon_guard(errors: list[str]) -> None:
+    """Rule 50: Ban unconditional b':' rejection in try_footnote_ref (#86) and lock regression test."""
+    tables_path = ROOT / "src/core/reader_md_tables.rs"
+    tables_src = tables_path.read_text(encoding="utf-8") if tables_path.is_file() else ""
+    if "Some(b'(' | b':')" in tables_src or "Some(b':' | b'(')" in tables_src:
+        errors.append(
+            "Rule 50: src/core/reader_md_tables.rs must not reject inline footnote refs followed by ':'"
+        )
+    required_tokens = [
+        ("src/core/reader_md_tables.rs", "if trailing == Some(b'(')"),
+        (
+            "tests/wave_a_formats_secret_shield_tests.rs",
+            "fn issue_86_inline_footnote_before_colon_and_punctuation_renders_as_link",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 50: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
