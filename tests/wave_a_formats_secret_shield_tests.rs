@@ -390,3 +390,71 @@ fn export_html_emits_deterministic_heading_and_footnote_ids() {
         "footnote item must carry 1-based source line"
     );
 }
+
+#[test]
+fn issue_86_inline_footnote_before_colon_and_punctuation_renders_as_link() {
+    use notezero::core::reader_html::export_html;
+
+    let md = "# Footnote Test\n\n\
+              Here is a sentence with a footnote[^1] in the middle.\n\
+              Here is a sentence ending with a footnote[^2].\n\
+              Here is a sentence with a footnote before colon[^3]:\n\n\
+              ## Key findings[^1]:\n\n\
+              **Important[^2]:** see also[^1][^2], `[^3]:`, and [^notfn](https://example.com).\n\n\
+              | Metric[^3]: | Value |\n\
+              | --- | --- |\n\
+              | Latency | 10ms |\n\n\
+              [^1]: First note.\n\
+              [^2]: Second note.\n\
+              [^3]: Third note.\n";
+
+    let doc = parse_document_with_options(md, Some("fn_test.md"), true);
+    let html = export_html(&doc, "fn_test.md", false);
+
+    // Every inline footnote before colon must render as a clickable #fn-* link followed by ':'
+    assert!(
+        html.contains(
+            "footnote before colon<a href=\"#fn-3\" rel=\"noopener noreferrer\">[3]</a>:"
+        ),
+        "expected inline [^3]: to render as #fn-3 link followed by ':', got:\n{html}"
+    );
+    assert!(
+        html.contains("Key findings<a href=\"#fn-1\" rel=\"noopener noreferrer\">[1]</a>:"),
+        "expected heading [^1]: to render as #fn-1 link, got:\n{html}"
+    );
+    assert!(
+        html.contains(
+            "<strong>Important</strong><a href=\"#fn-2\" rel=\"noopener noreferrer\"><strong>[2]</strong></a><strong>:</strong>"
+        ),
+        "expected bold [^2]: to render as #fn-2 link, got:\n{html}"
+    );
+    assert!(
+        html.contains("Metric<a href=\"#fn-3\" rel=\"noopener noreferrer\">[3]</a>:"),
+        "expected table header [^3]: to render as #fn-3 link, got:\n{html}"
+    );
+    // Consecutive footnotes still work
+    assert!(
+        html.contains(
+            "<a href=\"#fn-1\" rel=\"noopener noreferrer\">[1]</a><a href=\"#fn-2\" rel=\"noopener noreferrer\">[2]</a>,"
+        ),
+        "expected consecutive [^1][^2] links, got:\n{html}"
+    );
+    // Inline code `[^3]:` stays literal code, NOT a link
+    assert!(
+        html.contains("<code>[^3]:</code>"),
+        "expected inline code `[^3]:` to remain literal code, got:\n{html}"
+    );
+    // Regular Markdown link `[^notfn](https://example.com)` must NOT become a footnote ref
+    assert!(
+        html.contains("<a href=\"https://example.com\" rel=\"noopener noreferrer\">^notfn</a>"),
+        "expected [^notfn](url) to remain a normal link, got:\n{html}"
+    );
+    assert!(
+        !html.contains("#fn-notfn"),
+        "[^notfn](url) must not be misparsed as #fn-notfn"
+    );
+    // Footnote definitions still emit at bottom
+    assert!(html.contains("<li id=\"fn-1\"><strong>[1] </strong>First note.</li>"));
+    assert!(html.contains("<li id=\"fn-2\"><strong>[2] </strong>Second note.</li>"));
+    assert!(html.contains("<li id=\"fn-3\"><strong>[3] </strong>Third note.</li>"));
+}
