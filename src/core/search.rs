@@ -510,7 +510,7 @@ pub fn unescape_extended(input: &str) -> String {
     out
 }
 
-/// Expands `$0`..`$9`, `\1`..`\9`, `\n`, `\r`, `\t`, and `\\` in a regex replacement template.
+/// Expands `$0`..`$9`, `$$`, `\1`..`\9`, `\$`, `\n`, `\r`, `\t`, and `\\` in a regex replacement template.
 pub fn expand_replacement(template: &str, haystack: &str, m: &RegexMatch) -> String {
     expand_replacement_bounded(template, haystack, m, usize::MAX).unwrap_or_default()
 }
@@ -533,6 +533,11 @@ pub fn expand_replacement_bounded(
     };
     while let Some(ch) = chars.next() {
         if ch == '$' {
+            if chars.peek() == Some(&'$') {
+                chars.next();
+                push_ch(&mut out, '$')?;
+                continue;
+            }
             if let Some(idx) = chars.peek().and_then(|d| d.to_digit(10)) {
                 chars.next();
                 push_group_bounded(&mut out, haystack, m, idx as usize, max_bytes)?;
@@ -545,6 +550,7 @@ pub fn expand_replacement_bounded(
                 Some('r') => push_ch(&mut out, '\r')?,
                 Some('t') => push_ch(&mut out, '\t')?,
                 Some('\\') => push_ch(&mut out, '\\')?,
+                Some('$') => push_ch(&mut out, '$')?,
                 Some(d) if d.is_ascii_digit() => {
                     if let Some(idx) = d.to_digit(10) {
                         push_group_bounded(&mut out, haystack, m, idx as usize, max_bytes)?;

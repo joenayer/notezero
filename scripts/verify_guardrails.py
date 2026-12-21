@@ -745,6 +745,7 @@ def main() -> int:
     check_v084_clean_ai_zwj_preservation_guard(errors)
     check_v084_macro_output_budget_guard(errors)
     check_v084_linux_recovery_timer_guard(errors)
+    check_v084_regex_dollar_escape_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -754,7 +755,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (53/53): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (54/54): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1530,6 +1531,22 @@ def check_v084_linux_recovery_timer_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 53: {rel} must contain {token!r}")
+
+
+def check_v084_regex_dollar_escape_guard(errors: list[str]) -> None:
+    """Rule 54: Lock $$ and \\$ literal-dollar escaping in expand_replacement_bounded (#94)."""
+    required_tokens = [
+        ("src/core/search.rs", "if chars.peek() == Some(&'$')"),
+        ("src/core/search.rs", "Some('$') => push_ch(&mut out, '$')?,"),
+        (
+            "tests/regex_search_tests.rs",
+            "fn issue_94_regex_replacement_escapes_literal_dollar_cleanly",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 54: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

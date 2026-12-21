@@ -262,3 +262,83 @@ fn issue_82_regex_search_and_replace_scales_past_100kib_and_10k_lines() {
         t0.elapsed().as_millis()
     );
 }
+
+#[test]
+fn issue_94_regex_replacement_escapes_literal_dollar_cleanly() {
+    use notezero::core::mcp_jail::McpPathJail;
+    use notezero::core::mcp_server::handle_jsonrpc_line_with_jail;
+    use notezero::core::search::{expand_replacement_bounded, replace_first_mode};
+
+    let opts = SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        wrap_around: true,
+    };
+
+    // 1. $$ escapes a literal $ before digits ($$9) and before captures ($$$1).
+    let (out, count) = replace_all_mode(
+        "hello world\nfoo bar\n",
+        r"(\w+)\s+(\w+)",
+        r"$2-$1 ($$9=$9, $$$1, $$$$, \$5, \\$1, $a, $$)",
+        opts,
+        SearchMode::Regex,
+    );
+    assert_eq!(count, 2);
+    assert_eq!(
+        out,
+        "world-hello ($9=, $hello, $$, $5, \\hello, $a, $)\nbar-foo ($9=, $foo, $$, $5, \\foo, $a, $)\n"
+    );
+
+    // 2. Trailing $ and trailing $$ preserve literal $.
+    let (trailing_single, _) = replace_all_mode("abc", "abc", "cost$", opts, SearchMode::Regex);
+    assert_eq!(trailing_single, "cost$");
+    let (trailing_double, _) = replace_all_mode("abc", "abc", "cost$$", opts, SearchMode::Regex);
+    assert_eq!(trailing_double, "cost$");
+
+    // 3. replace_first_mode shares the same expansion semantics.
+    let first = replace_first_mode(
+        "item 42",
+        r"(\d+)",
+        r"$$$1 ($$100 / \$5)",
+        0,
+        opts,
+        SearchMode::Regex,
+    )
+    .expect("expected regex match");
+    assert_eq!(first.0, "item $42 ($100 / $5)");
+
+    // 4. expand_replacement_bounded still enforces max_bytes on literal $ escapes.
+    let re = CompiledRegex::compile(r"(\w+)", true).unwrap();
+    let m = re.find_all("val").into_iter().next().unwrap();
+    assert_eq!(
+        expand_replacement_bounded("$$9", "val", &m, 2).unwrap(),
+        "$9"
+    );
+    assert!(expand_replacement_bounded("$$9", "val", &m, 1).is_err());
+    assert_eq!(
+        expand_replacement_bounded(r"\$5", "val", &m, 2).unwrap(),
+        "$5"
+    );
+    assert!(expand_replacement_bounded(r"\$5", "val", &m, 1).is_err());
+
+    // 5. End-to-end MCP notezero_replace_in_file verifies the issue #94 repro payload.
+    let dir = std::env::temp_dir().join(format!("notezero_issue94_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file_path = dir.join("repro94.txt");
+    std::fs::write(&file_path, "hello world\nfoo bar\n").unwrap();
+
+    let jail = McpPathJail::unrestricted();
+    let req = format!(
+        r#"{{"jsonrpc":"2.0","id":94,"method":"tools/call","params":{{"name":"notezero_replace_in_file","arguments":{{"path":"{}","query":"(\\w+)\\s+(\\w+)","replacement":"$2-$1 ($$9=$9, \\$5)","regex":true,"dry_run":false}}}}}}"#,
+        file_path.to_string_lossy().replace('\\', "\\\\")
+    );
+    let resp = handle_jsonrpc_line_with_jail(&req, &jail).unwrap();
+    assert!(
+        resp.contains("2 replacement(s)"),
+        "unexpected MCP response: {resp}"
+    );
+    let updated = std::fs::read_to_string(&file_path).unwrap();
+    assert_eq!(updated, "world-hello ($9=, $5)\nbar-foo ($9=, $5)\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
