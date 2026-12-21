@@ -9,15 +9,130 @@ use std::ffi::c_int;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use notezero::core::encoding::decode_bytes;
 use notezero::core::session::{
-    deserialize_session, serialize_session, SessionSnapshot, SessionTab, MAX_DRAFT_BYTES,
+    deserialize_session, serialize_session, RecoveryScheduler, SessionSnapshot, SessionTab,
+    DEFAULT_RECOVERY_DEBOUNCE_MS, MAX_DRAFT_BYTES,
 };
 
 use crate::linux::actions::{byte_to_char, char_to_byte};
-use crate::linux::gtk_ffi::{cstr, GtkTextIter};
+use crate::linux::gtk_ffi::{cstr, GPointer, GtkTextIter};
 use crate::linux::LinuxApp;
+
+/// Poll interval (ms) for the on-demand GLib crash-recovery timer (matches Win32's 250 ms).
+pub(crate) const RECOVERY_POLL_MS: u32 = 250;
+
+/// Debounced crash-recovery scheduler and GLib timeout handle for Linux GTK 3.
+pub(crate) struct LinuxRecoveryState {
+    scheduler: RecoveryScheduler,
+    epoch: Instant,
+    source_id: u32,
+}
+
+impl LinuxRecoveryState {
+    pub(crate) fn new() -> Self {
+        Self {
+            scheduler: RecoveryScheduler::new(),
+            epoch: Instant::now(),
+            source_id: 0,
+        }
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis().min(u64::MAX as u128) as u64
+    }
+
+    /// Marks session state dirty at `now_ms` and returns `true` when a GLib timeout source
+    /// must be armed (`source_id == 0`).
+    pub(crate) fn mark_dirty_at(&mut self, now_ms: u64) -> bool {
+        self.scheduler.mark_dirty(now_ms);
+        self.source_id == 0
+    }
+
+    /// Evaluates one recovery timer tick at `now_ms`.
+    /// Returns `(should_flush, keep_timer_armed)`.
+    pub(crate) fn poll_tick_at(&mut self, now_ms: u64) -> (bool, bool) {
+        if !self.scheduler.is_dirty() {
+            self.source_id = 0;
+            return (false, false);
+        }
+        if self
+            .scheduler
+            .should_flush(now_ms, DEFAULT_RECOVERY_DEBOUNCE_MS)
+        {
+            self.scheduler.mark_flushed(now_ms);
+            self.source_id = 0;
+            return (true, false);
+        }
+        (false, true)
+    }
+
+    /// Marks state clean and returns any active GLib `source_id` to remove via `g_source_remove`.
+    pub(crate) fn disarm_at(&mut self, now_ms: u64) -> u32 {
+        self.scheduler.mark_flushed(now_ms);
+        let id = self.source_id;
+        self.source_id = 0;
+        id
+    }
+
+    pub(crate) fn set_source_id(&mut self, id: u32) {
+        self.source_id = id;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn source_id(&self) -> u32 {
+        self.source_id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.scheduler.is_dirty()
+    }
+}
+
+/// Marks the Linux session state dirty and arms the on-demand debounced GLib timeout if idle.
+pub(crate) unsafe fn mark_session_dirty(app: &mut LinuxApp) {
+    if app.benchmark_exit {
+        return;
+    }
+    let now = app.recovery.now_ms();
+    if app.recovery.mark_dirty_at(now) {
+        let app_ptr: GPointer = (app as *mut LinuxApp).cast();
+        let id = (app.gtk.g_timeout_add)(RECOVERY_POLL_MS, on_recovery_timer, app_ptr);
+        app.recovery.set_source_id(id);
+    }
+}
+
+/// GLib timeout callback that flushes `session.nzs1` once `DEFAULT_RECOVERY_DEBOUNCE_MS`
+/// elapses and auto-disarms (`return 0`) so idle sessions incur zero timer wakeups or disk writes.
+pub(crate) unsafe extern "C" fn on_recovery_timer(data: GPointer) -> c_int {
+    if data.is_null() {
+        return 0;
+    }
+    let app = &mut *(data as *mut LinuxApp);
+    if app.benchmark_exit {
+        let now = app.recovery.now_ms();
+        let _ = app.recovery.disarm_at(now);
+        return 0;
+    }
+    let now = app.recovery.now_ms();
+    let (should_flush, keep_armed) = app.recovery.poll_tick_at(now);
+    if should_flush {
+        save_session_journal(app);
+    }
+    c_int::from(keep_armed)
+}
+
+/// Disarms any active GLib crash-recovery timeout source cleanly (safe to call repeatedly).
+pub(crate) unsafe fn cancel_recovery_timer(app: &mut LinuxApp) {
+    let now = app.recovery.now_ms();
+    let id = app.recovery.disarm_at(now);
+    if id != 0 {
+        (app.gtk.g_source_remove)(id);
+    }
+}
 
 static PORTABLE_MODE: AtomicBool = AtomicBool::new(false);
 
@@ -114,8 +229,10 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     ))
 }
 
-/// Saves the current Linux tabs and caret offsets into the `NZS1` session journal.
-pub(crate) unsafe fn save_session_journal(app: &LinuxApp) {
+/// Saves the current Linux tabs and caret offsets into the `NZS1` session journal,
+/// disarming any pending debounced recovery timer first.
+pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
+    cancel_recovery_timer(app);
     if app.benchmark_exit {
         return;
     }
@@ -227,6 +344,7 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
     let active = snapshot.active_index.min(app.tabs.len() - 1);
     (app.gtk.gtk_notebook_set_current_page)(app.notebook, active as c_int);
     app.refresh_reader_and_status(active);
+    cancel_recovery_timer(app);
     if recovered_drafts > 0 {
         let msg = cstr(&format!(
             "Restored {restored_count} tab(s) ({recovered_drafts} unsaved draft(s))"
@@ -275,5 +393,45 @@ mod tests {
         assert_eq!(p_txt, Some(exe_dir.join("session.nzs1")));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn issue_92_linux_recovery_state_debounces_flushes_and_disarms_cleanly() {
+        let mut state = LinuxRecoveryState::new();
+        assert!(!state.is_dirty());
+        assert_eq!(state.source_id(), 0);
+        // Idle poll never flushes and keeps timer disarmed.
+        assert_eq!(state.poll_tick_at(1_000), (false, false));
+
+        // First edit marks dirty and requests arming a GLib timeout source.
+        assert!(state.mark_dirty_at(1_000));
+        state.set_source_id(42);
+        assert!(state.is_dirty());
+        assert_eq!(state.source_id(), 42);
+
+        // Subsequent edits while armed do NOT arm a duplicate GLib timeout.
+        assert!(!state.mark_dirty_at(1_200));
+        assert_eq!(state.source_id(), 42);
+
+        // Before 500 ms debounce elapses, tick does not flush and keeps timer armed.
+        assert_eq!(state.poll_tick_at(1_250), (false, true));
+        assert!(state.is_dirty());
+        assert_eq!(state.source_id(), 42);
+
+        // At 500 ms elapsed since first dirty edit, tick flushes once and auto-disarms.
+        assert_eq!(
+            state.poll_tick_at(1_000 + DEFAULT_RECOVERY_DEBOUNCE_MS),
+            (true, false)
+        );
+        assert!(!state.is_dirty());
+        assert_eq!(state.source_id(), 0);
+
+        // After flush, a new edit re-arms cleanly, and disarm_at returns the source_id once.
+        assert!(state.mark_dirty_at(2_000));
+        state.set_source_id(99);
+        assert_eq!(state.disarm_at(2_100), 99);
+        assert!(!state.is_dirty());
+        assert_eq!(state.source_id(), 0);
+        assert_eq!(state.disarm_at(2_200), 0);
     }
 }

@@ -74,6 +74,7 @@ struct LinuxApp {
     pub(crate) find_files_state: GPointer,
     pub(crate) pending_scroll: Option<(usize, usize, usize)>,
     pub(crate) status_notice: Option<String>,
+    pub(crate) recovery: session_io::LinuxRecoveryState,
 }
 
 impl LinuxApp {
@@ -104,6 +105,7 @@ impl LinuxApp {
 
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
         reader_interactive::refresh_reader_and_status(self, idx);
+        session_io::mark_session_dirty(self);
     }
 
     unsafe fn apply_mode_to_all_tabs(&mut self) {
@@ -317,7 +319,9 @@ impl LinuxApp {
 }
 
 unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
-    ((&*(data as *const LinuxApp)).gtk.gtk_main_quit)();
+    let app = &mut *(data as *mut LinuxApp);
+    session_io::cancel_recovery_timer(app);
+    (app.gtk.gtk_main_quit)();
 }
 
 unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
@@ -335,6 +339,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &text);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
         app.status_notice = None;
+        session_io::mark_session_dirty(app);
         if app.active_index() == Some(idx) {
             app.refresh_reader_and_status(idx);
         }
@@ -481,6 +486,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             find_files_state: std::ptr::null_mut(),
             pending_scroll: None,
             status_notice: None,
+            recovery: session_io::LinuxRecoveryState::new(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 
@@ -563,6 +569,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         if args.files.is_empty() {
             if !session_io::restore_session_tabs(&mut app) {
                 app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
+                session_io::cancel_recovery_timer(&mut app);
             }
         } else {
             for f in &args.files {
@@ -585,6 +592,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
 
         (app.gtk.gtk_main)();
+        session_io::cancel_recovery_timer(&mut app);
         drop(app);
     }
     0

@@ -744,6 +744,7 @@ def main() -> int:
     check_v084_inline_footnote_colon_guard(errors)
     check_v084_clean_ai_zwj_preservation_guard(errors)
     check_v084_macro_output_budget_guard(errors)
+    check_v084_linux_recovery_timer_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -753,7 +754,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (52/52): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (53/53): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1505,6 +1506,30 @@ def check_v084_macro_output_budget_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 52: {rel} must contain {token!r}")
+
+
+def check_v084_linux_recovery_timer_guard(errors: list[str]) -> None:
+    """Rule 53: Lock debounced Linux GTK 3 crash-recovery timer & teardown (#92)."""
+    required_tokens = [
+        ("src/linux/session_io.rs", "pub(crate) const RECOVERY_POLL_MS: u32 = 250;"),
+        ("src/linux/session_io.rs", "pub(crate) struct LinuxRecoveryState"),
+        ("src/linux/session_io.rs", "pub(crate) unsafe fn mark_session_dirty("),
+        ("src/linux/session_io.rs", "pub(crate) unsafe extern \"C\" fn on_recovery_timer("),
+        ("src/linux/session_io.rs", "pub(crate) unsafe fn cancel_recovery_timer("),
+        ("src/linux/session_io.rs", "g_timeout_add"),
+        ("src/linux/session_io.rs", "g_source_remove"),
+        (
+            "src/linux/session_io.rs",
+            "fn issue_92_linux_recovery_state_debounces_flushes_and_disarms_cleanly",
+        ),
+        ("src/linux/mod.rs", "session_io::mark_session_dirty("),
+        ("src/linux/mod.rs", "session_io::cancel_recovery_timer("),
+        ("src/linux/actions.rs", "session_io::save_session_journal(app);"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 53: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
