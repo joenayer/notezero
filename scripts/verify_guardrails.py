@@ -740,6 +740,7 @@ def main() -> int:
     check_v084_utf8_safe_slicing(errors)
     check_v084_cli_root_validation(errors)
     check_v084_regex_large_file_scaling(errors)
+    check_v084_readonly_atomic_write_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -749,7 +750,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (48/48): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (49/49): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1393,6 +1394,30 @@ def check_v084_regex_large_file_scaling(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 48: {rel} must contain {token!r}")
+
+
+def check_v084_readonly_atomic_write_guard(errors: list[str]) -> None:
+    """Rule 49: Lock pre-write read-only checks on every atomic-rename file write path (#84)."""
+    required_tokens = [
+        ("src/core/mcp_jail.rs", "pub fn ensure_writable_target(path: &Path)"),
+        ("src/core/mcp_jail.rs", "if perms.readonly()"),
+        ("src/core/mcp_jail.rs", "fs::OpenOptions::new().write(true).open(path)?"),
+        ("src/core/mcp_server.rs", "ensure_writable_target(path)"),
+        ("src/linux/session_io.rs", "ensure_writable_target(path)?"),
+        ("src/win32/dialogs.rs", "ensure_writable_target(std::path::Path::new(path))"),
+        (
+            "tests/mcp_server_tests.rs",
+            "fn mcp_replace_in_file_refuses_readonly_target_without_atomic_rename_bypass",
+        ),
+        (
+            "tests/mcp_server_tests.rs",
+            "fn ensure_writable_target_allows_new_and_writable_rejects_readonly",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 49: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

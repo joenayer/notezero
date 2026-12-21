@@ -141,3 +141,31 @@ fn resolve_for_write(path: &Path) -> Result<PathBuf, String> {
     }
     Ok(base)
 }
+
+/// Verifies that an existing file at `path` is writable before an atomic temp-file + rename
+/// write, preventing POSIX `rename(2)` or `MoveFileExW` from silently replacing read-only files.
+/// Returns `Ok(Some(permissions))` when `path` exists and is writable, `Ok(None)` when `path`
+/// does not yet exist, or `Err(io::Error)` (`PermissionDenied`, etc.) when `path` is read-only
+/// or cannot be opened for writing.
+pub fn ensure_writable_target(path: &Path) -> std::io::Result<Option<fs::Permissions>> {
+    match fs::metadata(path) {
+        Ok(meta) => {
+            let perms = meta.permissions();
+            if perms.readonly() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "Permission denied: '{}' is read-only and cannot be overwritten",
+                        path.display()
+                    ),
+                ));
+            }
+            // Probe OS-level write access (catches non-owner 0644 files, ACLs, locks) without
+            // truncating or modifying the file.
+            fs::OpenOptions::new().write(true).open(path)?;
+            Ok(Some(perms))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}

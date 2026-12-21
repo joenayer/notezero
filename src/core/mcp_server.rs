@@ -323,6 +323,8 @@ fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
 }
 
 fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let existing_perms =
+        crate::core::mcp_jail::ensure_writable_target(path).map_err(|e| e.to_string())?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let stem = path
         .file_name()
@@ -340,6 +342,9 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
                 return Err(format!("Failed writing temp file: {e}"));
             }
             drop(f);
+            if let Some(perms) = existing_perms {
+                let _ = fs::set_permissions(&tmp, perms);
+            }
             if let Err(e) = fs::rename(&tmp, path) {
                 let _ = fs::remove_file(&tmp);
                 return Err(format!("Failed atomic rename: {e}"));

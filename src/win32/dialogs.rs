@@ -176,6 +176,8 @@ static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 /// temporary file, flushes buffers with `sync_all()`, and atomically replaces the target with
 /// `MoveFileExW`. Cleans up the temporary file on any error to avoid orphaned `.tmp` files.
 pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
+    notezero::core::mcp_jail::ensure_writable_target(std::path::Path::new(path))
+        .map_err(|e| e.to_string())?;
     let pid = std::process::id();
     let mut created: Option<(String, std::fs::File)> = None;
     let mut last_err = None;
