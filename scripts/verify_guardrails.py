@@ -742,6 +742,7 @@ def main() -> int:
     check_v084_regex_large_file_scaling(errors)
     check_v084_readonly_atomic_write_guard(errors)
     check_v084_inline_footnote_colon_guard(errors)
+    check_v084_clean_ai_zwj_preservation_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -751,7 +752,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (50/50): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (51/51): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1440,6 +1441,29 @@ def check_v084_inline_footnote_colon_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 50: {rel} must contain {token!r}")
+
+
+def check_v084_clean_ai_zwj_preservation_guard(errors: list[str]) -> None:
+    """Rule 51: Ban unconditional U+200D/U+200C stripping in clean_ai_output (#88) and lock ZWJ tests."""
+    agent_path = ROOT / "src/core/agent_tools.rs"
+    agent_src = agent_path.read_text(encoding="utf-8") if agent_path.is_file() else ""
+    if "fn is_zero_width(ch: char)" in agent_src:
+        errors.append(
+            "Rule 51: src/core/agent_tools.rs must not use unconditional is_zero_width() stripping"
+        )
+    required_tokens = [
+        ("src/core/agent_tools.rs", "fn should_strip_zero_width(ch: char, prev: Option<char>, next: Option<char>)"),
+        ("src/core/agent_tools.rs", "fn is_emoji_joinable(ch: char)"),
+        ("src/core/agent_tools.rs", "fn is_joining_script_char(ch: char)"),
+        (
+            "tests/wave2_core_tests.rs",
+            "fn issue_88_clean_ai_preserves_zwj_emoji_and_scripts_while_stripping_stray_zw",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 51: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
