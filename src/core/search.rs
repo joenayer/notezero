@@ -167,18 +167,7 @@ pub fn find_next(
     from_byte: usize,
     opts: SearchOptions,
 ) -> Option<MatchSpan> {
-    let all = find_all(haystack, needle, opts);
-    if all.is_empty() {
-        return None;
-    }
-    if let Some(&m) = all.iter().find(|m| m.start >= from_byte) {
-        return Some(m);
-    }
-    if opts.wrap_around {
-        all.first().copied()
-    } else {
-        None
-    }
+    find_next_mode(haystack, needle, from_byte, opts, SearchMode::Normal)
 }
 
 /// Finds the previous match strictly before `from_byte` (wrapping to end if `opts.wrap_around` is true).
@@ -188,18 +177,7 @@ pub fn find_prev(
     from_byte: usize,
     opts: SearchOptions,
 ) -> Option<MatchSpan> {
-    let all = find_all(haystack, needle, opts);
-    if all.is_empty() {
-        return None;
-    }
-    if let Some(&m) = all.iter().rev().find(|m| m.start < from_byte) {
-        return Some(m);
-    }
-    if opts.wrap_around {
-        all.last().copied()
-    } else {
-        None
-    }
+    find_prev_mode(haystack, needle, from_byte, opts, SearchMode::Normal)
 }
 
 /// Returns `(current_1based_index, total_count)` for the active cursor byte position.
@@ -209,22 +187,7 @@ pub fn match_summary(
     cursor_byte: usize,
     opts: SearchOptions,
 ) -> (usize, usize) {
-    let all = find_all(haystack, needle, opts);
-    let total = all.len();
-    if total == 0 {
-        return (0, 0);
-    }
-    for (idx, m) in all.iter().enumerate() {
-        if cursor_byte >= m.start && cursor_byte <= m.end {
-            return (idx + 1, total);
-        }
-    }
-    for (idx, m) in all.iter().enumerate() {
-        if m.start >= cursor_byte {
-            return (idx + 1, total);
-        }
-    }
-    (total, total)
+    match_summary_mode(haystack, needle, cursor_byte, opts, SearchMode::Normal)
 }
 
 /// Replaces all non-overlapping matches of `needle` with `replacement`.
@@ -235,19 +198,8 @@ pub fn replace_all(
     replacement: &str,
     opts: SearchOptions,
 ) -> (String, usize) {
-    let matches = find_all(haystack, needle, opts);
-    if matches.is_empty() {
-        return (haystack.to_owned(), 0);
-    }
-    let mut out = String::with_capacity(haystack.len());
-    let mut last = 0;
-    for m in &matches {
-        out.push_str(&haystack[last..m.start]);
-        out.push_str(replacement);
-        last = m.end;
-    }
-    out.push_str(&haystack[last..]);
-    (out, matches.len())
+    replace_all_bounded(haystack, needle, replacement, opts, usize::MAX)
+        .unwrap_or_else(|_| (haystack.to_owned(), 0))
 }
 
 /// Finds all matches honoring `SearchMode` (`Normal`, `Extended`, or `Regex`).
@@ -412,20 +364,74 @@ pub fn replace_all_mode(
     opts: SearchOptions,
     mode: SearchMode,
 ) -> (String, usize) {
+    replace_all_mode_bounded(haystack, needle, replacement, opts, mode, usize::MAX)
+        .unwrap_or_else(|_| (haystack.to_owned(), 0))
+}
+
+/// Replaces all non-overlapping literal matches, failing before allocating past `max_output_bytes`.
+pub fn replace_all_bounded(
+    haystack: &str,
+    needle: &str,
+    replacement: &str,
+    opts: SearchOptions,
+    max_output_bytes: usize,
+) -> Result<(String, usize), String> {
+    let matches = find_all(haystack, needle, opts);
+    if matches.is_empty() {
+        return Ok((haystack.to_owned(), 0));
+    }
+    let matched_bytes: usize = matches.iter().map(|m| m.end - m.start).sum();
+    let final_len = matches
+        .len()
+        .checked_mul(replacement.len())
+        .and_then(|added| {
+            haystack
+                .len()
+                .saturating_sub(matched_bytes)
+                .checked_add(added)
+        });
+    if final_len.is_none_or(|n| n > max_output_bytes) {
+        return Err(format!(
+            "Replace All output exceeds the {max_output_bytes}-byte safety limit."
+        ));
+    }
+    let mut out = String::with_capacity(final_len.unwrap_or(haystack.len()));
+    let mut last = 0;
+    for m in &matches {
+        out.push_str(&haystack[last..m.start]);
+        out.push_str(replacement);
+        last = m.end;
+    }
+    out.push_str(&haystack[last..]);
+    Ok((out, matches.len()))
+}
+
+/// Replaces all non-overlapping matches honoring `SearchMode`, aborting before exceeding `max_output_bytes`.
+pub fn replace_all_mode_bounded(
+    haystack: &str,
+    needle: &str,
+    replacement: &str,
+    opts: SearchOptions,
+    mode: SearchMode,
+    max_output_bytes: usize,
+) -> Result<(String, usize), String> {
     if needle.is_empty() || haystack.is_empty() {
-        return (haystack.to_owned(), 0);
+        return Ok((haystack.to_owned(), 0));
     }
     match mode {
-        SearchMode::Normal => replace_all(haystack, needle, replacement, opts),
-        SearchMode::Extended => replace_all(
+        SearchMode::Normal => {
+            replace_all_bounded(haystack, needle, replacement, opts, max_output_bytes)
+        }
+        SearchMode::Extended => replace_all_bounded(
             haystack,
             &unescape_extended(needle),
             &unescape_extended(replacement),
             opts,
+            max_output_bytes,
         ),
         SearchMode::Regex => {
             let Some(re) = CompiledRegex::compile(needle, opts.case_sensitive) else {
-                return (haystack.to_owned(), 0);
+                return Ok((haystack.to_owned(), 0));
             };
             let matches: Vec<_> = re
                 .find_all(haystack)
@@ -433,17 +439,32 @@ pub fn replace_all_mode(
                 .filter(|m| !opts.whole_word || satisfies_whole_word(haystack, m.start, m.end))
                 .collect();
             if matches.is_empty() {
-                return (haystack.to_owned(), 0);
+                return Ok((haystack.to_owned(), 0));
             }
-            let mut out = String::with_capacity(haystack.len());
+            let mut out = String::with_capacity(haystack.len().min(max_output_bytes));
             let mut last = 0;
             for m in &matches {
-                out.push_str(&haystack[last..m.start]);
-                out.push_str(&expand_replacement(replacement, haystack, m));
+                let prefix = &haystack[last..m.start];
+                let used = out.len().saturating_add(prefix.len());
+                if used > max_output_bytes {
+                    return Err(format!(
+                        "Replace All output exceeds the {max_output_bytes}-byte safety limit."
+                    ));
+                }
+                let expanded =
+                    expand_replacement_bounded(replacement, haystack, m, max_output_bytes - used)?;
+                out.push_str(prefix);
+                out.push_str(&expanded);
                 last = m.end;
             }
-            out.push_str(&haystack[last..]);
-            (out, matches.len())
+            let tail = &haystack[last..];
+            if out.len().saturating_add(tail.len()) > max_output_bytes {
+                return Err(format!(
+                    "Replace All output exceeds the {max_output_bytes}-byte safety limit."
+                ));
+            }
+            out.push_str(tail);
+            Ok((out, matches.len()))
         }
     }
 }
@@ -491,44 +512,75 @@ pub fn unescape_extended(input: &str) -> String {
 
 /// Expands `$0`..`$9`, `\1`..`\9`, `\n`, `\r`, `\t`, and `\\` in a regex replacement template.
 pub fn expand_replacement(template: &str, haystack: &str, m: &RegexMatch) -> String {
-    let mut out = String::with_capacity(template.len());
+    expand_replacement_bounded(template, haystack, m, usize::MAX).unwrap_or_default()
+}
+
+/// Bounded variant of `expand_replacement` aborting before exceeding `max_bytes`.
+pub fn expand_replacement_bounded(
+    template: &str,
+    haystack: &str,
+    m: &RegexMatch,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(template.len().min(max_bytes));
     let mut chars = template.chars().peekable();
+    let push_ch = |buf: &mut String, c: char| -> Result<(), String> {
+        if buf.len().saturating_add(c.len_utf8()) > max_bytes {
+            return Err("Replace All output exceeds the safety limit.".to_string());
+        }
+        buf.push(c);
+        Ok(())
+    };
     while let Some(ch) = chars.next() {
         if ch == '$' {
             if let Some(idx) = chars.peek().and_then(|d| d.to_digit(10)) {
                 chars.next();
-                push_group(&mut out, haystack, m, idx as usize);
+                push_group_bounded(&mut out, haystack, m, idx as usize, max_bytes)?;
                 continue;
             }
-            out.push('$');
+            push_ch(&mut out, '$')?;
         } else if ch == '\\' {
             match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('\\') => out.push('\\'),
+                Some('n') => push_ch(&mut out, '\n')?,
+                Some('r') => push_ch(&mut out, '\r')?,
+                Some('t') => push_ch(&mut out, '\t')?,
+                Some('\\') => push_ch(&mut out, '\\')?,
                 Some(d) if d.is_ascii_digit() => {
                     if let Some(idx) = d.to_digit(10) {
-                        push_group(&mut out, haystack, m, idx as usize);
+                        push_group_bounded(&mut out, haystack, m, idx as usize, max_bytes)?;
                     }
                 }
                 Some(other) => {
-                    out.push('\\');
-                    out.push(other);
+                    push_ch(&mut out, '\\')?;
+                    push_ch(&mut out, other)?;
                 }
-                None => out.push('\\'),
+                None => push_ch(&mut out, '\\')?,
             }
         } else {
-            out.push(ch);
+            push_ch(&mut out, ch)?;
         }
     }
-    out
+    Ok(out)
 }
 
-fn push_group(out: &mut String, haystack: &str, m: &RegexMatch, idx: usize) {
-    if let Some((s, e)) = m.groups.get(idx).copied().flatten() {
-        if let Some(slice) = haystack.get(s..e) {
-            out.push_str(slice);
+fn push_group_bounded(
+    out: &mut String,
+    haystack: &str,
+    m: &RegexMatch,
+    idx: usize,
+    max_bytes: usize,
+) -> Result<(), String> {
+    if let Some(slice) = m
+        .groups
+        .get(idx)
+        .copied()
+        .flatten()
+        .and_then(|(s, e)| haystack.get(s..e))
+    {
+        if out.len().saturating_add(slice.len()) > max_bytes {
+            return Err("Replace All output exceeds the safety limit.".to_string());
         }
+        out.push_str(slice);
     }
+    Ok(())
 }

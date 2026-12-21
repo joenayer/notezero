@@ -331,3 +331,62 @@ fn ensure_writable_target_allows_new_and_writable_rejects_readonly() {
     let _ = fs::set_permissions(&writable, orig_perms);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn issue_90_mcp_run_macro_rejects_exponential_output_expansion() {
+    // Exact repro from #90: repeat=25 doubles "a" -> 32 MiB without output cap.
+    let r = call_rpc(
+        r#"{"jsonrpc":"2.0","id":501,"method":"tools/call","params":{"name":"notezero_run_macro","arguments":{"text":"a","script":"replace_all|a|aa|0|0|normal\n","repeat":25}}}"#,
+    );
+    assert_eq!(
+        r["result"]["isError"].as_bool(),
+        Some(true),
+        "expected isError=true for exponential macro expansion, got len={}",
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .len()
+    );
+    let msg = r["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        msg.to_lowercase().contains("limit") || msg.to_lowercase().contains("exceed"),
+        "expected safety limit diagnostic, got: {msg}"
+    );
+
+    // Legitimate small repeat still succeeds.
+    let ok = call_rpc(
+        r#"{"jsonrpc":"2.0","id":502,"method":"tools/call","params":{"name":"notezero_run_macro","arguments":{"text":"a","script":"replace_all|a|aa|0|0|normal\n","repeat":4}}}"#,
+    );
+    assert_eq!(ok["result"]["isError"].as_bool(), Some(false));
+    assert_eq!(
+        ok["result"]["content"][0]["text"].as_str(),
+        Some("aaaaaaaaaaaaaaaa")
+    );
+}
+
+#[test]
+fn issue_90_mcp_column_edit_rejects_unbounded_line_span() {
+    let r = call_rpc(
+        r#"{"jsonrpc":"2.0","id":503,"method":"tools/call","params":{"name":"notezero_column_edit","arguments":{"text":"a\nb","op":"insert","start_line":0,"end_line":10000000,"col":0,"value":"x"}}}"#,
+    );
+    assert_eq!(
+        r["result"]["isError"].as_bool(),
+        Some(true),
+        "expected isError=true for unbounded column rect line span"
+    );
+
+    // Multi-line paste_block with many rows must estimate total bytes (not rows * total_len).
+    use notezero::core::multi_cursor::{run_column_edit_checked, ColumnRect};
+    let doc = (0..50).map(|_| "row").collect::<Vec<_>>().join("\n");
+    let block = (0..50).map(|_| "1234567890").collect::<Vec<_>>().join("\n");
+    let rect = ColumnRect {
+        top_line: 0,
+        bottom_line: 49,
+        left_col: 0,
+        right_col: 0,
+    };
+    // Total output is ~750 bytes (well under 2000), whereas naive 50 * 549 = 27450 would falsely reject.
+    let pasted = run_column_edit_checked(&doc, "paste_block", rect, &block, 2000)
+        .expect("multi-line paste_block under byte budget must succeed");
+    assert!(pasted.starts_with("1234567890row\n"));
+}

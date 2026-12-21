@@ -743,6 +743,7 @@ def main() -> int:
     check_v084_readonly_atomic_write_guard(errors)
     check_v084_inline_footnote_colon_guard(errors)
     check_v084_clean_ai_zwj_preservation_guard(errors)
+    check_v084_macro_output_budget_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -752,7 +753,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (51/51): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (52/52): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1464,6 +1465,46 @@ def check_v084_clean_ai_zwj_preservation_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 51: {rel} must contain {token!r}")
+
+
+def check_v084_macro_output_budget_guard(errors: list[str]) -> None:
+    """Rule 52: Lock bounded macro/replace/column-edit output & span caps (#90)."""
+    mcp_path = ROOT / "src/core/mcp_server.rs"
+    mcp_src = mcp_path.read_text(encoding="utf-8") if mcp_path.is_file() else ""
+    if "replay_macro(" in mcp_src or "replace_all_mode(" in mcp_src:
+        errors.append(
+            "Rule 52: src/core/mcp_server.rs must use bounded replay_macro_checked / replace_all_mode_bounded"
+        )
+    required_tokens = [
+        ("src/core/macros.rs", "pub const MAX_MACRO_OUTPUT_BYTES: usize"),
+        ("src/core/macros.rs", "pub fn replay_macro_checked("),
+        ("src/core/macros.rs", "replace_all_mode_bounded("),
+        ("src/core/search.rs", "pub fn replace_all_bounded("),
+        ("src/core/search.rs", "pub fn replace_all_mode_bounded("),
+        ("src/core/search.rs", "pub fn expand_replacement_bounded("),
+        ("src/core/multi_cursor.rs", "pub const MAX_COLUMN_RECT_LINES: usize"),
+        ("src/core/multi_cursor.rs", "pub fn run_column_edit_checked("),
+        ("src/core/mcp_server.rs", "replay_macro_checked("),
+        ("src/core/mcp_server.rs", "replace_all_mode_bounded("),
+        ("src/core/mcp_server.rs", "run_column_edit_checked("),
+        ("src/win32/macro_ui.rs", "replay_macro_checked("),
+        (
+            "tests/macros_tests.rs",
+            "fn issue_90_replay_macro_checked_enforces_output_budget_and_preserves_bookmarks",
+        ),
+        (
+            "tests/mcp_server_tests.rs",
+            "fn issue_90_mcp_run_macro_rejects_exponential_output_expansion",
+        ),
+        (
+            "tests/mcp_server_tests.rs",
+            "fn issue_90_mcp_column_edit_rejects_unbounded_line_span",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 52: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

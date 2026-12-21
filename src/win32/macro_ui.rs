@@ -7,7 +7,9 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     OPENFILENAMEW,
 };
 
-use notezero::core::macros::{parse_macro, replay_macro, serialize_macro, MacroStep};
+use notezero::core::macros::{
+    parse_macro, replay_macro_checked, serialize_macro, MacroStep, MAX_MACRO_OUTPUT_BYTES,
+};
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
@@ -66,7 +68,20 @@ pub(crate) fn playback_macro(app: &mut AppState) {
     app.sync_from_editor();
     let parse_now = app.settings.reader_mode != ReaderMode::Source;
     let mut bookmarks = app.tab().bookmarks.clone();
-    let next = replay_macro(&app.tab().text, &m, 1, &mut bookmarks);
+    let next = match replay_macro_checked(
+        &app.tab().text,
+        &m,
+        1,
+        &mut bookmarks,
+        MAX_MACRO_OUTPUT_BYTES,
+    ) {
+        Ok(out) => out,
+        Err(err) => {
+            app.status_notice = Some(StatusNotice::warn(err));
+            app.invalidate();
+            return;
+        }
+    };
     let changed = next != app.tab().text;
     let steps = m.steps.len();
     if changed {

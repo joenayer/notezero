@@ -9,7 +9,7 @@ use crate::core::encoding::{
     compute_stats, decode_bytes, encode_bytes, DecodeResult, Encoding, LineEnding,
 };
 use crate::core::find_in_files::{search_directory, validate_search_root, FindInFilesOptions};
-use crate::core::macros::{parse_macro, replay_macro};
+use crate::core::macros::{parse_macro, replay_macro_checked, MAX_MACRO_OUTPUT_BYTES};
 use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
 use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
@@ -17,7 +17,7 @@ use crate::core::onenote::{is_onenote_extension, try_extract_onenote};
 use crate::core::onenote_store::is_onestore_bytes;
 use crate::core::reader::{detect_format, extract_outline, parse_document};
 use crate::core::reader_html::export_html_with_palette;
-use crate::core::search::{replace_all_mode, SearchMode, SearchOptions};
+use crate::core::search::{replace_all_mode_bounded, SearchMode, SearchOptions};
 use crate::core::settings::ThemeMode;
 use crate::core::text_ops::{
     convert_case, remove_duplicate_lines, remove_empty_lines, sort_lines, trim_trailing_whitespace,
@@ -395,7 +395,17 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
         whole_word: arg_bool(args, "whole_word", false),
         wrap_around: true,
     };
-    let (updated, count) = replace_all_mode(&text, query, replacement, opts, mode);
+    let (updated, count) = match replace_all_mode_bounded(
+        &text,
+        query,
+        replacement,
+        opts,
+        mode,
+        MAX_MCP_READ_BYTES as usize,
+    ) {
+        Ok(v) => v,
+        Err(e) => return tool_err(&e),
+    };
     if dry_run {
         return tool_ok(format!(
             "dry_run: {count} replacement(s) would be applied to {path} (pass dry_run=false to write)"
@@ -503,6 +513,13 @@ fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     tool_ok(lines.join("\n"))
 }
 
+fn arg_usize(args: &JsonValue, key: &str, default: usize) -> usize {
+    args.get(key)
+        .and_then(JsonValue::as_i64)
+        .map(|v| v.max(0) as usize)
+        .unwrap_or(default)
+}
+
 fn tool_run_macro(args: &JsonValue) -> JsonValue {
     let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'text'.");
@@ -510,16 +527,15 @@ fn tool_run_macro(args: &JsonValue) -> JsonValue {
     let Some(script) = args.get("script").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'script'.");
     };
-    let repeat = args
-        .get("repeat")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(1)
-        .max(0) as usize;
+    let repeat = arg_usize(args, "repeat", 1);
     let Some(m) = parse_macro(script) else {
         return tool_err("Invalid or empty .nzmacro script.");
     };
     let mut bm = BookmarkSet::default();
-    tool_ok(replay_macro(text, &m, repeat, &mut bm))
+    match replay_macro_checked(text, &m, repeat, &mut bm, MAX_MACRO_OUTPUT_BYTES) {
+        Ok(out) => tool_ok(out),
+        Err(e) => tool_err(&e),
+    }
 }
 
 fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
@@ -560,37 +576,23 @@ fn tool_column_edit(args: &JsonValue) -> JsonValue {
     let Some(op) = args.get("op").and_then(JsonValue::as_str) else {
         return tool_err("Missing required parameter 'op'.");
     };
-    let start_line = args
-        .get("start_line")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(0)
-        .max(0) as usize;
-    let end_line = args
-        .get("end_line")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(start_line as i64)
-        .max(0) as usize;
-    let col = args
-        .get("col")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(0)
-        .max(0) as usize;
-    let end_col = args
-        .get("end_col")
-        .and_then(JsonValue::as_i64)
-        .map(|v| v.max(0) as usize)
-        .unwrap_or(col);
+    let start_line = arg_usize(args, "start_line", 0);
+    let col = arg_usize(args, "col", 0);
+    let rect = crate::core::multi_cursor::ColumnRect {
+        top_line: start_line,
+        bottom_line: arg_usize(args, "end_line", start_line),
+        left_col: col,
+        right_col: arg_usize(args, "end_col", col),
+    };
     let value = args.get("value").and_then(JsonValue::as_str).unwrap_or("");
-
-    let mut mc = crate::core::multi_cursor::MultiCursorState::default();
-    mc.set_column_rect(start_line, col, end_line, end_col);
-    match op {
-        "insert" => tool_ok(mc.apply_insert(text, value)),
-        "backspace" => tool_ok(mc.apply_backspace(text)),
-        "copy_block" => tool_ok(mc.copy_column_block(text)),
-        "paste_block" => tool_ok(mc.paste_column_block(text, value)),
-        other => tool_err(&format!(
-            "Unsupported column op '{other}'. Use insert, backspace, copy_block, or paste_block."
-        )),
+    match crate::core::multi_cursor::run_column_edit_checked(
+        text,
+        op,
+        rect,
+        value,
+        MAX_MACRO_OUTPUT_BYTES,
+    ) {
+        Ok(out) => tool_ok(out),
+        Err(e) => tool_err(&e),
     }
 }

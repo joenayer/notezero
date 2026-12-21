@@ -2,7 +2,7 @@
 
 use crate::core::agent_tools::{clean_ai_output, format_json_pretty};
 use crate::core::bookmarks::{delete_bookmarked_lines, delete_unbookmarked_lines, BookmarkSet};
-use crate::core::search::{replace_all_mode, SearchMode, SearchOptions};
+use crate::core::search::{replace_all_mode_bounded, SearchMode, SearchOptions};
 use crate::core::text_ops::{
     convert_case, remove_duplicate_lines, remove_empty_lines, sort_lines, trim_trailing_whitespace,
     TextCase,
@@ -10,6 +10,8 @@ use crate::core::text_ops::{
 
 /// Upper bound on macro repeat count to prevent accidental infinite CPU loops.
 pub const MAX_MACRO_REPEAT: usize = 10_000;
+/// Hard byte cap (16 MiB) on macro playback output to prevent exponential OOM expansion (#90).
+pub const MAX_MACRO_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Line-level macro operations backed by `src/core/text_ops.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,23 +97,58 @@ impl MacroRecorder {
     }
 }
 
-/// Replays `m` against `text` `repeat` times (clamped to `MAX_MACRO_REPEAT`).
-pub fn replay_macro(text: &str, m: &Macro, repeat: usize, bookmarks: &mut BookmarkSet) -> String {
+/// Replays `m` against `text` `repeat` times (clamped to `MAX_MACRO_REPEAT`), aborting with an
+/// explicit error before output exceeds `max_output_bytes`. Leaves `bookmarks` untouched on error.
+pub fn replay_macro_checked(
+    text: &str,
+    m: &Macro,
+    repeat: usize,
+    bookmarks: &mut BookmarkSet,
+    max_output_bytes: usize,
+) -> Result<String, String> {
     let count = repeat.min(MAX_MACRO_REPEAT);
     if count == 0 || m.steps.is_empty() {
-        return text.to_owned();
+        return Ok(text.to_owned());
+    }
+    if text.len() > max_output_bytes {
+        return Err(format!(
+            "Macro input ({} bytes) exceeds the {max_output_bytes}-byte output safety limit.",
+            text.len()
+        ));
     }
     let mut cur = text.to_owned();
-    for _ in 0..count {
+    let mut working_bm = bookmarks.clone();
+    for iter in 0..count {
         for step in &m.steps {
-            cur = apply_step(&cur, step, bookmarks);
+            cur =
+                apply_step_checked(&cur, step, &mut working_bm, max_output_bytes).map_err(|e| {
+                    format!(
+                        "Macro '{}' aborted on iteration {}/{}: {e}",
+                        m.name,
+                        iter + 1,
+                        count
+                    )
+                })?;
         }
     }
-    cur
+    *bookmarks = working_bm;
+    Ok(cur)
 }
 
-fn apply_step(text: &str, step: &MacroStep, bookmarks: &mut BookmarkSet) -> String {
-    match step {
+/// Replays `m` against `text` `repeat` times (clamped to `MAX_MACRO_REPEAT`), enforcing
+/// `MAX_MACRO_OUTPUT_BYTES` and returning the original `text` if the safety cap would be exceeded.
+pub fn replay_macro(text: &str, m: &Macro, repeat: usize, bookmarks: &mut BookmarkSet) -> String {
+    replay_macro_checked(text, m, repeat, bookmarks, MAX_MACRO_OUTPUT_BYTES)
+        .unwrap_or_else(|_| text.to_owned())
+}
+
+fn apply_step_checked(
+    text: &str,
+    step: &MacroStep,
+    bookmarks: &mut BookmarkSet,
+    max_output_bytes: usize,
+) -> Result<String, String> {
+    let out = match step {
         MacroStep::LineOp(op) => match op {
             MacroLineOp::SortAsc => sort_lines(text, 0, text.len(), false).text,
             MacroLineOp::SortDesc => sort_lines(text, 0, text.len(), true).text,
@@ -134,11 +171,26 @@ fn apply_step(text: &str, step: &MacroStep, bookmarks: &mut BookmarkSet) -> Stri
                 whole_word: *whole_word,
                 wrap_around: true,
             };
-            replace_all_mode(text, query, replacement, opts, *mode).0
+            return replace_all_mode_bounded(
+                text,
+                query,
+                replacement,
+                opts,
+                *mode,
+                max_output_bytes,
+            )
+            .map(|(s, _)| s);
         }
         MacroStep::DeleteBookmarkedLines => delete_bookmarked_lines(text, bookmarks),
         MacroStep::DeleteUnbookmarkedLines => delete_unbookmarked_lines(text, bookmarks),
+    };
+    if out.len() > max_output_bytes {
+        return Err(format!(
+            "Macro output ({} bytes) exceeds the {max_output_bytes}-byte safety limit.",
+            out.len()
+        ));
     }
+    Ok(out)
 }
 
 fn escape_field(s: &str) -> String {
