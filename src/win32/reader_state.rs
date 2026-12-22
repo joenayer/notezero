@@ -63,6 +63,7 @@ pub struct ReaderViewState {
     pub(crate) ast_cache: IncrementalReaderCache,
     pub(crate) revealed_secrets: Vec<usize>,
     pub(crate) unmask_secrets: bool,
+    pub(crate) image_cache: crate::win32::reader_image::ReaderImageCache,
 }
 
 impl ReaderViewState {

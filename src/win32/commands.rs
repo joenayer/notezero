@@ -325,7 +325,9 @@ impl AppState {
             IDM_EDIT_COPY_RICH => self.copy_rich_text(),
             IDM_EDIT_COPY_REDACTED => crate::win32::secret_ui::copy_redacted_active_tab(self),
             IDM_EDIT_PASTE => {
-                crate::win32::source_highlight::paste_plain_text(self.editor, self.is_richedit);
+                if !crate::win32::reader_image::try_paste_win32_clipboard_image(self) {
+                    crate::win32::source_highlight::paste_plain_text(self.editor, self.is_richedit);
+                }
             }
             IDM_EDIT_CLEAN_AI => {
                 clean_active_tab_ai_output(self);

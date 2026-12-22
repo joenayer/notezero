@@ -36,7 +36,7 @@ pub(crate) fn build_css(theme: ThemeMode, zoom_pct: i32) -> String {
     )
 }
 
-use crate::linux::gtk_ffi::{cstr, sanitize_for_gtk_utf8, GtkLib, GtkTextBuffer, GtkTextIter};
+use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer};
 
 const PANGO_WEIGHT_BOLD: c_int = 700;
 const PANGO_STYLE_ITALIC: c_int = 2;
@@ -298,6 +298,7 @@ pub(crate) struct LinuxHeadingAnchor {
 
 struct SegmentBuilder<'a> {
     out: Vec<(String, Vec<&'static str>)>,
+    images: Vec<(usize, String, String)>,
     hits: Vec<LinuxReaderHit>,
     headings: Vec<LinuxHeadingAnchor>,
     char_pos: usize,
@@ -393,6 +394,12 @@ impl<'a> SegmentBuilder<'a> {
                     self.push("\n\n".to_owned(), Vec::new());
                 }
                 DocBlock::Paragraph { spans, .. } => {
+                    if let Some((alt, url)) =
+                        notezero::core::reader_image::extract_standalone_image(spans)
+                    {
+                        self.images
+                            .push((self.out.len(), alt.to_owned(), url.to_owned()));
+                    }
                     self.push_spans(spans, extra_tag);
                     self.push("\n\n".to_owned(), Vec::new());
                 }
@@ -535,6 +542,7 @@ pub(crate) struct StyledReaderOutput {
     pub(crate) segments: Vec<(String, Vec<&'static str>)>,
     pub(crate) hits: Vec<LinuxReaderHit>,
     pub(crate) headings: Vec<LinuxHeadingAnchor>,
+    pub(crate) images: Vec<(usize, String, String)>,
 }
 
 /// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags and returns
@@ -545,36 +553,14 @@ pub(crate) unsafe fn render_document_rich(
     doc: &Document,
     theme: ThemeMode,
     revealed_secrets: &[usize],
+    doc_path: Option<&str>,
 ) -> (Vec<LinuxReaderHit>, Vec<LinuxHeadingAnchor>) {
     ensure_reader_tags(gtk, rdr_buf, theme);
     gtk.write_buffer(rdr_buf, "");
     let styled = build_styled_segments_with_hits(&doc.blocks, revealed_secrets);
-    for (text, tags) in styled.segments {
-        if text.is_empty() {
-            continue;
-        }
-        let (clean, _) = sanitize_for_gtk_utf8(&text);
-        let start_off = (gtk.gtk_text_buffer_get_char_count)(rdr_buf);
-        let mut end = GtkTextIter::zeroed();
-        (gtk.gtk_text_buffer_get_end_iter)(rdr_buf, &mut end);
-        (gtk.gtk_text_buffer_insert)(
-            rdr_buf,
-            &mut end,
-            clean.as_ptr().cast(),
-            clean.len() as c_int,
-        );
-        if !tags.is_empty() {
-            let mut s_it = GtkTextIter::zeroed();
-            let mut e_it = GtkTextIter::zeroed();
-            (gtk.gtk_text_buffer_get_iter_at_offset)(rdr_buf, &mut s_it, start_off);
-            (gtk.gtk_text_buffer_get_end_iter)(rdr_buf, &mut e_it);
-            for tag in tags {
-                let t = cstr(tag);
-                (gtk.gtk_text_buffer_apply_tag_by_name)(rdr_buf, t.as_ptr(), &s_it, &e_it);
-            }
-        }
-    }
-    (styled.hits, styled.headings)
+    crate::linux::reader_image_gtk::insert_styled_segments_with_images(
+        gtk, rdr_buf, styled, doc_path,
+    )
 }
 
 /// Pure-Rust styled segment + interactive hit + heading anchor builder (unit-testable without GTK).
@@ -584,6 +570,7 @@ pub(crate) fn build_styled_segments_with_hits(
 ) -> StyledReaderOutput {
     let mut b = SegmentBuilder {
         out: Vec::new(),
+        images: Vec::new(),
         hits: Vec::new(),
         headings: Vec::new(),
         char_pos: 0,
@@ -595,5 +582,6 @@ pub(crate) fn build_styled_segments_with_hits(
         segments: b.out,
         hits: b.hits,
         headings: b.headings,
+        images: b.images,
     }
 }

@@ -196,6 +196,7 @@ fn parse_inlines_inner(
                 let mut link_style = style.clone();
                 link_style.link_safe = is_safe_link(&url);
                 link_style.link = Some(url);
+                link_style.is_image = is_image;
                 if is_image {
                     let t = label.trim();
                     let display = if t.is_empty() {
