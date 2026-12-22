@@ -208,6 +208,7 @@ impl LinuxApp {
             ast_cache: IncrementalReaderCache::new(),
             undo: reader_interactive::new_undo_stack(text),
         });
+        self.last_find_char_offset = None;
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
         self.apply_mode_to_all_tabs();
         if page_idx >= 0 {
@@ -346,6 +347,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
 
 unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u32, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
+    app.last_find_char_offset = None;
     app.refresh_reader_and_status(page_num as usize);
 }
 

@@ -249,34 +249,11 @@ impl FindBar {
         }
         let dpi = metrics.dpi;
         let w = (area.right - area.left).max(scale_dp(320, dpi));
-        let pad_x = scale_dp(12, dpi);
-        let gap = scale_dp(6, dpi);
         let h = scale_dp(28, dpi);
         let y1 = area.top + ((metrics.find_bar_h - h) / 2).max(scale_dp(4, dpi));
-
-        let badge_w = if w >= scale_dp(680, dpi) {
-            scale_dp(92, dpi)
-        } else {
-            scale_dp(72, dpi)
-        };
-        let next_w = scale_dp(52, dpi);
-        let prev_w = scale_dp(52, dpi);
-        let case_w = scale_dp(44, dpi);
-        let word_w = scale_dp(52, dpi);
-        let wrap_w = scale_dp(54, dpi);
-        let mode_w = scale_dp(42, dpi);
         let close_w = metrics.min_hit_target;
-        let fixed_w = pad_x * 2
-            + gap * 9
-            + badge_w
-            + next_w
-            + prev_w
-            + case_w
-            + word_w
-            + wrap_w
-            + mode_w * 2
-            + close_w;
-        let input_w = (w - fixed_w).clamp(scale_dp(100, dpi), scale_dp(260, dpi));
+        let [pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w] =
+            compute_row1_widths(w, dpi, close_w);
 
         let mut x = area.left + pad_x;
         unsafe {
@@ -551,4 +528,49 @@ fn read_hwnd_text(hwnd: HWND) -> String {
         GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
     }
     from_wide(&buf)
+}
+
+/// Returns `[pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w]`.
+fn compute_row1_widths(w: i32, dpi: u32, close_w: i32) -> [i32; 10] {
+    let s = |dp: i32| scale_dp(dp, dpi);
+    let (px, g, bw, nw, pw, cw, ww, rw, mw, min_in) = if w < s(620) {
+        (8, 4, 54, 40, 40, 32, 42, 42, 32, 72)
+    } else {
+        let bw = if w >= s(680) { 92 } else { 72 };
+        (12, 6, bw, 52, 52, 44, 52, 54, 42, 100)
+    };
+    let (pad_x, gap, badge_w, next_w, prev_w) = (s(px), s(g), s(bw), s(nw), s(pw));
+    let (case_w, word_w, wrap_w, mode_w) = (s(cw), s(ww), s(rw), s(mw));
+    let fixed = pad_x * 2
+        + gap * 9
+        + badge_w
+        + next_w
+        + prev_w
+        + case_w
+        + word_w
+        + wrap_w
+        + mode_w * 2
+        + close_w;
+    let input_w = (w - fixed).clamp(s(min_in), s(260));
+    [
+        pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_99_win32_find_bar_unclipped_at_480dp() {
+        for dpi in [96u32, 144u32] {
+            let close_w = scale_dp(32, dpi);
+            for dp_w in [480, 540, 619, 620, 680, 960] {
+                let w = scale_dp(dp_w, dpi);
+                let [px, g, iw, bw, nw, pw, cw, ww, rw, mw] = compute_row1_widths(w, dpi, close_w);
+                let used = px * 2 + g * 9 + iw + bw + nw + pw + cw + ww + rw + mw * 2 + close_w;
+                assert!(used <= w, "clipped at {dp_w}dp @{dpi}dpi: {used} > {w}");
+            }
+        }
+    }
 }

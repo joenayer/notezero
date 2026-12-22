@@ -116,6 +116,7 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
     }
     (app.gtk.gtk_notebook_remove_page)(app.notebook, idx as c_int);
     app.tabs.remove(idx);
+    app.last_find_char_offset = None;
     if app.tabs.is_empty() {
         app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
     } else if let Some(next_idx) = app.active_index() {

@@ -1228,10 +1228,10 @@ def check_v084_readonly_mutation_guards(errors: list[str]) -> None:
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 41: {rel} must contain {token!r}")
 
-    linux_actions = (ROOT / "src/linux/find_bar.rs").read_text(encoding="utf-8")
-    if linux_actions.count("reject_if_read_only(app, idx)") < 2:
+    linux_find_bar = (ROOT / "src/linux/find_bar.rs").read_text(encoding="utf-8")
+    if linux_find_bar.count("reject_if_read_only(app, idx)") < 2:
         errors.append(
-            "Rule 41: src/linux/actions.rs must guard both replace_next_in_active and replace_all_in_active with reject_if_read_only"
+            "Rule 41: src/linux/find_bar.rs must guard both replace_next_in_active and replace_all_in_active with reject_if_read_only"
         )
     win32_cmds = (ROOT / "src/win32/commands.rs").read_text(encoding="utf-8")
     if win32_cmds.count("reject_if_read_only(self)") < 4:
@@ -1584,16 +1584,19 @@ def check_v084_find_bar_parity_guard(errors: list[str]) -> None:
         ("src/win32/mod.rs", "pub const IDC_WHOLE_WORD: usize"),
         ("src/win32/commands.rs", "IDC_WHOLE_WORD"),
         ("src/win32/find_bar.rs", "pub chk_whole_word: HWND,"),
+        ("src/win32/find_bar.rs", "fn compute_row1_widths("),
         ("src/linux/find_bar.rs", "pub(crate) chk_case: GtkWidget,"),
         ("src/linux/find_bar.rs", "pub(crate) chk_whole_word: GtkWidget,"),
         ("src/linux/find_bar.rs", "pub(crate) chk_regex: GtkWidget,"),
         ("src/linux/find_bar.rs", "pub(crate) chk_extended: GtkWidget,"),
         ("src/linux/find_bar.rs", "find_all_mode("),
+        ("src/linux/find_bar.rs", "on_find_criteria_changed"),
         (
             "src/linux/find_bar.rs",
             "fn issue_99_linux_find_bar_mode_resolution_and_match_navigation",
         ),
         ("src/linux/reader_interactive.rs", "mode: SearchMode,"),
+        ("src/linux/reader_interactive.rs", "replace_all_mode_bounded("),
     ]
     for rel, token in required_tokens:
         p = ROOT / rel

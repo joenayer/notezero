@@ -10,8 +10,11 @@ use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::{compute_stats, encode_bytes};
+use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
 use notezero::core::reader::detect_format;
-use notezero::core::search::{replace_all_mode, replace_first_mode, SearchMode, SearchOptions};
+use notezero::core::search::{
+    replace_all_mode_bounded, replace_first_mode, SearchMode, SearchOptions,
+};
 use notezero::core::security::is_safe_link;
 use notezero::core::undo::UndoStack;
 use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
@@ -275,11 +278,11 @@ pub(crate) fn guarded_replace_all(
     replacement: &str,
     opts: SearchOptions,
     mode: SearchMode,
-) -> Result<(String, usize), &'static str> {
+) -> Result<(String, usize), String> {
     if read_only {
-        return Err(READ_ONLY_NOTICE);
+        return Err(READ_ONLY_NOTICE.to_owned());
     }
-    Ok(replace_all_mode(text, query, replacement, opts, mode))
+    replace_all_mode_bounded(text, query, replacement, opts, mode, MAX_MACRO_OUTPUT_BYTES)
 }
 
 pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
@@ -571,7 +574,7 @@ mod tests {
         );
         assert_eq!(
             guarded_replace_all(true, src, "Cannot", "MUTATED", opts, SearchMode::Normal),
-            Err(READ_ONLY_NOTICE)
+            Err(READ_ONLY_NOTICE.to_owned())
         );
 
         let Ok(Some((first_out, _))) =
