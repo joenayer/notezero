@@ -395,6 +395,16 @@ pub(crate) fn utf16_single_nl_offset_in_lf(lf_text: &str, u16_pos: usize) -> usi
     lf_text.len()
 }
 
+/// Maps a UTF-16 editor offset back to a UTF-8 byte offset in LF-normalized `lf_text`,
+/// accounting for 1-char `\r` (`RICHEDIT50W`) vs 2-char `\r\n` (`EDIT`) line breaks.
+pub(crate) fn utf16_offset_to_utf8_mode(lf_text: &str, u16_pos: usize, is_richedit: bool) -> usize {
+    if is_richedit {
+        utf16_single_nl_offset_in_lf(lf_text, u16_pos)
+    } else {
+        utf16_crlf_offset_in_lf(lf_text, u16_pos)
+    }
+}
+
 pub(crate) fn resolve_caret_byte_mode(
     lf_text: &str,
     u16_pos: usize,
@@ -405,14 +415,26 @@ pub(crate) fn resolve_caret_byte_mode(
     is_richedit: bool,
 ) -> usize {
     if !is_large_file(lf_text.len()) {
-        if is_richedit {
-            utf16_single_nl_offset_in_lf(lf_text, u16_pos)
-        } else {
-            utf16_crlf_offset_in_lf(lf_text, u16_pos)
-        }
+        utf16_offset_to_utf8_mode(lf_text, u16_pos, is_richedit)
     } else if moved {
         line_col_to_utf8_byte(lf_text, line, col)
     } else {
         prev_byte
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_97_utf16_mode_handles_richedit_vs_edit_with_surrogates() {
+        let s = "a\n😀\nb";
+        // 'a'(1) + '\n'(1 rich / 2 edit) + '😀'(2) + '\n'(1 rich / 2 edit) -> 'b' at byte 7
+        let b_byte = s.rfind('b').unwrap_or(0);
+        assert_eq!(utf16_offset_to_utf8_mode(s, 5, true), b_byte);
+        assert_eq!(utf16_offset_to_utf8_mode(s, 7, false), b_byte);
+        assert_eq!(resolve_caret_byte_mode(s, 5, 3, 1, true, 0, true), b_byte);
+        assert_eq!(resolve_caret_byte_mode(s, 7, 3, 1, true, 0, false), b_byte);
     }
 }

@@ -139,8 +139,6 @@ pub struct GtkLib {
         unsafe extern "C" fn(GtkTextBuffer, *const c_char, *const GtkTextIter, *const GtkTextIter),
     pub gtk_text_buffer_remove_tag_by_name:
         unsafe extern "C" fn(GtkTextBuffer, *const c_char, *const GtkTextIter, *const GtkTextIter),
-    pub gtk_text_buffer_remove_all_tags:
-        unsafe extern "C" fn(GtkTextBuffer, *const GtkTextIter, *const GtkTextIter),
     pub gtk_text_view_scroll_to_iter:
         unsafe extern "C" fn(GtkWidget, *mut GtkTextIter, f64, c_int, f64, f64) -> c_int,
     pub gtk_text_buffer_get_text: unsafe extern "C" fn(
@@ -387,11 +385,6 @@ impl GtkLib {
                     b"gtk_text_buffer_remove_tag_by_name\0",
                 )
                 .ok_or("gtk_text_buffer_remove_tag_by_name")?,
-                gtk_text_buffer_remove_all_tags: load_sym(
-                    handle,
-                    b"gtk_text_buffer_remove_all_tags\0",
-                )
-                .ok_or("gtk_text_buffer_remove_all_tags")?,
                 gtk_text_view_scroll_to_iter: load_sym(handle, b"gtk_text_view_scroll_to_iter\0")
                     .ok_or("gtk_text_view_scroll_to_iter")?,
                 gtk_text_buffer_get_text: load_sym(handle, b"gtk_text_buffer_get_text\0")

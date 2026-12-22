@@ -126,8 +126,16 @@ pub(crate) fn toggle_mask_secrets(app: &mut AppState) {
 pub(crate) fn update_selection_inspector(app: &mut AppState, start_u16: u32, end_u16: u32) -> bool {
     let next = if end_u16 > start_u16 && end_u16 - start_u16 <= 256 {
         let text = &app.tab().text;
-        let s = utf16_crlf_to_utf8_lf(text, start_u16 as usize);
-        let e = utf16_crlf_to_utf8_lf(text, end_u16 as usize);
+        let s = crate::win32::large_file::utf16_offset_to_utf8_mode(
+            text,
+            start_u16 as usize,
+            app.is_richedit,
+        );
+        let e = crate::win32::large_file::utf16_offset_to_utf8_mode(
+            text,
+            end_u16 as usize,
+            app.is_richedit,
+        );
         if s < e && e <= text.len() && text.is_char_boundary(s) && text.is_char_boundary(e) {
             inspect_selection(&text[s..e])
         } else {
@@ -233,17 +241,6 @@ pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
         ));
         app.invalidate();
     }
-}
-
-fn utf16_crlf_to_utf8_lf(text: &str, target_u16: usize) -> usize {
-    let mut u16_pos = 0usize;
-    for (byte_idx, ch) in text.char_indices() {
-        if u16_pos >= target_u16 {
-            return byte_idx;
-        }
-        u16_pos += if ch == '\n' { 2 } else { ch.len_utf16() };
-    }
-    text.len()
 }
 
 /// Collects lightweight backlinks to the active note for Command Palette navigation.

@@ -93,34 +93,134 @@ pub fn find_matching_bracket(text: &str, cursor_byte: usize) -> Option<(usize, u
     }
 }
 
+/// Computes a per-byte mask for a single line where `true` means active code (not inside a
+/// `"..."` string literal, a single-quoted char literal like `'('`/`'\''`/`'\u{...}'`, or a
+/// `//` line comment). Leaves Rust lifetimes (`'a`) and apostrophes (`don't`) as active code.
+fn build_line_code_mask(line: &[u8]) -> Vec<bool> {
+    let mut mask = vec![true; line.len()];
+    let mut i = 0usize;
+    while i < line.len() {
+        let b = line[i];
+        if b == b'/' && i + 1 < line.len() && line[i + 1] == b'/' {
+            for slot in &mut mask[i..] {
+                *slot = false;
+            }
+            break;
+        }
+        if b == b'"' {
+            mask[i] = false;
+            i += 1;
+            while i < line.len() {
+                mask[i] = false;
+                if line[i] == b'\\' && i + 1 < line.len() {
+                    mask[i + 1] = false;
+                    i += 2;
+                    continue;
+                }
+                if line[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'\'' {
+            if let Some(end_idx) = char_literal_end(line, i) {
+                for slot in &mut mask[i..=end_idx] {
+                    *slot = false;
+                }
+                i = end_idx + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    mask
+}
+
+/// If `line[start]` (`'`) begins a single-quoted char literal (`'x'`, `'\n'`, `'\x7f'`,
+/// `'\u{1F600}'`), returns the index of its closing `'`. Returns `None` for lifetimes (`'a`)
+/// and apostrophes (`don't`).
+fn char_literal_end(line: &[u8], start: usize) -> Option<usize> {
+    if start > 0 && (line[start - 1].is_ascii_alphanumeric() || line[start - 1] == b'_') {
+        return None;
+    }
+    let next = start + 1;
+    if next >= line.len() {
+        return None;
+    }
+    if line[next] == b'\\' {
+        // Escaped char literal: '\n', '\'', '\xHH', '\u{...}' (cap scan to 12 bytes)
+        let mut j = next + 2;
+        let cap = (start + 14).min(line.len());
+        while j < cap {
+            if line[j] == b'\'' {
+                return Some(j);
+            }
+            j += 1;
+        }
+        return None;
+    }
+    // Single UTF-8 scalar char followed immediately by '\''
+    let first = line[next];
+    let char_len = if first < 0x80 {
+        1
+    } else if (first & 0xE0) == 0xC0 {
+        2
+    } else if (first & 0xF0) == 0xE0 {
+        3
+    } else if (first & 0xF8) == 0xF0 {
+        4
+    } else {
+        return None;
+    };
+    let close = next + char_len;
+    if close < line.len() && line[close] == b'\'' {
+        Some(close)
+    } else {
+        None
+    }
+}
+
+fn line_bounds(bytes: &[u8], idx: usize) -> (usize, usize) {
+    let mut s = idx;
+    while s > 0 && bytes[s - 1] != b'\n' {
+        s -= 1;
+    }
+    let mut e = idx;
+    while e < bytes.len() && bytes[e] != b'\n' {
+        e += 1;
+    }
+    (s, e)
+}
+
 fn scan_forward(bytes: &[u8], anchor: usize, open: u8, close: u8) -> Option<usize> {
     let end = (anchor + 1)
         .saturating_add(MAX_BRACKET_SCAN_BYTES)
         .min(bytes.len());
     let mut depth: usize = 1;
-    let mut quote: u8 = 0;
     let mut i = anchor + 1;
+    let mut cur_line_start = usize::MAX;
+    let mut cur_line_end = 0usize;
+    let mut cur_mask: Vec<bool> = Vec::new();
     while i < end {
         let b = bytes[i];
-        if b == b'\n' {
-            quote = 0;
+        if b != open && b != close {
             i += 1;
             continue;
         }
-        if quote != 0 {
-            if b == b'\\' && i + 1 < end && bytes[i + 1] != b'\n' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
+        if i < cur_line_start || i >= cur_line_end {
+            let (s, e) = line_bounds(bytes, i);
+            cur_line_start = s;
+            cur_line_end = e;
+            cur_mask = build_line_code_mask(&bytes[s..e]);
+        }
+        if !cur_mask.get(i - cur_line_start).copied().unwrap_or(true) {
             i += 1;
             continue;
         }
-        if b == b'"' || b == b'\'' {
-            quote = b;
-        } else if b == open {
+        if b == open {
             depth += 1;
         } else if b == close {
             depth -= 1;
@@ -133,50 +233,26 @@ fn scan_forward(bytes: &[u8], anchor: usize, open: u8, close: u8) -> Option<usiz
     None
 }
 
-/// Checks whether byte index `idx` on its line is inside a `"..."` or `'...'` string literal.
-fn is_quoted_on_line(bytes: &[u8], line_start: usize, idx: usize) -> bool {
-    let mut quote: u8 = 0;
-    let mut i = line_start;
-    while i < idx {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == b'\\' && i + 1 < idx {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                quote = 0;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = b;
-        }
-        i += 1;
-    }
-    quote != 0
-}
-
 fn scan_backward(bytes: &[u8], anchor: usize, close: u8, open: u8) -> Option<usize> {
     let limit = anchor.saturating_sub(MAX_BRACKET_SCAN_BYTES);
     let mut depth: usize = 1;
     let mut i = anchor;
-    // Track current line start lazily only when encountering candidate brackets.
-    let mut cached_line_end = usize::MAX;
-    let mut cached_line_start = 0usize;
+    let mut cur_line_start = usize::MAX;
+    let mut cur_line_end = 0usize;
+    let mut cur_mask: Vec<bool> = Vec::new();
     while i > limit {
         i -= 1;
         let b = bytes[i];
         if b != open && b != close {
             continue;
         }
-        if i < cached_line_start || i >= cached_line_end {
-            cached_line_end = i + 1;
-            let mut s = i;
-            while s > 0 && bytes[s - 1] != b'\n' {
-                s -= 1;
-            }
-            cached_line_start = s;
+        if i < cur_line_start || i >= cur_line_end {
+            let (s, e) = line_bounds(bytes, i);
+            cur_line_start = s;
+            cur_line_end = e;
+            cur_mask = build_line_code_mask(&bytes[s..e]);
         }
-        if is_quoted_on_line(bytes, cached_line_start, i) {
+        if !cur_mask.get(i - cur_line_start).copied().unwrap_or(true) {
             continue;
         }
         if b == close {
@@ -255,5 +331,37 @@ mod tests {
         let b_idx = s.rfind('b').unwrap_or(0);
         assert_eq!(utf8_lf_to_utf16_single_nl(s, b_idx), 5);
         assert_eq!(utf8_byte_to_char_offset(s, b_idx), 4);
+    }
+
+    #[test]
+    fn issue_97_bracket_matching_lifetimes_comments_escapes_and_crlf_indent() {
+        // Rust lifetimes must not trigger quote skipping
+        let rust_sig = "fn f<'a>(x: &'a str) -> &'a str { x }";
+        let lp = rust_sig.find('(').unwrap_or(0);
+        let rp = rust_sig.find(')').unwrap_or(0);
+        assert_eq!(find_matching_bracket(rust_sig, lp), Some((lp, rp)));
+        assert_eq!(find_matching_bracket(rust_sig, rp + 1), Some((rp, lp)));
+
+        // Apostrophes & brackets inside // comments are ignored
+        let with_comment =
+            "fn g() {\n    // don't call (foo)\n    let c = '(';\n    let s = \"\\\\\\\"\";\n}";
+        let lb = with_comment.find('{').unwrap_or(0);
+        let rb = with_comment.rfind('}').unwrap_or(0);
+        assert_eq!(find_matching_bracket(with_comment, lb), Some((lb, rb)));
+        assert_eq!(find_matching_bracket(with_comment, rb), Some((rb, lb)));
+
+        // CRLF auto-indent preserves leading spaces and indents after '{'
+        assert_eq!(compute_auto_indent("  if ok {\r", 10, false, 4), "      ");
+
+        // Single-line minified JSON backward scan stays linear and accurate
+        let mut mini = String::from("[");
+        for _ in 0..2000 {
+            mini.push_str("{\"k\":1},");
+        }
+        mini.push(']');
+        assert_eq!(
+            find_matching_bracket(&mini, mini.len() - 1),
+            Some((mini.len() - 1, 0))
+        );
     }
 }

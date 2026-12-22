@@ -101,6 +101,7 @@ impl LinuxApp {
                 &text,
                 self.theme,
             );
+            source_highlight::update_bracket_match(&self.gtk, src_buf, self.theme);
         }
     }
 

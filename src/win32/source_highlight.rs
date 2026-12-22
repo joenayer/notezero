@@ -1,10 +1,9 @@
 //! Win32 live source syntax highlighting, bracket matching, and auto-indent via `RICHEDIT50W`
 //! (`Msftedit.dll`, built into Windows XP SP1–Windows 11) with graceful fallback to `"EDIT"` (#97 Slice 2).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 use windows_sys::Win32::UI::Controls::{
@@ -12,9 +11,10 @@ use windows_sys::Win32::UI::Controls::{
     EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, GetParent, SendMessageW, SetWindowLongPtrW, ES_AUTOHSCROLL,
-    ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_WNDPROC, HMENU, WM_APP, WM_CHAR, WM_PASTE,
-    WM_SETFONT, WM_SETREDRAW, WM_USER, WNDPROC, WS_CHILD, WS_HSCROLL, WS_VSCROLL,
+    CallWindowProcW, CreateWindowExW, GetParent, GetPropW, RemovePropW, SendMessageW, SetPropW,
+    SetWindowLongPtrW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_WNDPROC,
+    HMENU, WM_APP, WM_CHAR, WM_NCDESTROY, WM_PASTE, WM_SETFONT, WM_SETREDRAW, WM_USER, WNDPROC,
+    WS_CHILD, WS_HSCROLL, WS_VSCROLL,
 };
 
 use notezero::core::code_assist::{
@@ -117,8 +117,9 @@ pub(crate) struct Utf16HighlightSpan {
 }
 
 static RICHEDIT_LOADED: OnceLock<bool> = OnceLock::new();
-static ORIG_EDITOR_PROC: AtomicUsize = AtomicUsize::new(0);
-static SUBCLASS_IS_RICHEDIT: AtomicUsize = AtomicUsize::new(0);
+// UTF-16 null-terminated property keys: "NZOrig" and "NZRich"
+const PROP_ORIG_PROC: [u16; 7] = [78, 90, 79, 114, 105, 103, 0];
+const PROP_IS_RICH: [u16; 7] = [78, 90, 82, 105, 99, 104, 0];
 
 /// Loads `Msftedit.dll` once per process so `RICHEDIT50W` is registered.
 pub(crate) fn ensure_richedit_loaded() -> bool {
@@ -127,6 +128,25 @@ pub(crate) fn ensure_richedit_loaded() -> bool {
         let h = unsafe { LoadLibraryW(dll.as_ptr()) };
         !h.is_null()
     })
+}
+
+unsafe fn create_editor_hwnd(class: &str, style: u32, parent: HWND, hinst: HINSTANCE) -> HWND {
+    let cls = to_wide(class);
+    let empty = to_wide("");
+    CreateWindowExW(
+        0,
+        cls.as_ptr(),
+        empty.as_ptr(),
+        style,
+        0,
+        0,
+        100,
+        100,
+        parent,
+        crate::win32::IDC_EDITOR as HMENU,
+        hinst,
+        std::ptr::null(),
+    )
 }
 
 /// Creates the Win32 `RICHEDIT50W` editor child window (with graceful fallback to `"EDIT"`),
@@ -146,45 +166,15 @@ pub(crate) fn create_win32_editor(
         } else {
             WS_HSCROLL | ES_AUTOHSCROLL as u32
         };
-    let use_rich = ensure_richedit_loaded();
-    let empty = to_wide("");
     let (hwnd, is_rich) = unsafe {
-        let mut h = if use_rich {
-            let cls = to_wide("RICHEDIT50W");
-            CreateWindowExW(
-                0,
-                cls.as_ptr(),
-                empty.as_ptr(),
-                style,
-                0,
-                0,
-                100,
-                100,
-                parent,
-                crate::win32::IDC_EDITOR as HMENU,
-                hinst,
-                std::ptr::null(),
-            )
+        let mut h = if ensure_richedit_loaded() {
+            create_editor_hwnd("RICHEDIT50W", style, parent, hinst)
         } else {
             std::ptr::null_mut()
         };
         let rich = !h.is_null();
         if h.is_null() {
-            let cls = to_wide("EDIT");
-            h = CreateWindowExW(
-                0,
-                cls.as_ptr(),
-                empty.as_ptr(),
-                style,
-                0,
-                0,
-                100,
-                100,
-                parent,
-                crate::win32::IDC_EDITOR as HMENU,
-                hinst,
-                std::ptr::null(),
-            );
+            h = create_editor_hwnd("EDIT", style, parent, hinst);
         }
         if rich {
             configure_richedit(h, palette);
@@ -276,20 +266,24 @@ pub(crate) unsafe fn editor_pos_from_char_y(
     }
 }
 
-/// Installs the lightweight editor subclass for auto-indent on Enter and plain-text paste.
+/// Installs the per-HWND editor subclass for auto-indent on Enter and plain-text paste.
 pub(crate) fn install_editor_subclass(hwnd: HWND, is_richedit: bool) {
     if hwnd.is_null() {
         return;
     }
-    SUBCLASS_IS_RICHEDIT.store(usize::from(is_richedit), Ordering::Relaxed);
+    let self_proc = editor_subclass_proc as *const () as usize;
     unsafe {
-        let prev = SetWindowLongPtrW(
+        if !GetPropW(hwnd, PROP_ORIG_PROC.as_ptr()).is_null() {
+            return;
+        }
+        SetPropW(
             hwnd,
-            GWLP_WNDPROC,
-            editor_subclass_proc as *const () as usize as isize,
+            PROP_IS_RICH.as_ptr(),
+            usize::from(is_richedit) as HANDLE,
         );
-        if prev != 0 {
-            ORIG_EDITOR_PROC.store(prev as usize, Ordering::Relaxed);
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, self_proc as isize) as usize;
+        if prev != 0 && prev != self_proc {
+            SetPropW(hwnd, PROP_ORIG_PROC.as_ptr(), prev as HANDLE);
         }
     }
 }
@@ -300,7 +294,8 @@ unsafe extern "system" fn editor_subclass_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_PASTE && SUBCLASS_IS_RICHEDIT.load(Ordering::Relaxed) != 0 {
+    let is_rich = !GetPropW(hwnd, PROP_IS_RICH.as_ptr()).is_null();
+    if msg == WM_PASTE && is_rich {
         SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
         return 0;
     }
@@ -310,7 +305,11 @@ unsafe extern "system" fn editor_subclass_proc(
             return 0;
         }
     }
-    let orig = ORIG_EDITOR_PROC.load(Ordering::Relaxed);
+    let orig = GetPropW(hwnd, PROP_ORIG_PROC.as_ptr()) as usize;
+    if msg == WM_NCDESTROY {
+        RemovePropW(hwnd, PROP_ORIG_PROC.as_ptr());
+        RemovePropW(hwnd, PROP_IS_RICH.as_ptr());
+    }
     if orig != 0 {
         let f: WNDPROC = Some(std::mem::transmute::<
             usize,
@@ -435,6 +434,11 @@ unsafe fn set_range_color(editor: HWND, start: i32, end: i32, mask: u32, fg: u32
     );
 }
 
+unsafe fn paint_bracket_pair(editor: HWND, (a, b): (i32, i32), bg: u32) {
+    set_range_color(editor, a, a + 1, CFM_BACKCOLOR, 0, bg);
+    set_range_color(editor, b, b + 1, CFM_BACKCOLOR, 0, bg);
+}
+
 /// Applies live syntax highlighting + active bracket highlight to `RICHEDIT50W`.
 pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     if !app.is_richedit || app.editor.is_null() {
@@ -448,9 +452,14 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
                 utf8_lf_to_utf16_single_nl(&app.tab().text, b) as i32,
             )
         });
-    if spans.is_empty() && app.bracket_pair_u16.is_none() && new_brackets.is_none() {
+    if spans.is_empty()
+        && !app.syntax_applied
+        && app.bracket_pair_u16.is_none()
+        && new_brackets.is_none()
+    {
         return;
     }
+    let has_spans = !spans.is_empty();
 
     let editor = app.editor;
     let palette = app.palette;
@@ -474,23 +483,8 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
                 set_range_color(editor, sp.start_u16, sp.end_u16, CFM_COLOR, fg, 0);
             }
         }
-        if let Some((a, b)) = new_brackets {
-            set_range_color(
-                editor,
-                a,
-                a + 1,
-                CFM_BACKCOLOR,
-                0,
-                palette.find_highlight_bg,
-            );
-            set_range_color(
-                editor,
-                b,
-                b + 1,
-                CFM_BACKCOLOR,
-                0,
-                palette.find_highlight_bg,
-            );
+        if let Some(pair) = new_brackets {
+            paint_bracket_pair(editor, pair, palette.find_highlight_bg);
         }
 
         SendMessageW(editor, EM_SETSEL, sel_s as WPARAM, sel_e as LPARAM);
@@ -502,6 +496,7 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         SendMessageW(editor, WM_SETREDRAW, 1, 0);
         InvalidateRect(editor, std::ptr::null(), 0);
     }
+    app.syntax_applied = has_spans;
     app.bracket_pair_u16 = new_brackets;
     app.suppress_change = false;
 }
@@ -536,27 +531,11 @@ pub(crate) fn update_win32_bracket_highlight(app: &mut AppState) {
         );
         let modified = SendMessageW(editor, EM_GETMODIFY, 0, 0);
         SendMessageW(editor, WM_SETREDRAW, 0, 0);
-        if let Some((a, b)) = old {
-            set_range_color(editor, a, a + 1, CFM_BACKCOLOR, 0, palette.window_bg);
-            set_range_color(editor, b, b + 1, CFM_BACKCOLOR, 0, palette.window_bg);
+        if let Some(pair) = old {
+            paint_bracket_pair(editor, pair, palette.window_bg);
         }
-        if let Some((a, b)) = new_brackets {
-            set_range_color(
-                editor,
-                a,
-                a + 1,
-                CFM_BACKCOLOR,
-                0,
-                palette.find_highlight_bg,
-            );
-            set_range_color(
-                editor,
-                b,
-                b + 1,
-                CFM_BACKCOLOR,
-                0,
-                palette.find_highlight_bg,
-            );
+        if let Some(pair) = new_brackets {
+            paint_bracket_pair(editor, pair, palette.find_highlight_bg);
         }
         SendMessageW(editor, EM_SETSEL, sel_s as WPARAM, sel_e as LPARAM);
         SendMessageW(editor, EM_SETMODIFY, modified as WPARAM, 0);
@@ -589,5 +568,7 @@ mod tests {
             assert_eq!((k.start_u16, k.end_u16), (6, 9));
         }
         assert!(collect_utf16_spans(Some("plain.txt"), src).is_empty());
+        let huge = "let a = 1;\n".repeat((MAX_LIVE_SYNTAX_BYTES / 11) + 10);
+        assert!(collect_utf16_spans(Some("huge.rs"), &huge).is_empty());
     }
 }

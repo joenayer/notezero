@@ -27,9 +27,7 @@ use crate::win32::bookmarks_ui::{
     jump_bookmark, toggle_bookmark_current_line,
 };
 use crate::win32::commands_file::{copy_text_to_clipboard, read_text_from_clipboard};
-pub(crate) use crate::win32::commands_file::{
-    read_edit_text_lf, utf16_offset_to_utf8_lf, utf8_lf_to_utf16_crlf,
-};
+pub(crate) use crate::win32::commands_file::{read_edit_text_lf, utf8_lf_to_utf16_crlf};
 use crate::win32::compare_ui::{
     exit_compare_or_clone, jump_diff_hunk, start_clone_other_view, start_compare_tabs,
 };
