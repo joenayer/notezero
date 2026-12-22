@@ -133,15 +133,25 @@ pub(crate) unsafe fn remove_md_tags(gtk: &GtkLib, buf: GtkTextBuffer) {
     if table.is_null() {
         return;
     }
-    let mut start = GtkTextIter::zeroed();
-    let mut end = GtkTextIter::zeroed();
+    let (mut start, mut end) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut start, 0);
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, -1);
+    let rm = |name: &str| {
+        let cname = cstr(name);
+        if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+            (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
+        }
+    };
+    for name in ["md_bold", "md_italic", "md_mark_hidden"] {
+        rm(name);
+    }
     for th in [ThemeMode::Dark, ThemeMode::Paper, ThemeMode::Light] {
         for kind in ALL_MD_KINDS {
-            let cname = cstr(md_tag_name(kind, th));
-            if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
-                (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
+            if !matches!(
+                kind,
+                MdLiveKind::Bold | MdLiveKind::Italic | MdLiveKind::HiddenMarker
+            ) {
+                rm(md_tag_name(kind, th));
             }
         }
     }
@@ -190,23 +200,14 @@ unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
             );
         }
     }
-    if missing("md_bold") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("md_bold").as_ptr(),
-            cstr("weight").as_ptr(),
-            PANGO_WEIGHT_BOLD,
-            null,
-        );
-    }
-    if missing("md_italic") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("md_italic").as_ptr(),
-            cstr("style").as_ptr(),
-            PANGO_STYLE_ITALIC,
-            null,
-        );
+    for (name, prop, val) in [
+        ("md_bold", cstr("weight"), PANGO_WEIGHT_BOLD),
+        ("md_italic", cstr("style"), PANGO_STYLE_ITALIC),
+        ("md_mark_hidden", cstr("invisible"), 1 as c_int),
+    ] {
+        if missing(name) {
+            (gtk.gtk_text_buffer_create_tag)(buf, cstr(name).as_ptr(), prop.as_ptr(), val, null);
+        }
     }
     for kind in [MdLiveKind::Strike, MdLiveKind::TaskDone] {
         let name = md_tag_name(kind, theme);
@@ -222,17 +223,22 @@ unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
             );
         }
     }
-    let code_name = md_tag_name(MdLiveKind::InlineCode, theme);
-    if missing(code_name) {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr(code_name).as_ptr(),
-            cstr("foreground").as_ptr(),
-            tip.as_ptr(),
-            cstr("background").as_ptr(),
-            code_bg.as_ptr(),
-            null,
-        );
+    for (kind, fg) in [
+        (MdLiveKind::InlineCode, &tip),
+        (MdLiveKind::CodeFence, &note),
+    ] {
+        let name = md_tag_name(kind, theme);
+        if missing(name) {
+            (gtk.gtk_text_buffer_create_tag)(
+                buf,
+                cstr(name).as_ptr(),
+                cstr("foreground").as_ptr(),
+                fg.as_ptr(),
+                cstr("background").as_ptr(),
+                code_bg.as_ptr(),
+                null,
+            );
+        }
     }
     let link_name = md_tag_name(MdLiveKind::LinkText, theme);
     if missing(link_name) {
@@ -258,18 +264,6 @@ unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
             null,
         );
     }
-    let fence_name = md_tag_name(MdLiveKind::CodeFence, theme);
-    if missing(fence_name) {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr(fence_name).as_ptr(),
-            cstr("foreground").as_ptr(),
-            note.as_ptr(),
-            cstr("background").as_ptr(),
-            code_bg.as_ptr(),
-            null,
-        );
-    }
     let mark_name = md_tag_name(MdLiveKind::Marker, theme);
     if missing(mark_name) {
         (gtk.gtk_text_buffer_create_tag)(
@@ -280,32 +274,60 @@ unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
             null,
         );
     }
-    if missing("md_mark_hidden") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("md_mark_hidden").as_ptr(),
-            cstr("invisible").as_ptr(),
-            1 as c_int,
-            null,
-        );
-    }
 }
 
-unsafe fn read_gtk_focus_bytes(gtk: &GtkLib, buf: GtkTextBuffer, text: &str) -> (usize, usize) {
+type FocusEntry = (usize, usize, usize, usize, bool);
+
+std::thread_local! {
+    // Per-buffer cache: (buf_ptr, char_count, active_start_char, active_end_char, is_single_line)
+    static GTK_MD_FOCUS_CACHE: std::cell::RefCell<Vec<FocusEntry>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe fn read_gtk_focus_chars(gtk: &GtkLib, buf: GtkTextBuffer) -> (usize, usize) {
     let mut s_it = GtkTextIter::zeroed();
     let mut e_it = GtkTextIter::zeroed();
     if (gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0 {
         let sc = (gtk.gtk_text_iter_get_offset)(&s_it).max(0) as usize;
         let ec = (gtk.gtk_text_iter_get_offset)(&e_it).max(0) as usize;
-        (gtk_char_to_byte(text, sc), gtk_char_to_byte(text, ec))
+        (sc.min(ec), sc.max(ec))
     } else {
         let mark = (gtk.gtk_text_buffer_get_insert)(buf);
         let mut cur_it = GtkTextIter::zeroed();
         (gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
         let c = (gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
-        let b = gtk_char_to_byte(text, c);
-        (b, b)
+        (c, c)
     }
+}
+
+fn update_gtk_focus_cache(buf: GtkTextBuffer, text: &str, focus_bytes: (usize, usize)) {
+    let (a, b) =
+        notezero::core::md_live::active_lines_byte_range(text, focus_bytes.0, focus_bytes.1);
+    let sc = text[..a].chars().count();
+    let ec = sc + text[a..b].chars().count();
+    let single = !text[a..b].contains('\n');
+    let total = text.chars().count();
+    let key = buf as usize;
+    GTK_MD_FOCUS_CACHE.with(|c| {
+        let mut v = c.borrow_mut();
+        if let Some(slot) = v.iter_mut().find(|e| e.0 == key) {
+            *slot = (key, total, sc, ec, single);
+        } else {
+            if v.len() >= 64 {
+                v.remove(0);
+            }
+            v.push((key, total, sc, ec, single));
+        }
+    });
+}
+
+fn gtk_focus_unchanged(buf: GtkTextBuffer, char_count: usize, sc: usize, ec: usize) -> bool {
+    let key = buf as usize;
+    GTK_MD_FOCUS_CACHE.with(|c| {
+        c.borrow().iter().any(|&(k, len, a, b, single)| {
+            k == key && len == char_count && single && sc >= a && ec <= b
+        })
+    })
 }
 
 /// Applies Typora-style live Markdown tags (with focus-aware syntax hiding) to `buf`.
@@ -317,7 +339,9 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
     theme: ThemeMode,
 ) -> bool {
     remove_md_tags(gtk, buf);
-    let focus = read_gtk_focus_bytes(gtk, buf, text);
+    let (sc, ec) = read_gtk_focus_chars(gtk, buf);
+    let focus = (gtk_char_to_byte(text, sc), gtk_char_to_byte(text, ec));
+    update_gtk_focus_cache(buf, text, focus);
     let spans = collect_gtk_md_spans(path, text, Some(focus));
     if spans.is_empty() {
         return false;
@@ -365,6 +389,10 @@ pub(crate) unsafe fn refresh_gtk_md_focus(
     }
     let char_count = (gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
     if char_count == 0 || char_count > MAX_LIVE_MD_BYTES {
+        return;
+    }
+    let (sc, ec) = read_gtk_focus_chars(gtk, buf);
+    if gtk_focus_unchanged(buf, char_count, sc, ec) {
         return;
     }
     let text = gtk.read_buffer(buf);

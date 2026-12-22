@@ -2,7 +2,9 @@
 //! continuation (#98 Slice 1). Zero hardcoded colors — every color derives from `Palette`.
 
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL};
+use windows_sys::Win32::UI::Controls::{
+    EM_GETMODIFY, EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB,
 };
@@ -83,7 +85,7 @@ pub(crate) fn utf16_single_nl_to_utf8(s: &str, target_u16: usize) -> usize {
     i
 }
 
-/// Converts an `EM_GETSEL` UTF-16 selection `(sel_s, sel_e)` to a UTF-8 byte range.
+/// Converts an `EM_GETSEL` UTF-16 selection `(sel_s, sel_e)` to an ordered UTF-8 byte range.
 pub(crate) fn win32_sel_to_focus_range(text: &str, sel_s: u32, sel_e: u32) -> (usize, usize) {
     let a = utf16_single_nl_to_utf8(text, sel_s as usize);
     let b = if sel_s == sel_e {
@@ -91,17 +93,20 @@ pub(crate) fn win32_sel_to_focus_range(text: &str, sel_s: u32, sel_e: u32) -> (u
     } else {
         utf16_single_nl_to_utf8(text, sel_e as usize)
     };
-    (a, b)
+    (a.min(b), a.max(b))
 }
 
 /// Returns `true` when the Win32 editor caret/selection moved to a different line range than
 /// `app.md_live_focus`, meaning concealed Markdown markers should be refreshed.
-pub(crate) fn should_refresh_win32_md_focus(app: &AppState) -> bool {
+pub(crate) fn should_refresh_win32_md_focus(app: &mut AppState) -> bool {
     let Some(prev) = app.md_live_focus else {
         return false;
     };
     if app.editor.is_null() || !is_markdown_path(app.tab().path.as_deref()) {
         return false;
+    }
+    if unsafe { SendMessageW(app.editor, EM_GETMODIFY, 0, 0) } != 0 {
+        app.sync_from_editor();
     }
     let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
     unsafe {

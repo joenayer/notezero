@@ -1744,14 +1744,16 @@ def check_v084_md_syntax_hiding_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 62: {rel} must contain {token!r}")
-    # Prevent GTK hidden-char data loss: every gtk_text_buffer_get_text call must pass 1 (TRUE).
+    # Prevent GTK hidden-char data loss: every gtk_text_buffer_get_text call must pass literal 1 (TRUE).
     for path in sorted((ROOT / "src" / "linux").rglob("*.rs")):
-        txt = path.read_text(encoding="utf-8")
-        if re.search(r"gtk_text_buffer_get_text\)\s*\([^;]*,\s*0\s*\)", txt):
-            errors.append(
-                f"Rule 62: {path.relative_to(ROOT).as_posix()} calls gtk_text_buffer_get_text(..., 0) "
-                "which drops invisible Markdown syntax markers"
-            )
+        cleaned = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+        for m in re.finditer(r"gtk_text_buffer_get_text\)\s*\(([^;)]*)\)", cleaned):
+            args = [a.strip() for a in m.group(1).split(",")]
+            if len(args) != 4 or args[3] != "1":
+                errors.append(
+                    f"Rule 62: {path.relative_to(ROOT).as_posix()} calls gtk_text_buffer_get_text "
+                    "without literal 1 (include_hidden_chars=TRUE)"
+                )
 
 
 if __name__ == "__main__":

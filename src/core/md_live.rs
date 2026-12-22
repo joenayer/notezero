@@ -1,5 +1,5 @@
 //! Pure-Rust Typora-style live inline Markdown styling spans and smart Enter list/task/quote
-//! continuation (#98 Slice 1). Zero `unsafe` code, zero external crates, O(N) bounded scans.
+//! continuation (#98 Slice 1 & Slice 4). Zero `unsafe` code, zero external crates, O(N) bounded scans.
 
 use crate::core::code_assist::clamp_char_boundary;
 
@@ -205,6 +205,7 @@ fn scan_line_spans(line: &str, base: usize, conceal: MdLiveKind, out: &mut Vec<M
             _ => MdLiveKind::Heading4,
         };
         push_span(out, marker_end, base + line.len(), kind);
+        scan_inline_spans(&rest[hashes + 1..], marker_end, conceal, out);
         return;
     }
 
@@ -243,9 +244,8 @@ fn scan_line_spans(line: &str, base: usize, conceal: MdLiveKind, out: &mut Vec<M
                     base + line.len(),
                     MdLiveKind::TaskDone,
                 );
-            } else {
-                scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, conceal, out);
             }
+            scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, conceal, out);
         }
         return;
     }

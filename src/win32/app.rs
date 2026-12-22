@@ -277,6 +277,8 @@ impl AppState {
             crate::win32::source_highlight::update_win32_bracket_highlight(self);
             crate::win32::focus_ui::center_editor_typewriter(self);
             crate::win32::focus_ui::update_focus_overlays(self);
+        } else if self.md_live_focus.is_some() {
+            crate::win32::source_highlight::update_win32_bracket_highlight(self);
         }
         changed || hint_changed
     }

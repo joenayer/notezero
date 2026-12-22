@@ -16,14 +16,20 @@ fn active_lines_byte_range_handles_single_line_multiline_selection_crlf_and_boun
     assert_eq!(active_lines_byte_range(doc, bold_pos, 2), (0, 23));
     // Full-document selection (Ctrl+A)
     assert_eq!(active_lines_byte_range(doc, 0, doc.len()), (0, doc.len()));
-    // Out-of-bounds clamp + multi-byte UTF-8 boundary safety
+    // Out-of-bounds clamp + true mid-char multi-byte UTF-8 boundary safety ('é' at 5..7, '😀' at 10..14)
     let utf8 = "# Café\n**😀**";
-    assert_eq!(active_lines_byte_range(utf8, 4, 4), (0, 7));
+    assert_eq!(active_lines_byte_range(utf8, 6, 6), (0, 7));
+    assert_eq!(active_lines_byte_range(utf8, 12, 12), (8, utf8.len()));
     assert_eq!(active_lines_byte_range(utf8, 999, 999), (8, utf8.len()));
-    // CRLF line endings
+    // Caret on '\r', '\n', and trailing '\n' at EOF
     let crlf = "# A\r\n**B**\r\n";
     let b_pos = crlf.find('B').unwrap_or(0);
     assert_eq!(active_lines_byte_range(crlf, b_pos, b_pos), (5, 11));
+    assert_eq!(active_lines_byte_range(crlf, 3, 3), (0, 4));
+    assert_eq!(
+        active_lines_byte_range(crlf, crlf.len(), crlf.len()),
+        (12, 12)
+    );
 }
 
 #[test]
@@ -79,11 +85,11 @@ fn focused_live_spans_reveal_all_markers_on_multiline_selection() {
 
 #[test]
 fn focused_live_spans_never_hide_structural_list_quote_or_hr_markers() {
-    let doc = "Focus line\n---\n> **quoted**\n- [ ] *task*\n1. `item`\n";
+    let doc = "Focus line\n---\n> > **quoted**\n- [ ] *task*\n- [x] **done** and `code`\n- *item*\n1. `item`\n";
     // Caret on line 1 ("Focus line") -> all subsequent lines are inactive
     let spans = collect_markdown_live_spans_focused(doc, Some((0, 0)));
 
-    for structural in ["---", "> ", "- [ ] ", "1. "] {
+    for structural in ["---", "> > ", "- [ ] ", "- [x] ", "- ", "1. "] {
         let sp = spans.iter().find(|s| &doc[s.start..s.end] == structural);
         assert_eq!(
             sp.map(|s| s.kind),
@@ -91,13 +97,18 @@ fn focused_live_spans_never_hide_structural_list_quote_or_hr_markers() {
             "structural marker {structural:?} must stay visible"
         );
     }
-    // Inline markers INSIDE inactive quote/list/ordered items ARE still hidden!
+    // Completed task line still gets TaskDone styling AND hides its inline markers!
+    assert!(spans.iter().any(|s| s.kind == MdLiveKind::TaskDone));
+    // Inline markers INSIDE inactive quote/task/done-task/list/ordered items ARE still hidden!
     let hidden: Vec<&str> = spans
         .iter()
         .filter(|s| s.kind == MdLiveKind::HiddenMarker)
         .map(|s| &doc[s.start..s.end])
         .collect();
-    assert_eq!(hidden, vec!["**", "**", "*", "*", "`", "`"]);
+    assert_eq!(
+        hidden,
+        vec!["**", "**", "*", "*", "**", "**", "`", "`", "*", "*", "`", "`"]
+    );
 }
 
 #[test]
@@ -123,9 +134,19 @@ fn focused_live_spans_hide_link_and_image_syntax_outside_active_line() {
 
 #[test]
 fn focused_live_spans_ignore_fences_respect_size_cap_and_preserve_unfocused_compat() {
-    let fenced = "Cursor\n```md\n# NotHeading\n**NotBold**\n```\n";
+    let fenced = "Cursor\n```md\n# NotHeading\n**NotBold**\n```\n~~~rs\n## NotH2\n~~~\n";
     let spans = collect_markdown_live_spans_focused(fenced, Some((0, 0)));
     assert!(spans.iter().all(|s| s.kind == MdLiveKind::CodeFence));
+
+    // ATX headings ##..###### and inline bold inside headings conceal on inactive lines
+    let heads = "Cursor\n## Sub **bold**\n###### Deep\n";
+    let h_spans = collect_markdown_live_spans_focused(heads, Some((0, 0)));
+    let h_hidden: Vec<&str> = h_spans
+        .iter()
+        .filter(|s| s.kind == MdLiveKind::HiddenMarker)
+        .map(|s| &heads[s.start..s.end])
+        .collect();
+    assert_eq!(h_hidden, vec!["## ", "**", "**", "###### "]);
 
     let huge = "# H\n".repeat((MAX_LIVE_MD_BYTES / 4) + 10);
     assert!(collect_markdown_live_spans_focused(&huge, Some((0, 0))).is_empty());
