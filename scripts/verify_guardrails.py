@@ -748,6 +748,7 @@ def main() -> int:
     check_v084_regex_dollar_escape_guard(errors)
     check_v084_regex_lazy_boundary_flags_guard(errors)
     check_v084_find_bar_parity_guard(errors)
+    check_v084_line_numbers_and_live_syntax_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -757,7 +758,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (56/56): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (57/57): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1602,6 +1603,26 @@ def check_v084_find_bar_parity_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 56: {rel} must contain {token!r}")
+
+
+def check_v084_line_numbers_and_live_syntax_guard(errors: list[str]) -> None:
+    """Rule 57: Lock always-on line numbers (Win32) & live source syntax highlighting (Linux GTK 3) (#97)."""
+    required_tokens = [
+        ("src/core/settings.rs", "pub show_line_numbers: bool,"),
+        ("src/core/settings.rs", "show_line_numbers: true,"),
+        ("src/core/syntax.rs", "pub fn detect_lang_from_path("),
+        ("src/win32/mod.rs", "pub const IDM_VIEW_LINE_NUMBERS: usize"),
+        ("src/win32/menu.rs", "IDM_VIEW_LINE_NUMBERS"),
+        ("src/win32/commands.rs", "IDM_VIEW_LINE_NUMBERS =>"),
+        ("src/win32/bookmarks_ui.rs", "pub(crate) fn compute_gutter_width("),
+        ("src/linux/source_highlight.rs", "pub(crate) unsafe fn apply_live_syntax("),
+        ("src/linux/source_highlight.rs", "MAX_LIVE_SYNTAX_BYTES"),
+        ("src/linux/mod.rs", "source_highlight::apply_live_syntax("),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 57: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

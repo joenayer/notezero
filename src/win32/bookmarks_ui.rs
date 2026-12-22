@@ -19,13 +19,34 @@ use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::to_wide;
 
-/// Width in device pixels of the left Bookmark + Line-Number gutter when active.
-pub(crate) fn bookmark_gutter_width(app: &AppState) -> i32 {
-    if app.tab().bookmarks.is_empty() {
-        0
-    } else {
-        scale_dp(48, app.dpi)
+/// Computes DPI-scaled gutter width for always-on line numbers and bookmarks (#97).
+pub(crate) fn compute_gutter_width(
+    show_line_numbers: bool,
+    has_bookmarks: bool,
+    total_lines: usize,
+    dpi: u32,
+) -> i32 {
+    if !show_line_numbers && !has_bookmarks {
+        return 0;
     }
+    let dp = if total_lines >= 100_000 {
+        66
+    } else if total_lines >= 10_000 {
+        58
+    } else {
+        48
+    };
+    scale_dp(dp, dpi)
+}
+
+/// Width in device pixels of the left Line-Number + Bookmark gutter when active.
+pub(crate) fn bookmark_gutter_width(app: &AppState) -> i32 {
+    compute_gutter_width(
+        app.settings.show_line_numbers,
+        !app.tab().bookmarks.is_empty(),
+        app.tab().stats.lines,
+        app.dpi,
+    )
 }
 
 /// Toggles bookmark on the current caret line (`Ctrl+F2`).
@@ -216,6 +237,7 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                 continue;
             }
             let is_bm = app.tab().bookmarks.contains(line0);
+            let is_cur = app.tab().cursor_line == line0 + 1;
             if is_bm {
                 let cx = rect.left + pad_x;
                 let cy = y + (line_h - dot_d) / 2;
@@ -229,6 +251,8 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                 hdc,
                 if is_bm {
                     app.palette.accent
+                } else if is_cur {
+                    app.palette.text_primary
                 } else {
                     app.palette.text_muted
                 },
@@ -251,5 +275,20 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         SelectObject(hdc, old_f);
         DeleteObject(accent_br);
         DeleteObject(accent_pen);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_97_gutter_width_scales_with_line_count_and_dpi() {
+        assert_eq!(compute_gutter_width(false, false, 10, 96), 0);
+        assert_eq!(compute_gutter_width(true, false, 10, 96), 48);
+        assert_eq!(compute_gutter_width(false, true, 10, 96), 48);
+        assert_eq!(compute_gutter_width(true, false, 12_500, 96), 58);
+        assert_eq!(compute_gutter_width(true, false, 150_000, 96), 66);
+        assert!(compute_gutter_width(true, false, 10, 144) > 48);
     }
 }

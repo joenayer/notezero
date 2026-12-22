@@ -535,3 +535,44 @@ pub fn tokenize_code_line(lang: &str, line: &str) -> Vec<SyntaxSpan> {
 
     out
 }
+
+/// Detects a canonical tokenizer language name from a file path extension.
+/// Returns `None` for plain text, Markdown, or unknown extensions so plain-text
+/// editing incurs zero syntax-highlighting overhead.
+pub fn detect_lang_from_path(path: Option<&str>) -> Option<&'static str> {
+    let ext = path?.rsplit('.').next()?.trim().to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => Some("rust"),
+        "py" | "pyw" => Some("python"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("js"),
+        "ts" | "mts" | "cts" | "tsx" => Some("ts"),
+        "json" | "jsonl" | "ndjson" => Some("json"),
+        "sql" => Some("sql"),
+        "sh" | "bash" | "zsh" => Some("sh"),
+        "go" => Some("go"),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" => Some("cpp"),
+        "yaml" | "yml" | "toml" | "ini" | "env" => Some("toml"),
+        "ps1" | "psm1" | "psd1" => Some("powershell"),
+        "html" | "htm" | "xml" | "svg" | "css" => Some("html"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_97_detect_lang_from_path_covers_code_and_skips_plain() {
+        assert_eq!(detect_lang_from_path(Some("src/main.rs")), Some("rust"));
+        assert_eq!(detect_lang_from_path(Some("app.TSX")), Some("ts"));
+        assert_eq!(detect_lang_from_path(Some("Cargo.toml")), Some("toml"));
+        assert_eq!(
+            detect_lang_from_path(Some("script.ps1")),
+            Some("powershell")
+        );
+        assert_eq!(detect_lang_from_path(Some("notes.txt")), None);
+        assert_eq!(detect_lang_from_path(Some("README.md")), None);
+        assert_eq!(detect_lang_from_path(None), None);
+    }
+}

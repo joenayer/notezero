@@ -8,6 +8,7 @@ mod reader_interactive;
 mod reader_tags;
 mod session_io;
 mod single_instance;
+mod source_highlight;
 
 use std::ffi::{c_int, CStr};
 use std::path::Path;
@@ -90,6 +91,17 @@ impl LinuxApp {
             ThemeMode::Paper => cstr("Dark"),
         };
         (self.gtk.gtk_button_set_label)(self.theme_btn, lbl.as_ptr());
+        for tab in &self.tabs {
+            let src_buf = (self.gtk.gtk_text_view_get_buffer)(tab.src_view);
+            let text = self.gtk.read_buffer(src_buf);
+            source_highlight::apply_live_syntax(
+                &self.gtk,
+                src_buf,
+                tab.path.as_deref(),
+                &text,
+                self.theme,
+            );
+        }
     }
 
     unsafe fn active_index(&self) -> Option<usize> {
@@ -175,6 +187,7 @@ impl LinuxApp {
         self.suppress_change = true;
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(src_view);
         self.gtk.write_buffer(src_buf, text);
+        source_highlight::apply_live_syntax(&self.gtk, src_buf, path.as_deref(), text, self.theme);
         self.suppress_change = false;
 
         let self_ptr: GPointer = (self as *mut LinuxApp).cast();
@@ -337,6 +350,13 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         let text = app.gtk.read_buffer(buf);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &text);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+        source_highlight::apply_live_syntax(
+            &app.gtk,
+            buf,
+            app.tabs[idx].path.as_deref(),
+            &text,
+            app.theme,
+        );
         app.status_notice = None;
         session_io::mark_session_dirty(app);
         if app.active_index() == Some(idx) {
