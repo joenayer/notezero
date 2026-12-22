@@ -350,7 +350,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             0
         }
         crate::win32::source_highlight::WM_APP_AUTO_INDENT => {
-            crate::win32::source_highlight::handle_auto_indent(state)
+            crate::win32::source_highlight::handle_auto_indent(state, wparam)
         }
         WM_ACTIVATEAPP => {
             if wparam != 0 {

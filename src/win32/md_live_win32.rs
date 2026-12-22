@@ -1,23 +1,36 @@
 //! Win32 `RICHEDIT50W` Typora-style live inline Markdown styling and smart Enter list/task/quote
 //! continuation (#98 Slice 1). Zero hardcoded colors — every color derives from `Palette`.
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETSEL};
-use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetParent, GetPropW, RemovePropW, SendMessageW, SetPropW, WM_CHAR, WM_KEYDOWN, WM_NCDESTROY,
+};
 
-use notezero::core::code_assist::{clamp_char_boundary, utf8_lf_to_utf16_single_nl};
+use notezero::core::code_assist::{
+    clamp_char_boundary, compute_auto_indent, utf8_lf_to_utf16_single_nl,
+};
 use notezero::core::md_live::{
     collect_markdown_live_spans, compute_markdown_enter, is_markdown_path, MdEnterAction,
     MdLiveKind, MAX_LIVE_MD_BYTES,
 };
+use notezero::core::md_table_edit::{
+    format_markdown_table, insert_markdown_table, table_cycle_col_align, table_smart_enter,
+    table_tab_navigate, TableEdit,
+};
 
-use crate::win32::app::AppState;
+use crate::win32::app::{AppState, StatusNotice};
 use crate::win32::source_highlight::{
     apply_richedit_range_format, CharFormat2W, CFM_BACKCOLOR, CFM_BOLD, CFM_COLOR, CFM_ITALIC,
-    CFM_SIZE, CFM_STRIKEOUT, CFM_UNDERLINE,
+    CFM_SIZE, CFM_STRIKEOUT, CFM_UNDERLINE, WM_APP_AUTO_INDENT,
 };
 use crate::win32::theme::Palette;
-use crate::win32::to_wide;
+use crate::win32::{
+    to_wide, IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_INSERT_TABLE, IDM_EDIT_MD_TABLE_ALIGN,
+};
 
 const CFE_BOLD: u32 = 0x0001;
 const CFE_ITALIC: u32 = 0x0002;
@@ -184,10 +197,169 @@ pub(crate) unsafe fn apply_win32_md_spans(
     }
 }
 
+const PROP_EAT_TAB: [u16; 7] = [78, 90, 69, 84, 97, 98, 0];
+
+/// Intercepts `Tab` / `Shift+Tab` in the subclassed editor for Markdown table cell navigation.
+pub(crate) unsafe fn handle_subclass_tab_key(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+    if msg == WM_NCDESTROY {
+        RemovePropW(hwnd, PROP_EAT_TAB.as_ptr());
+        return false;
+    }
+    if msg == WM_KEYDOWN
+        && wparam == VK_TAB as usize
+        && GetKeyState(VK_CONTROL as i32) >= 0
+        && GetKeyState(VK_MENU as i32) >= 0
+    {
+        RemovePropW(hwnd, PROP_EAT_TAB.as_ptr());
+        let p = GetParent(hwnd);
+        let code = 1 + usize::from(GetKeyState(VK_SHIFT as i32) < 0);
+        if !p.is_null() && SendMessageW(p, WM_APP_AUTO_INDENT, code, 0) != 0 {
+            SetPropW(hwnd, PROP_EAT_TAB.as_ptr(), 1usize as HANDLE);
+            return true;
+        }
+    }
+    if msg == WM_CHAR
+        && wparam == b'\t' as usize
+        && !GetPropW(hwnd, PROP_EAT_TAB.as_ptr()).is_null()
+    {
+        RemovePropW(hwnd, PROP_EAT_TAB.as_ptr());
+        return true;
+    }
+    false
+}
+
+/// Converts a UTF-8 byte offset in LF-normalized `text` to Win32 editor UTF-16 code units.
+fn utf8_to_win32_u16(text: &str, byte_idx: usize, is_richedit: bool) -> usize {
+    let b = clamp_char_boundary(text, byte_idx);
+    if is_richedit {
+        utf16_single_nl_len(&text[..b])
+    } else {
+        text[..b]
+            .chars()
+            .map(|c| if c == '\n' { 2 } else { c.len_utf16() })
+            .sum()
+    }
+}
+
+fn apply_win32_table_edit(app: &mut AppState, edit: &TableEdit) -> bool {
+    let text = app.tab().text.clone();
+    let is_rich = app.is_richedit;
+    if edit.replace_start == edit.replace_end && edit.replacement.is_empty() {
+        let s = utf8_to_win32_u16(&text, edit.select_start, is_rich);
+        let e = utf8_to_win32_u16(&text, edit.select_end, is_rich);
+        unsafe {
+            SendMessageW(app.editor, EM_SETSEL, s as WPARAM, e as LPARAM);
+            SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
+        }
+        return true;
+    }
+    let rs = utf8_to_win32_u16(&text, edit.replace_start, is_rich);
+    let re = utf8_to_win32_u16(&text, edit.replace_end, is_rich);
+    let crlf = edit.replacement.replace('\n', "\r\n");
+    let wide = to_wide(&crlf);
+    let mut updated = String::with_capacity(text.len() + edit.replacement.len());
+    updated.push_str(&text[..clamp_char_boundary(&text, edit.replace_start)]);
+    updated.push_str(&edit.replacement);
+    updated.push_str(&text[clamp_char_boundary(&text, edit.replace_end)..]);
+    let ss = utf8_to_win32_u16(&updated, edit.select_start, is_rich);
+    let se = utf8_to_win32_u16(&updated, edit.select_end, is_rich);
+    unsafe {
+        SendMessageW(app.editor, EM_SETSEL, rs as WPARAM, re as LPARAM);
+        SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
+        SendMessageW(app.editor, EM_SETSEL, ss as WPARAM, se as LPARAM);
+        SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
+    }
+    true
+}
+
+/// Handles `WM_APP_AUTO_INDENT` on the main window (`wparam`: 0=Enter, 1=Tab, 2=Shift+Tab).
+pub(crate) fn handle_auto_indent(app: &mut AppState, wparam: WPARAM) -> LRESULT {
+    if app.editor.is_null() || app.tab().read_only {
+        return 0;
+    }
+    app.sync_from_editor();
+    if wparam == 1 || wparam == 2 {
+        return LRESULT::from(try_handle_win32_markdown_table_tab(app, wparam == 2));
+    }
+    if try_handle_win32_markdown_enter(app) {
+        return 1;
+    }
+    let indent = compute_auto_indent(&app.tab().text, app.tab().cursor_byte, false, 4);
+    if indent.is_empty() {
+        return 0;
+    }
+    let wide = to_wide(&format!("\r\n{indent}"));
+    unsafe {
+        SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
+    }
+    1
+}
+
+/// Handles Typora-style `Tab` / `Shift+Tab` inside a Markdown table on Win32.
+pub(crate) fn try_handle_win32_markdown_table_tab(app: &mut AppState, reverse: bool) -> bool {
+    let path = app.tab().path.as_deref();
+    if path.is_some() && !is_markdown_path(path) {
+        return false;
+    }
+    let Some(edit) = table_tab_navigate(&app.tab().text, app.tab().cursor_byte, reverse) else {
+        return false;
+    };
+    apply_win32_table_edit(app, &edit)
+}
+
+/// Executes Insert Table / Format Table / Cycle Column Alignment commands from menu or Command Palette.
+pub(crate) fn run_win32_table_command(app: &mut AppState, cmd: usize) {
+    if app.editor.is_null() || crate::win32::text_actions::reject_if_read_only(app) {
+        return;
+    }
+    app.sync_from_editor();
+    match cmd {
+        IDM_EDIT_MD_INSERT_TABLE => {
+            let (md, sel_s, sel_e) = insert_markdown_table(3, 2);
+            let cur = clamp_char_boundary(&app.tab().text, app.tab().cursor_byte);
+            let need_nl = cur > 0 && !app.tab().text[..cur].ends_with('\n');
+            let prefix = if need_nl { "\n" } else { "" };
+            let mut full = String::with_capacity(prefix.len() + md.len() + 1);
+            full.push_str(prefix);
+            full.push_str(&md);
+            full.push('\n');
+            let edit = TableEdit {
+                replace_start: cur,
+                replace_end: cur,
+                replacement: full,
+                select_start: cur + prefix.len() + sel_s,
+                select_end: cur + prefix.len() + sel_e,
+            };
+            apply_win32_table_edit(app, &edit);
+        }
+        IDM_EDIT_MD_FORMAT_TABLE => {
+            if let Some(edit) = format_markdown_table(&app.tab().text, app.tab().cursor_byte) {
+                apply_win32_table_edit(app, &edit);
+            } else {
+                app.status_notice =
+                    Some(StatusNotice::info("Place cursor inside a Markdown table."));
+                app.invalidate();
+            }
+        }
+        IDM_EDIT_MD_TABLE_ALIGN => {
+            if let Some(edit) = table_cycle_col_align(&app.tab().text, app.tab().cursor_byte) {
+                apply_win32_table_edit(app, &edit);
+            } else {
+                app.status_notice =
+                    Some(StatusNotice::info("Place cursor inside a Markdown table."));
+                app.invalidate();
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Handles Typora-style smart Enter continuation on Markdown tabs in Win32 (`RICHEDIT50W`/`EDIT`).
-/// Returns `true` if Enter was handled (either inserted continuation or cleared empty prefix).
+/// Returns `true` if Enter was handled (table row, list/task/quote continuation, or empty prefix clear).
 pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
-    if !is_markdown_path(app.tab().path.as_deref()) {
+    let path = app.tab().path.as_deref();
+    let is_md = is_markdown_path(path);
+    if path.is_some() && !is_md {
         return false;
     }
     let mut sel_s: u32 = 0;
@@ -201,6 +373,12 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
         );
     }
     if sel_s != sel_e {
+        return false;
+    }
+    if let Some(edit) = table_smart_enter(&app.tab().text, app.tab().cursor_byte) {
+        return apply_win32_table_edit(app, &edit);
+    }
+    if !is_md {
         return false;
     }
     let Some(action) = compute_markdown_enter(&app.tab().text, app.tab().cursor_byte) else {
@@ -222,7 +400,8 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
             if !text.is_char_boundary(start_b) || !text.is_char_boundary(cur) {
                 return false;
             }
-            let prefix_u16 = utf16_single_nl_len(&text[start_b..cur]);
+            let prefix_u16 = utf8_to_win32_u16(text, cur, app.is_richedit)
+                .saturating_sub(utf8_to_win32_u16(text, start_b, app.is_richedit));
             let del_start = (sel_s as usize).saturating_sub(prefix_u16);
             let empty = to_wide("");
             unsafe {

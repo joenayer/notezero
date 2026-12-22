@@ -752,6 +752,7 @@ def main() -> int:
     check_v084_code_assist_and_win32_syntax_guard(errors)
     check_v084_typora_live_markdown_guard(errors)
     check_v084_reader_bitmap_and_paste_guard(errors)
+    check_v084_md_table_editing_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -761,7 +762,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (60/60): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (61/61): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1696,6 +1697,30 @@ def check_v084_reader_bitmap_and_paste_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 60: {rel} must contain {token!r}")
+
+
+def check_v084_md_table_editing_guard(errors: list[str]) -> None:
+    """Rule 61: Lock Typora-style interactive Markdown table editing on Win32 & Linux (#98 Slice 3)."""
+    required_tokens = [
+        ("src/core/md_table_edit.rs", "pub const MAX_TABLE_EDIT_BYTES: usize"),
+        ("src/core/md_table_edit.rs", "pub fn insert_markdown_table("),
+        ("src/core/md_table_edit.rs", "pub fn table_tab_navigate("),
+        ("src/core/md_table_edit.rs", "pub fn table_smart_enter("),
+        ("src/core/md_table_edit.rs", "pub fn format_markdown_table("),
+        ("src/core/md_table_edit.rs", "pub fn table_cycle_col_align("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn try_handle_win32_markdown_table_tab("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn run_win32_table_command("),
+        ("src/win32/mod.rs", "IDM_EDIT_MD_INSERT_TABLE"),
+        ("src/win32/mod.rs", "IDM_EDIT_MD_FORMAT_TABLE"),
+        ("src/win32/mod.rs", "IDM_EDIT_MD_TABLE_ALIGN"),
+        ("src/linux/md_live_gtk.rs", "pub(crate) unsafe fn try_handle_gtk_table_key("),
+        ("src/linux/source_highlight.rs", "md_live_gtk::try_handle_gtk_table_key("),
+        ("tests/md_table_edit_tests.rs", "tab_navigates_cells_skips_separator_and_appends_row_at_end"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 61: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
