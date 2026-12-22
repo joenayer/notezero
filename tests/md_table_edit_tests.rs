@@ -273,3 +273,32 @@ fn crlf_preservation_unclosed_backtick_ragged_empty_unicode_and_limits() {
     let max_cols_doc = format!("{hdr}\n{sep}\n");
     assert!(table_add_col_right(&max_cols_doc, 2).is_none());
 }
+
+#[test]
+fn issue_109_format_and_align_table_edits_undo_atomically_in_one_step() {
+    use notezero::core::undo::UndoStack;
+    let orig = "# Table QA\n\n| a | b |\n|---|---|\n| longer | x |\n";
+    let pos = orig.find("longer").unwrap_or(0);
+
+    // Format table (Ctrl+Alt+G) -> single atomic undo restores exact original table
+    let mut undo = UndoStack::new(orig.to_string());
+    let fmt = format_markdown_table(orig, pos);
+    assert!(fmt.is_some());
+    if let Some(ed) = fmt {
+        assert!(ed.replace_start != ed.replace_end && !ed.replacement.is_empty());
+        let (formatted, _) = apply(orig, &ed);
+        undo.push(formatted.clone());
+        assert_eq!(undo.undo(), Some(orig));
+    }
+
+    // Cycle alignment (Ctrl+Alt+A) -> single atomic undo restores exact original table
+    let mut undo2 = UndoStack::new(orig.to_string());
+    let aligned = table_cycle_col_align(orig, pos);
+    assert!(aligned.is_some());
+    if let Some(ed) = aligned {
+        assert!(ed.replace_start != ed.replace_end && !ed.replacement.is_empty());
+        let (next, _) = apply(orig, &ed);
+        undo2.push(next);
+        assert_eq!(undo2.undo(), Some(orig));
+    }
+}
