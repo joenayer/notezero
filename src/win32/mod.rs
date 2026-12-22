@@ -131,6 +131,9 @@ pub const IDM_MC_CLEAR: usize = 2064;
 pub const IDM_EDIT_SPELLCHECK: usize = 2065;
 pub const IDM_EDIT_TOGGLE_SPELLCHECK: usize = 2066;
 pub const IDM_EDIT_COPY_REDACTED: usize = 2067;
+pub const IDM_EDIT_MD_INSERT_TABLE: usize = 2068;
+pub const IDM_EDIT_MD_FORMAT_TABLE: usize = 2069;
+pub const IDM_EDIT_MD_TABLE_ALIGN: usize = 2070;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;

@@ -352,6 +352,9 @@ impl AppState {
             IDM_EDIT_MD_BOLD => run_text_action(self, TextAction::MdBold),
             IDM_EDIT_MD_ITALIC => run_text_action(self, TextAction::MdItalic),
             IDM_EDIT_MD_CODE => run_text_action(self, TextAction::MdCode),
+            IDM_EDIT_MD_INSERT_TABLE | IDM_EDIT_MD_FORMAT_TABLE | IDM_EDIT_MD_TABLE_ALIGN => {
+                crate::win32::md_live_win32::run_win32_table_command(self, cmd_id);
+            }
             IDM_EDIT_READ_ONLY => toggle_read_only(self),
             IDM_EDIT_PASTE_CLEAN => {
                 if reject_if_read_only(self) {

@@ -7,19 +7,17 @@ use windows_sys::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, P
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_POSFROMCHAR, EM_REPLACESEL,
+    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_POSFROMCHAR,
     EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, GetParent, GetPropW, RemovePropW, SendMessageW, SetPropW,
     SetWindowLongPtrW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_WNDPROC,
     HMENU, WM_APP, WM_CHAR, WM_COMMAND, WM_NCDESTROY, WM_PASTE, WM_SETFONT, WM_SETREDRAW, WM_USER,
-    WNDPROC, WS_CHILD, WS_HSCROLL, WS_VSCROLL,
+    WS_CHILD, WS_HSCROLL, WS_VSCROLL,
 };
 
-use notezero::core::code_assist::{
-    compute_auto_indent, find_matching_bracket, utf8_lf_to_utf16_single_nl,
-};
+use notezero::core::code_assist::{find_matching_bracket, utf8_lf_to_utf16_single_nl};
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
 use crate::win32::app::AppState;
@@ -293,6 +291,9 @@ unsafe extern "system" fn editor_subclass_proc(
         }
         return 0;
     }
+    if md_live::handle_subclass_tab_key(hwnd, msg, wparam) {
+        return 0;
+    }
     if msg == WM_CHAR && wparam == b'\r' as usize {
         let parent = GetParent(hwnd);
         if !parent.is_null() && SendMessageW(parent, WM_APP_AUTO_INDENT, 0, 0) != 0 {
@@ -305,11 +306,14 @@ unsafe extern "system" fn editor_subclass_proc(
         RemovePropW(hwnd, PROP_IS_RICH.as_ptr());
     }
     if orig != 0 {
-        let f: WNDPROC = Some(std::mem::transmute::<
-            usize,
-            unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
-        >(orig));
-        CallWindowProcW(f, hwnd, msg, wparam, lparam)
+        type Proc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+        CallWindowProcW(
+            Some(std::mem::transmute::<usize, Proc>(orig)),
+            hwnd,
+            msg,
+            wparam,
+            lparam,
+        )
     } else {
         0
     }
@@ -336,25 +340,9 @@ pub(crate) fn on_caret_sync_timer(hwnd: HWND, state: &mut AppState) {
     }
 }
 
-/// Handles `WM_APP_AUTO_INDENT` on the main window: applies Typora-style Markdown list/task/quote
-/// continuation on `.md` tabs, otherwise inserts `\r\n` + code indentation when non-empty.
-pub(crate) fn handle_auto_indent(app: &mut AppState) -> LRESULT {
-    if app.editor.is_null() || app.tab().read_only {
-        return 0;
-    }
-    app.sync_from_editor();
-    if md_live::try_handle_win32_markdown_enter(app) {
-        return 1;
-    }
-    let indent = compute_auto_indent(&app.tab().text, app.tab().cursor_byte, false, 4);
-    if indent.is_empty() {
-        return 0;
-    }
-    let wide = to_wide(&format!("\r\n{indent}"));
-    unsafe {
-        SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
-    }
-    1
+/// Handles `WM_APP_AUTO_INDENT` (Enter / Tab / Shift+Tab Markdown table & code assist).
+pub(crate) fn handle_auto_indent(app: &mut AppState, wparam: WPARAM) -> LRESULT {
+    md_live::handle_auto_indent(app, wparam)
 }
 
 /// Maps `SyntaxTokenKind` to a `Palette` `COLORREF` (zero hardcoded colors outside `theme.rs`).

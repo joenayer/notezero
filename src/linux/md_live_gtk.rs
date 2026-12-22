@@ -1,15 +1,23 @@
 //! Linux GTK 3 Typora-style live inline Markdown styling & smart Enter continuation (#98 Slice 1).
 //! Zero hardcoded colors — every color derives from `SemanticPalette`.
 
-use std::ffi::c_int;
+use std::ffi::{c_int, c_uint};
 
+use notezero::core::code_assist::clamp_char_boundary;
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::md_live::{
     collect_markdown_live_spans, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
 };
+use notezero::core::md_table_edit::{
+    format_markdown_table, insert_markdown_table, table_cycle_col_align, table_smart_enter,
+    table_tab_navigate, TableEdit, MAX_TABLE_EDIT_BYTES,
+};
 use notezero::core::settings::ThemeMode;
 
-use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer, GtkTextIter};
+use crate::linux::gtk_ffi::{
+    cstr, GPointer, GtkLib, GtkTextBuffer, GtkTextIter, GDK_CONTROL_MASK, GDK_MOD1_MASK,
+    GDK_SHIFT_MASK,
+};
 
 const PANGO_WEIGHT_BOLD: c_int = 700;
 const PANGO_STYLE_ITALIC: c_int = 2;
@@ -309,6 +317,158 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
         (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cached[slot].as_ptr(), &s_it, &e_it);
     }
     true
+}
+
+fn gtk_byte_to_char(s: &str, byte_idx: usize) -> c_int {
+    let b = clamp_char_boundary(s, byte_idx);
+    s[..b].chars().count() as c_int
+}
+
+fn gtk_char_to_byte(s: &str, char_idx: usize) -> usize {
+    s.char_indices().nth(char_idx).map_or(s.len(), |(b, _)| b)
+}
+
+/// Handles Typora-style Markdown table keyboard shortcuts on Linux GTK 3:
+/// - `Tab` / `Shift+Tab`: cell navigation + auto-row append at table end
+/// - `Enter`: insert new row below (or exit on empty body row)
+/// - `Ctrl+Alt+T`: insert 3x2 Markdown table
+/// - `Ctrl+Alt+G`: format Markdown table
+/// - `Ctrl+Alt+A`: cycle current column alignment
+///
+/// Returns `1` if handled, `0` otherwise.
+pub(crate) unsafe fn try_handle_gtk_table_key(
+    src_view: GPointer,
+    ev: GPointer,
+    data: GPointer,
+) -> c_int {
+    const GDK_KEY_TAB: c_uint = 0xff09;
+    const GDK_KEY_ISO_LEFT_TAB: c_uint = 0xfe20;
+    const GDK_KEY_RETURN: c_uint = 0xff0d;
+    const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
+    let planned = {
+        let app = &*(data as *const crate::linux::LinuxApp);
+        let mut keyval: c_uint = 0;
+        let mut state: c_uint = 0;
+        (app.gtk.gdk_event_get_keyval)(ev, &mut keyval);
+        (app.gtk.gdk_event_get_state)(ev, &mut state);
+        let ctrl = (state & GDK_CONTROL_MASK) != 0;
+        let alt = (state & GDK_MOD1_MASK) != 0;
+        let shift = (state & GDK_SHIFT_MASK) != 0;
+        let is_tab = !ctrl && !alt && (keyval == GDK_KEY_TAB || keyval == GDK_KEY_ISO_LEFT_TAB);
+        let is_enter = !ctrl && !alt && (keyval == GDK_KEY_RETURN || keyval == GDK_KEY_KP_ENTER);
+        let is_ctrl_alt = ctrl && alt && matches!(keyval, 0x74 | 0x54 | 0x67 | 0x47 | 0x61 | 0x41);
+        if !is_tab && !is_enter && !is_ctrl_alt {
+            return 0;
+        }
+        let Some(tab) = app.tabs.iter().find(|t| t.src_view == src_view) else {
+            return 0;
+        };
+        if tab.read_only || (!is_ctrl_alt && !is_markdown_path(tab.path.as_deref())) {
+            return 0;
+        }
+        let buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
+        let char_count = (app.gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
+        if char_count > MAX_TABLE_EDIT_BYTES {
+            return 0;
+        }
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        let has_sel =
+            (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0;
+        if is_enter && has_sel {
+            return 0;
+        }
+        let mark = (app.gtk.gtk_text_buffer_get_insert)(buf);
+        let mut cur_it = GtkTextIter::zeroed();
+        (app.gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
+        let cur_char = (app.gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
+        let text = app.gtk.read_buffer(buf);
+        let cur_byte = gtk_char_to_byte(&text, cur_char);
+        let edit_opt: Option<TableEdit> = if is_tab {
+            let reverse = shift || keyval == GDK_KEY_ISO_LEFT_TAB;
+            table_tab_navigate(&text, cur_byte, reverse)
+        } else if is_enter {
+            table_smart_enter(&text, cur_byte)
+        } else if matches!(keyval, 0x74 | 0x54) {
+            let (md, sel_s, sel_e) = insert_markdown_table(3, 2);
+            let need_nl = cur_byte > 0 && !text[..cur_byte].ends_with('\n');
+            let prefix = if need_nl { "\n" } else { "" };
+            let mut full = String::with_capacity(prefix.len() + md.len() + 1);
+            full.push_str(prefix);
+            full.push_str(&md);
+            full.push('\n');
+            Some(TableEdit {
+                replace_start: cur_byte,
+                replace_end: cur_byte,
+                replacement: full,
+                select_start: cur_byte + prefix.len() + sel_s,
+                select_end: cur_byte + prefix.len() + sel_e,
+            })
+        } else if matches!(keyval, 0x67 | 0x47) {
+            format_markdown_table(&text, cur_byte)
+        } else {
+            table_cycle_col_align(&text, cur_byte)
+        };
+        let Some(edit) = edit_opt else {
+            return 0;
+        };
+        let rep_s = gtk_byte_to_char(&text, edit.replace_start);
+        let rep_e = gtk_byte_to_char(&text, edit.replace_end);
+        let (sel_s, sel_e) =
+            if edit.replace_start == edit.replace_end && edit.replacement.is_empty() {
+                (
+                    gtk_byte_to_char(&text, edit.select_start),
+                    gtk_byte_to_char(&text, edit.select_end),
+                )
+            } else {
+                let mut updated = String::with_capacity(text.len() + edit.replacement.len());
+                updated.push_str(&text[..clamp_char_boundary(&text, edit.replace_start)]);
+                updated.push_str(&edit.replacement);
+                updated.push_str(&text[clamp_char_boundary(&text, edit.replace_end)..]);
+                (
+                    gtk_byte_to_char(&updated, edit.select_start),
+                    gtk_byte_to_char(&updated, edit.select_end),
+                )
+            };
+        (
+            buf,
+            rep_s,
+            rep_e,
+            edit.replacement,
+            sel_s,
+            sel_e,
+            app.gtk.gtk_text_buffer_get_iter_at_offset,
+            app.gtk.gtk_text_buffer_delete,
+            app.gtk.gtk_text_buffer_insert,
+            app.gtk.gtk_text_buffer_select_range,
+        )
+    };
+    let (buf, rep_s, rep_e, replacement, sel_s, sel_e, get_iter, delete_fn, insert_fn, select_fn) =
+        planned;
+    if rep_s != rep_e || !replacement.is_empty() {
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        get_iter(buf, &mut s_it, rep_s);
+        get_iter(buf, &mut e_it, rep_e);
+        if rep_s != rep_e {
+            delete_fn(buf, &mut s_it, &mut e_it);
+        }
+        if !replacement.is_empty() {
+            get_iter(buf, &mut s_it, rep_s);
+            insert_fn(
+                buf,
+                &mut s_it,
+                replacement.as_ptr().cast(),
+                replacement.len() as c_int,
+            );
+        }
+    }
+    let mut ss_it = GtkTextIter::zeroed();
+    let mut se_it = GtkTextIter::zeroed();
+    get_iter(buf, &mut ss_it, sel_s);
+    get_iter(buf, &mut se_it, sel_e);
+    select_fn(buf, &ss_it, &se_it);
+    1
 }
 
 #[cfg(test)]

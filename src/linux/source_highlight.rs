@@ -366,6 +366,9 @@ enum GtkEnterOp {
 }
 
 unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GPointer) -> c_int {
+    if crate::linux::md_live_gtk::try_handle_gtk_table_key(src_view, ev, data) != 0 {
+        return 1;
+    }
     const GDK_KEY_RETURN: c_uint = 0xff0d;
     const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
     let (buf, mut cur_it, op, insert_fn, delete_fn, get_iter_fn) = {
