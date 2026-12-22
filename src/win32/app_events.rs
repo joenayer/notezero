@@ -324,10 +324,11 @@ pub(crate) unsafe extern "system" fn wnd_proc(
                 }
                 if repaint_sb {
                     crate::win32::find_bar::refresh_badge(state);
-                    if let Some(sb_r) = state.status_bar_rect() {
-                        unsafe {
-                            InvalidateRect(hwnd, &sb_r, 0);
-                        }
+                    for r in [state.status_bar_rect(), state.bookmark_gutter_rect()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        unsafe { InvalidateRect(hwnd, &r, 0) };
                     }
                 }
                 sync_editor_to_reader(state);

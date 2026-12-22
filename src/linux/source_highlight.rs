@@ -10,8 +10,8 @@ use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTo
 
 use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer, GtkTextIter};
 
-/// Maximum buffer size (256 KiB) for synchronous live syntax highlighting.
-pub(crate) const MAX_LIVE_SYNTAX_BYTES: usize = 256 * 1024;
+/// Maximum buffer size (64 KiB) for synchronous live syntax highlighting.
+pub(crate) const MAX_LIVE_SYNTAX_BYTES: usize = 64 * 1024;
 
 /// A character-offset-addressed syntax highlight span for `GtkTextBuffer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,16 +146,43 @@ pub(crate) unsafe fn apply_live_syntax(
         return;
     }
     ensure_syntax_tags(gtk, buf, theme);
+    let cached = [
+        tag_name(SyntaxTokenKind::Keyword, theme).map(cstr),
+        tag_name(SyntaxTokenKind::StringLit, theme).map(cstr),
+        tag_name(SyntaxTokenKind::Comment, theme).map(cstr),
+        tag_name(SyntaxTokenKind::Number, theme).map(cstr),
+        tag_name(SyntaxTokenKind::TypeName, theme).map(cstr),
+        tag_name(SyntaxTokenKind::MacroOrAttr, theme).map(cstr),
+    ];
     for sp in spans {
-        let Some(name) = tag_name(sp.kind, theme) else {
+        let slot = match sp.kind {
+            SyntaxTokenKind::Keyword => 0,
+            SyntaxTokenKind::StringLit => 1,
+            SyntaxTokenKind::Comment => 2,
+            SyntaxTokenKind::Number => 3,
+            SyntaxTokenKind::TypeName => 4,
+            SyntaxTokenKind::MacroOrAttr => 5,
+            SyntaxTokenKind::Plain => continue,
+        };
+        let Some(ref cname) = cached[slot] else {
             continue;
         };
         let mut s_it = GtkTextIter::zeroed();
         let mut e_it = GtkTextIter::zeroed();
         (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, sp.start_char as c_int);
         (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, sp.end_char as c_int);
-        (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cstr(name).as_ptr(), &s_it, &e_it);
+        (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cname.as_ptr(), &s_it, &e_it);
     }
+}
+
+/// Refreshes live syntax highlighting for `app.tabs[idx]` after suppressed buffer writes or Save As.
+pub(crate) unsafe fn refresh_tab_syntax(app: &crate::linux::LinuxApp, idx: usize) {
+    let Some(tab) = app.tabs.get(idx) else {
+        return;
+    };
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+    let text = app.gtk.read_buffer(src_buf);
+    apply_live_syntax(&app.gtk, src_buf, tab.path.as_deref(), &text, app.theme);
 }
 
 #[cfg(test)]

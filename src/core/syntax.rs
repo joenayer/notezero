@@ -537,11 +537,21 @@ pub fn tokenize_code_line(lang: &str, line: &str) -> Vec<SyntaxSpan> {
 }
 
 /// Detects a canonical tokenizer language name from a file path extension.
-/// Returns `None` for plain text, Markdown, or unknown extensions so plain-text
-/// editing incurs zero syntax-highlighting overhead.
+/// Returns `None` for plain text, Markdown, dotfiles (except `.env`), or unknown
+/// extensions so plain-text editing incurs zero syntax-highlighting overhead.
 pub fn detect_lang_from_path(path: Option<&str>) -> Option<&'static str> {
-    let ext = path?.rsplit('.').next()?.trim().to_ascii_lowercase();
-    match ext.as_str() {
+    let base = path?.rsplit(['/', '\\']).next()?.trim();
+    if base.is_empty() {
+        return None;
+    }
+    if base.eq_ignore_ascii_case(".env") {
+        return Some("toml");
+    }
+    let (stem, ext) = base.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    match ext.to_ascii_lowercase().as_str() {
         "rs" => Some("rust"),
         "py" | "pyw" => Some("python"),
         "js" | "mjs" | "cjs" | "jsx" => Some("js"),
@@ -571,6 +581,13 @@ mod tests {
             detect_lang_from_path(Some("script.ps1")),
             Some("powershell")
         );
+        assert_eq!(detect_lang_from_path(Some(".env")), Some("toml"));
+        assert_eq!(detect_lang_from_path(Some("dir/.env")), Some("toml"));
+        assert_eq!(detect_lang_from_path(Some(".rs")), None);
+        assert_eq!(detect_lang_from_path(Some("dir/.py")), None);
+        assert_eq!(detect_lang_from_path(Some("foo.rs/README")), None);
+        assert_eq!(detect_lang_from_path(Some("foo.rs\\Makefile")), None);
+        assert_eq!(detect_lang_from_path(Some(".gitignore")), None);
         assert_eq!(detect_lang_from_path(Some("notes.txt")), None);
         assert_eq!(detect_lang_from_path(Some("README.md")), None);
         assert_eq!(detect_lang_from_path(None), None);
