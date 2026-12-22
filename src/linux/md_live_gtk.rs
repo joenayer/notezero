@@ -533,46 +533,43 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
             app.gtk.gtk_text_buffer_end_user_action,
         )
     };
-    let (
-        buf,
-        rep_s,
-        rep_e,
-        replacement,
-        sel_s,
-        sel_e,
-        get_iter,
-        delete_fn,
-        insert_fn,
-        select_fn,
-        begin_action,
-        end_action,
-    ) = planned;
-    if rep_s != rep_e || !replacement.is_empty() {
-        begin_action(buf);
-        let mut s_it = GtkTextIter::zeroed();
-        let mut e_it = GtkTextIter::zeroed();
+    let (buf, rep_s, rep_e, repl, sel_s, sel_e, get_iter, del_fn, ins_fn, sel_fn, beg, end) =
+        planned;
+    if rep_s != rep_e || !repl.is_empty() {
+        beg(buf);
+        let (mut s_it, mut e_it) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
         get_iter(buf, &mut s_it, rep_s);
         get_iter(buf, &mut e_it, rep_e);
         if rep_s != rep_e {
-            delete_fn(buf, &mut s_it, &mut e_it);
+            let suppress_del = should_suppress_delete_snapshot(rep_s, rep_e, &repl);
+            let prev = if suppress_del {
+                let app = &mut *(data as *mut crate::linux::LinuxApp);
+                std::mem::replace(&mut app.suppress_change, true)
+            } else {
+                false
+            };
+            del_fn(buf, &mut s_it, &mut e_it);
+            if suppress_del {
+                (*(data as *mut crate::linux::LinuxApp)).suppress_change = prev;
+            }
         }
-        if !replacement.is_empty() {
+        if !repl.is_empty() {
             get_iter(buf, &mut s_it, rep_s);
-            insert_fn(
-                buf,
-                &mut s_it,
-                replacement.as_ptr().cast(),
-                replacement.len() as c_int,
-            );
+            ins_fn(buf, &mut s_it, repl.as_ptr().cast(), repl.len() as c_int);
         }
-        end_action(buf);
+        end(buf);
     }
-    let mut ss_it = GtkTextIter::zeroed();
-    let mut se_it = GtkTextIter::zeroed();
+    let (mut ss_it, mut se_it) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
     get_iter(buf, &mut ss_it, sel_s);
     get_iter(buf, &mut se_it, sel_e);
-    select_fn(buf, &ss_it, &se_it);
+    sel_fn(buf, &ss_it, &se_it);
     1
+}
+
+/// Returns `true` when a GTK delete+insert replacement must suppress `on_buffer_changed` during
+/// the intermediate `delete` so `Ctrl+Z` undoes the replacement atomically (#109).
+pub(crate) fn should_suppress_delete_snapshot(rep_s: c_int, rep_e: c_int, repl: &str) -> bool {
+    rep_s != rep_e && !repl.is_empty()
 }
 
 #[cfg(test)]
@@ -590,5 +587,13 @@ mod tests {
         }
         assert!(spans.iter().any(|s| s.kind == MdLiveKind::HiddenMarker));
         assert!(collect_gtk_md_spans(Some("main.rs"), src, Some((0, 0))).is_empty());
+    }
+
+    #[test]
+    fn issue_109_suppresses_intermediate_delete_snapshot_only_on_replace() {
+        assert!(should_suppress_delete_snapshot(10, 42, "| a | b |\n"));
+        assert!(!should_suppress_delete_snapshot(10, 10, "| a | b |\n"));
+        assert!(!should_suppress_delete_snapshot(10, 42, ""));
+        assert!(!should_suppress_delete_snapshot(10, 10, ""));
     }
 }
