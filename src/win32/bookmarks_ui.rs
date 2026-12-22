@@ -6,7 +6,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
     DT_VCENTER, HDC, PS_SOLID, TEXTMETRICW, TRANSPARENT,
 };
-use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINEINDEX, EM_POSFROMCHAR};
+use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINEINDEX};
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
 use notezero::core::bookmarks::{
@@ -189,9 +189,13 @@ fn apply_bookmark_buffer_edit(
     app.invalidate();
 }
 
-/// Maps a Win32 `EDIT` CRLF-encoded UTF-16 character offset to the 0-based logical line index,
-/// that logical line's byte start in LF-normalized `text`, and its CRLF UTF-16 start offset.
-pub(crate) fn logical_line_for_crlf_utf16(text: &str, target_u16: usize) -> (usize, usize, usize) {
+/// Maps a Win32 `EDIT` or `RICHEDIT50W` UTF-16 character offset to the 0-based logical line
+/// index, that logical line's byte start in LF-normalized `text`, and its UTF-16 start offset.
+pub(crate) fn logical_line_for_editor_utf16(
+    text: &str,
+    target_u16: usize,
+    is_richedit: bool,
+) -> (usize, usize, usize) {
     let mut line0 = 0usize;
     let mut line_byte_start = 0usize;
     let mut line_u16_start = 0usize;
@@ -199,7 +203,7 @@ pub(crate) fn logical_line_for_crlf_utf16(text: &str, target_u16: usize) -> (usi
     let mut prev_cr = false;
     for (byte_idx, ch) in text.char_indices() {
         let step_u16 = if ch == '\n' {
-            if prev_cr {
+            if is_richedit || prev_cr {
                 1
             } else {
                 2
@@ -222,18 +226,19 @@ pub(crate) fn logical_line_for_crlf_utf16(text: &str, target_u16: usize) -> (usi
     (line0, line_byte_start, line_u16_start)
 }
 
-/// Computes the CRLF UTF-16 offset of the next logical line after `byte_start` in `text`.
-fn next_logical_line_crlf_utf16(
+/// Computes the UTF-16 offset of the next logical line after `byte_start` in `text`.
+fn next_logical_line_editor_utf16(
     text: &str,
     byte_start: usize,
     u16_start: usize,
+    is_richedit: bool,
 ) -> Option<(usize, usize)> {
     let slice = text.get(byte_start..)?;
     let mut cur_u16 = u16_start;
     let mut prev_cr = false;
     for (rel_idx, ch) in slice.char_indices() {
         let step_u16 = if ch == '\n' {
-            if prev_cr {
+            if is_richedit || prev_cr {
                 1
             } else {
                 2
@@ -296,7 +301,7 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
 
         let (mut cur_line0, mut cur_byte, mut cur_u16) = if wrapped {
             let first_u16 = SendMessageW(editor, EM_LINEINDEX, first_vis, 0).max(0) as usize;
-            logical_line_for_crlf_utf16(text, first_u16)
+            logical_line_for_editor_utf16(text, first_u16, app.is_richedit)
         } else {
             (first_vis, 0, 0)
         };
@@ -321,11 +326,13 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
             if char_idx < 0 {
                 break;
             }
-            let pos = SendMessageW(editor, EM_POSFROMCHAR, char_idx as usize, 0);
-            let y = if pos == -1 {
-                last_y.map_or(rect.top, |py| py + line_h)
-            } else {
-                rect.top + (((pos >> 16) & 0xFFFF) as i16 as i32)
+            let y = match crate::win32::source_highlight::editor_pos_from_char_y(
+                editor,
+                char_idx as usize,
+                app.is_richedit,
+            ) {
+                Some(rel_y) => rect.top + rel_y,
+                None => last_y.map_or(rect.top, |py| py + line_h),
             };
             last_y = Some(y);
             if y > rect.bottom {
@@ -372,7 +379,9 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
             }
             cur_line0 += 1;
             if wrapped {
-                if let Some((nb, nu)) = next_logical_line_crlf_utf16(text, cur_byte, cur_u16) {
+                if let Some((nb, nu)) =
+                    next_logical_line_editor_utf16(text, cur_byte, cur_u16, app.is_richedit)
+                {
                     cur_byte = nb;
                     cur_u16 = nu;
                 } else {
@@ -403,14 +412,26 @@ mod tests {
     #[test]
     fn issue_97_logical_line_mapping_handles_wrapped_crlf_utf16_offsets() {
         let text = "hello\nworld\nthird";
-        // CRLF UTF-16 offsets: "hello\r\n" -> 7, "world\r\n" -> 14
-        assert_eq!(logical_line_for_crlf_utf16(text, 0), (0, 0, 0));
-        assert_eq!(logical_line_for_crlf_utf16(text, 3), (0, 0, 0));
-        assert_eq!(logical_line_for_crlf_utf16(text, 7), (1, 6, 7));
-        assert_eq!(logical_line_for_crlf_utf16(text, 10), (1, 6, 7));
-        assert_eq!(logical_line_for_crlf_utf16(text, 14), (2, 12, 14));
-        assert_eq!(next_logical_line_crlf_utf16(text, 0, 0), Some((6, 7)));
-        assert_eq!(next_logical_line_crlf_utf16(text, 6, 7), Some((12, 14)));
-        assert_eq!(next_logical_line_crlf_utf16(text, 12, 14), None);
+        assert_eq!(logical_line_for_editor_utf16(text, 0, false), (0, 0, 0));
+        assert_eq!(logical_line_for_editor_utf16(text, 3, false), (0, 0, 0));
+        assert_eq!(logical_line_for_editor_utf16(text, 7, false), (1, 6, 7));
+        assert_eq!(logical_line_for_editor_utf16(text, 10, false), (1, 6, 7));
+        assert_eq!(logical_line_for_editor_utf16(text, 14, false), (2, 12, 14));
+        assert_eq!(
+            next_logical_line_editor_utf16(text, 0, 0, false),
+            Some((6, 7))
+        );
+        assert_eq!(
+            next_logical_line_editor_utf16(text, 6, 7, false),
+            Some((12, 14))
+        );
+        assert_eq!(next_logical_line_editor_utf16(text, 12, 14, false), None);
+        // RICHEDIT50W single-\r UTF-16 offsets: "hello\r" -> 6, "world\r" -> 12
+        assert_eq!(logical_line_for_editor_utf16(text, 6, true), (1, 6, 6));
+        assert_eq!(logical_line_for_editor_utf16(text, 12, true), (2, 12, 12));
+        assert_eq!(
+            next_logical_line_editor_utf16(text, 0, 0, true),
+            Some((6, 6))
+        );
     }
 }

@@ -37,6 +37,7 @@ pub mod session_io;
 pub mod settings_dialog;
 pub mod settings_dialog_paint;
 pub mod single_instance;
+pub mod source_highlight;
 pub mod spellcheck_com;
 pub mod status_bar;
 pub mod tab_bar;

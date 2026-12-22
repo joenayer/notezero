@@ -4,7 +4,7 @@ use windows_sys::Win32::Foundation::LPARAM;
 use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT, WM_PASTE,
+    SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT,
 };
 
 use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, LineEnding};
@@ -104,8 +104,17 @@ impl AppState {
     pub(crate) fn set_editor_selection(&mut self, start_lf: usize, end_lf: usize) {
         ensure_editor_hydrated_to(self, end_lf);
         let text = &self.tab().text;
-        let s = utf8_lf_to_utf16_crlf(text, start_lf);
-        let e = utf8_lf_to_utf16_crlf(text, end_lf);
+        let (s, e) = if self.is_richedit {
+            (
+                notezero::core::code_assist::utf8_lf_to_utf16_single_nl(text, start_lf),
+                notezero::core::code_assist::utf8_lf_to_utf16_single_nl(text, end_lf),
+            )
+        } else {
+            (
+                utf8_lf_to_utf16_crlf(text, start_lf),
+                utf8_lf_to_utf16_crlf(text, end_lf),
+            )
+        };
         unsafe {
             SendMessageW(self.editor, EM_SETSEL, s, e as LPARAM);
             SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
@@ -199,6 +208,7 @@ impl AppState {
                 return;
             }
             self.sync_from_editor();
+            crate::win32::source_highlight::apply_win32_live_syntax(self);
             center_editor_typewriter(self);
             update_focus_overlays(self);
             crate::win32::find_bar::refresh_badge(self);
@@ -316,9 +326,9 @@ impl AppState {
             }
             IDM_EDIT_COPY_RICH => self.copy_rich_text(),
             IDM_EDIT_COPY_REDACTED => crate::win32::secret_ui::copy_redacted_active_tab(self),
-            IDM_EDIT_PASTE => unsafe {
-                SendMessageW(self.editor, WM_PASTE, 0, 0);
-            },
+            IDM_EDIT_PASTE => {
+                crate::win32::source_highlight::paste_plain_text(self.editor, self.is_richedit);
+            }
             IDM_EDIT_CLEAN_AI => {
                 clean_active_tab_ai_output(self);
                 record_macro_step(self, notezero::core::macros::MacroStep::CleanAi);

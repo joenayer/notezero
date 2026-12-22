@@ -66,6 +66,12 @@ impl AppState {
         unsafe {
             if !self.editor.is_null() {
                 SendMessageW(self.editor, WM_SETFONT, self.editor_font as WPARAM, 1);
+                if self.is_richedit {
+                    crate::win32::source_highlight::apply_richedit_theme(
+                        self.editor,
+                        &self.palette,
+                    );
+                }
                 apply_control_theme(self.editor, self.palette.dark);
                 self.apply_editor_margins();
             }

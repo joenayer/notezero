@@ -383,16 +383,33 @@ pub(crate) fn line_col_to_utf8_byte(lf_text: &str, line: usize, col: usize) -> u
     offset
 }
 
-pub(crate) fn resolve_caret_byte(
+/// Maps a 1-char-per-newline UTF-16 offset (`RICHEDIT50W`) back into a UTF-8 byte offset in `lf_text`.
+pub(crate) fn utf16_single_nl_offset_in_lf(lf_text: &str, u16_pos: usize) -> usize {
+    let mut seen = 0usize;
+    for (idx, ch) in lf_text.char_indices() {
+        if seen >= u16_pos {
+            return idx;
+        }
+        seen += ch.len_utf16();
+    }
+    lf_text.len()
+}
+
+pub(crate) fn resolve_caret_byte_mode(
     lf_text: &str,
     u16_pos: usize,
     line: usize,
     col: usize,
     moved: bool,
     prev_byte: usize,
+    is_richedit: bool,
 ) -> usize {
     if !is_large_file(lf_text.len()) {
-        utf16_crlf_offset_in_lf(lf_text, u16_pos)
+        if is_richedit {
+            utf16_single_nl_offset_in_lf(lf_text, u16_pos)
+        } else {
+            utf16_crlf_offset_in_lf(lf_text, u16_pos)
+        }
     } else if moved {
         line_col_to_utf8_byte(lf_text, line, col)
     } else {

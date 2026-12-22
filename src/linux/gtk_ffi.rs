@@ -137,6 +137,8 @@ pub struct GtkLib {
         unsafe extern "C" fn(GtkTextBuffer, *const c_char, ...) -> GPointer,
     pub gtk_text_buffer_apply_tag_by_name:
         unsafe extern "C" fn(GtkTextBuffer, *const c_char, *const GtkTextIter, *const GtkTextIter),
+    pub gtk_text_buffer_remove_tag_by_name:
+        unsafe extern "C" fn(GtkTextBuffer, *const c_char, *const GtkTextIter, *const GtkTextIter),
     pub gtk_text_buffer_remove_all_tags:
         unsafe extern "C" fn(GtkTextBuffer, *const GtkTextIter, *const GtkTextIter),
     pub gtk_text_view_scroll_to_iter:
@@ -380,6 +382,11 @@ impl GtkLib {
                     b"gtk_text_buffer_apply_tag_by_name\0",
                 )
                 .ok_or("gtk_text_buffer_apply_tag_by_name")?,
+                gtk_text_buffer_remove_tag_by_name: load_sym(
+                    handle,
+                    b"gtk_text_buffer_remove_tag_by_name\0",
+                )
+                .ok_or("gtk_text_buffer_remove_tag_by_name")?,
                 gtk_text_buffer_remove_all_tags: load_sym(
                     handle,
                     b"gtk_text_buffer_remove_all_tags\0",
