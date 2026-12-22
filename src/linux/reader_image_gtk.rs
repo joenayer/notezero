@@ -126,6 +126,12 @@ unsafe fn insert_rgba_pixbuf(
     let Some((new_from_data, unref)) = load_pixbuf_fns() else {
         return false;
     };
+    let expected = (img.width as usize)
+        .saturating_mul(img.height as usize)
+        .saturating_mul(4);
+    if img.width == 0 || img.height == 0 || img.rgba.len() != expected {
+        return false;
+    }
     let len = img.rgba.len();
     let boxed: Box<[u8]> = img.rgba.into_boxed_slice();
     let raw_ptr = Box::into_raw(boxed) as *mut u8;

@@ -148,10 +148,8 @@ fn build_graph_scene(
     let mut edges = [(0u8, 0u8); MAX_EDGES];
     let mut labels = [""; MAX_EDGES];
     let mut n_edges = 0usize;
-    for item in items.iter().take(MAX_EDGES) {
-        if n_edges >= MAX_EDGES {
-            break;
-        }
+    let max_edges = if seq { 23 } else { MAX_EDGES };
+    for item in items.iter().take(max_edges) {
         if let Some((lhs, rhs, lbl)) = split_edge(item, seq) {
             if let (Some(a), Some(b)) = (
                 intern_box(&mut boxes, lhs, max_nodes),
@@ -168,7 +166,7 @@ fn build_graph_scene(
     }
     let cols = if seq { boxes.len() } else { boxes.len().min(3) };
     let (sx, sy, bw, bh, y0) = if seq {
-        (184, 0, 128, 34, 40)
+        (152, 0, 120, 34, 40)
     } else {
         (210, 86, 152, 38, 42)
     };
@@ -181,23 +179,25 @@ fn build_graph_scene(
         bx.h = bh;
         if seq {
             arrows.push(MermaidArrow {
-                x1: bx.x + 64,
+                x1: bx.x + 60,
                 y1: 74,
-                x2: bx.x + 64,
+                x2: bx.x + 60,
                 y2: bottom_y,
                 label: None,
                 dashed: true,
             });
         }
     }
-    for (pos, (&(a, b), &lbl)) in edges.iter().take(n_edges).zip(labels.iter()).enumerate() {
+    for pos in 0..n_edges {
+        let (a, b) = edges[pos];
+        let lbl = labels[pos];
         let (Some(ba), Some(bb)) = (boxes.get(usize::from(a)), boxes.get(usize::from(b))) else {
             continue;
         };
         let (x1, y1, x2, y2) = if seq {
             let y = 98 + pos as i32 * 38;
-            let x1 = ba.x + 64;
-            (x1, y, if a == b { x1 + 48 } else { bb.x + 64 }, y)
+            let x1 = ba.x + 60;
+            (x1, y, if a == b { x1 + 48 } else { bb.x + 60 }, y)
         } else if ba.y == bb.y {
             if ba.x <= bb.x {
                 (ba.x + bw, ba.y + 19, bb.x, bb.y + 19)
@@ -220,7 +220,7 @@ fn build_graph_scene(
     }
     let rows = boxes.len().div_ceil(cols);
     let (w, h) = if seq {
-        (40 + cols as i32 * sx - 56, bottom_y + 20)
+        (40 + cols as i32 * sx - 32, bottom_y + 20)
     } else {
         (40 + cols as i32 * sx - 58, 62 + rows as i32 * sy - 48)
     };
@@ -253,13 +253,15 @@ fn build_pie_scene(title: String, items: &[String]) -> Option<MermaidScene> {
     if total == 0 {
         return None;
     }
+    let tot = u64::from(total);
     let mut boxes = Vec::new();
     for (name, val) in rows {
         if val == 0 {
             continue;
         }
-        let pct = (val.saturating_mul(100) + total / 2) / total;
-        let w = ((val.saturating_mul(460) + total / 2) / total) as i32;
+        let v64 = u64::from(val);
+        let pct = ((v64 * 100 + tot / 2) / tot) as u32;
+        let w = ((v64 * 460 + tot / 2) / tot) as i32;
         let mut label = String::new();
         let _ = write!(label, "{name} ({pct}%)");
         boxes.push(MermaidBox {
@@ -282,8 +284,8 @@ fn build_pie_scene(title: String, items: &[String]) -> Option<MermaidScene> {
 
 /// Computes the 3 vertices of a crisp 8-direction arrowhead pointing from `(x1, y1)` to `(x2, y2)`.
 pub fn arrow_head_points(x1: i32, y1: i32, x2: i32, y2: i32) -> [(i32, i32); 3] {
-    let dx = (x2 - x1).signum();
-    let dy = (y2 - y1).signum();
+    let dx = x2.cmp(&x1) as i32;
+    let dy = y2.cmp(&y1) as i32;
     let (dx, dy) = if dx == 0 && dy == 0 { (1, 0) } else { (dx, dy) };
     [
         (x2, y2),

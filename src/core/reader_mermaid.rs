@@ -3,6 +3,13 @@
 
 use crate::core::reader::{AlertKind, DocBlock, DocSpan, ListItem, SpanStyle};
 
+#[inline(always)]
+fn pref(a: &str, b: &str) -> String {
+    let mut s = String::from(a);
+    s.push_str(b);
+    s
+}
+
 /// Parses a `mermaid` fenced code block into a structured `DocBlock::Alert` (`AlertKind::Note`)
 /// card with human-readable flow edges, participants, or diagram items.
 pub fn parse_mermaid_card(code: &str, source_line: usize) -> DocBlock {
@@ -30,7 +37,7 @@ pub fn parse_mermaid_card(code: &str, source_line: usize) -> DocBlock {
     let mut blocks: Vec<DocBlock> = vec![DocBlock::Paragraph {
         source_line,
         spans: vec![DocSpan {
-            text: format!("Mermaid Diagram · {diagram_label}"),
+            text: pref("Mermaid Diagram · ", diagram_label),
             style: title_style,
         }],
     }];
@@ -76,20 +83,22 @@ enum MermaidKind {
 
 fn detect_mermaid_kind(header: &str) -> (&'static str, MermaidKind) {
     let token = header.split_whitespace().next().unwrap_or("");
-    let lower = token.to_ascii_lowercase();
-    if lower == "flowchart" || lower == "graph" {
+    if token.eq_ignore_ascii_case("flowchart") || token.eq_ignore_ascii_case("graph") {
         ("Flowchart", MermaidKind::Flowchart)
-    } else if lower == "sequencediagram" {
+    } else if token.eq_ignore_ascii_case("sequencediagram") {
         ("Sequence Diagram", MermaidKind::Sequence)
-    } else if lower == "classdiagram" {
+    } else if token.eq_ignore_ascii_case("classdiagram") {
         ("Class Diagram", MermaidKind::Class)
-    } else if lower.starts_with("statediagram") {
+    } else if token
+        .get(..12)
+        .is_some_and(|s| s.eq_ignore_ascii_case("statediagram"))
+    {
         ("State Diagram", MermaidKind::State)
-    } else if lower == "erdiagram" {
+    } else if token.eq_ignore_ascii_case("erdiagram") {
         ("ER Diagram", MermaidKind::Er)
-    } else if lower == "gantt" {
+    } else if token.eq_ignore_ascii_case("gantt") {
         ("Gantt Chart", MermaidKind::Gantt)
-    } else if lower == "pie" {
+    } else if token.eq_ignore_ascii_case("pie") {
         ("Pie Chart", MermaidKind::Pie)
     } else {
         ("Diagram", MermaidKind::Generic)
@@ -121,7 +130,7 @@ fn extract_mermaid_details(
                 if let Some(edge) = parse_flowchart_edge(line, &mut node_labels) {
                     entries.push(edge);
                 } else if let Some(sub) = line.strip_prefix("subgraph ") {
-                    entries.push(format!("Subgraph: {}", clean_mermaid_node(sub)));
+                    entries.push(pref("Subgraph: ", &clean_mermaid_node(sub)));
                 }
             }
             MermaidKind::Sequence => {
@@ -133,34 +142,39 @@ fn extract_mermaid_details(
                     if !name.is_empty() {
                         participants.push(name.to_owned());
                     }
-                } else if let Some(msg) = parse_sequence_message(line) {
+                } else if let Some(msg) =
+                    parse_colon_arrow(line, "-->> ->> --> -> --x -x", true, false, false)
+                {
                     entries.push(msg);
                 }
             }
             MermaidKind::State => {
-                if let Some(edge) = parse_state_transition(line) {
+                if let Some(edge) = parse_colon_arrow(line, "-->", false, true, false) {
                     entries.push(edge);
                 }
             }
-            MermaidKind::Class | MermaidKind::Er => {
-                if let Some(rel) = parse_generic_arrow(line) {
+            MermaidKind::Class | MermaidKind::Er | MermaidKind::Generic => {
+                if let Some(rel) = parse_colon_arrow(
+                    line,
+                    "<|-- *-- o-- ||--o{ }o--|| --> ->",
+                    false,
+                    false,
+                    true,
+                ) {
                     entries.push(rel);
-                } else if let Some(cls) = line.strip_prefix("class ") {
-                    entries.push(format!("Class {}", cls.trim_end_matches('{').trim()));
+                } else if kind != MermaidKind::Generic {
+                    if let Some(cls) = line.strip_prefix("class ") {
+                        entries.push(pref("Class ", cls.trim_end_matches('{').trim()));
+                    }
                 }
             }
             MermaidKind::Gantt | MermaidKind::Pie => {
                 if let Some(title) = line.strip_prefix("title ") {
                     participants.push(title.trim().to_owned());
                 } else if let Some(sec) = line.strip_prefix("section ") {
-                    entries.push(format!("Section: {}", sec.trim()));
+                    entries.push(pref("Section: ", sec.trim()));
                 } else if line.contains(':') {
                     entries.push(line.replace('"', ""));
-                }
-            }
-            MermaidKind::Generic => {
-                if let Some(rel) = parse_generic_arrow(line) {
-                    entries.push(rel);
                 }
             }
         }
@@ -168,11 +182,11 @@ fn extract_mermaid_details(
 
     let summary = if !participants.is_empty() {
         let label = match kind {
-            MermaidKind::Sequence => "Participants",
-            MermaidKind::Gantt | MermaidKind::Pie => "Title",
-            _ => "Summary",
+            MermaidKind::Sequence => "Participants: ",
+            MermaidKind::Gantt | MermaidKind::Pie => "Title: ",
+            _ => "Summary: ",
         };
-        Some(format!("{label}: {}", participants.join(", ")))
+        Some(pref(label, &participants.join(", ")))
     } else {
         None
     };
@@ -278,50 +292,34 @@ fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String
         .unwrap_or_else(|| clean.to_owned())
 }
 
-fn parse_sequence_message(line: &str) -> Option<String> {
-    let arrows = ["-->>", "->>", "-->", "->", "--x", "-x"];
-    for arrow in arrows {
-        if let Some((lhs, rhs)) = line.split_once(arrow) {
-            let from = lhs.trim();
-            let (to, msg) = match rhs.split_once(':') {
-                Some((t, m)) => (t.trim(), Some(m.trim())),
-                None => (rhs.trim(), None),
-            };
-            if !from.is_empty() && !to.is_empty() {
-                return Some(format_edge(from, to, msg, true));
-            }
-        }
-    }
-    None
-}
-
-fn parse_state_transition(line: &str) -> Option<String> {
-    let (lhs, rhs) = line.split_once("-->")?;
-    let from = if lhs.trim() == "[*]" {
-        "Start/End"
+#[inline(always)]
+fn norm_mermaid_endpoint(s: &str, state: bool, clean: bool) -> String {
+    if clean {
+        clean_mermaid_node(s)
+    } else if state && s.trim() == "[*]" {
+        "Start/End".to_owned()
     } else {
-        lhs.trim()
-    };
-    let (to_raw, label) = match rhs.split_once(':') {
-        Some((t, l)) => (t.trim(), Some(l.trim())),
-        None => (rhs.trim(), None),
-    };
-    let to = if to_raw == "[*]" { "Start/End" } else { to_raw };
-    Some(format_edge(from, to, label, false))
+        s.trim().to_owned()
+    }
 }
 
-fn parse_generic_arrow(line: &str) -> Option<String> {
-    let arrows = ["<|--", "*--", "o--", "||--o{", "}o--||", "-->", "->"];
-    for arrow in arrows {
+fn parse_colon_arrow(
+    line: &str,
+    arrows: &str,
+    colon: bool,
+    state: bool,
+    clean: bool,
+) -> Option<String> {
+    for arrow in arrows.split(' ') {
         if let Some((lhs, rhs)) = line.split_once(arrow) {
-            let from = clean_mermaid_node(lhs);
             let (to_raw, label) = match rhs.split_once(':') {
                 Some((t, l)) => (t.trim(), Some(l.trim())),
                 None => (rhs.trim(), None),
             };
-            let to = clean_mermaid_node(to_raw);
+            let from = norm_mermaid_endpoint(lhs, state, clean);
+            let to = norm_mermaid_endpoint(to_raw, state, clean);
             if !from.is_empty() && !to.is_empty() {
-                return Some(format_edge(&from, &to, label, false));
+                return Some(format_edge(&from, &to, label, colon));
             }
         }
     }

@@ -251,13 +251,33 @@ struct SceneScale {
 }
 
 impl SceneScale {
-    #[inline(never)]
+    #[inline(always)]
     fn pt(&self, vx: i32, vy: i32) -> (i32, i32) {
         (
             self.l + (vx * self.w) / self.dw,
             self.t + (vy * self.h) / self.dh,
         )
     }
+}
+
+#[inline(never)]
+fn draw_mermaid_text(
+    ctx: &PaintCtx<'_>,
+    x: i32,
+    y: i32,
+    text: &str,
+    max_px: i32,
+    center: bool,
+    color: u32,
+) {
+    let fit = ctx.clip_with_ellipsis(text, ctx.fonts.small, max_px.max(1));
+    let dx = if center {
+        let (lw, _) = ctx.measure(&fit, ctx.fonts.small);
+        x - lw / 2
+    } else {
+        x
+    };
+    ctx.draw_text_at(dx, y, &fit, ctx.fonts.small, color);
 }
 
 /// Renders a Mermaid diagram `DocBlock::Alert` natively with ClearType GDI vectors & text
@@ -273,8 +293,10 @@ pub(crate) fn try_render_mermaid_block(
     let scene = parse_mermaid_alert_scene(blocks)?;
     let dpi = ctx.dpi;
     let pad6 = scale_dp(6, dpi);
-    let sw = scale_dp(scene.width as i32, dpi).min(max_w.max(scale_dp(200, dpi)));
-    let sh = scale_dp(scene.height as i32, dpi);
+    let raw_w = scale_dp(scene.width as i32, dpi).max(1);
+    let raw_h = scale_dp(scene.height as i32, dpi).max(1);
+    let sw = raw_w.min(max_w.max(1));
+    let sh = (raw_h.saturating_mul(sw) / raw_w).max(1);
     let sc = SceneScale {
         l: left,
         t: y,
@@ -293,11 +315,13 @@ pub(crate) fn try_render_mermaid_block(
             ctx.palette.code_bg,
             ctx.palette.border,
         );
-        ctx.draw_text_at(
+        draw_mermaid_text(
+            ctx,
             left + pad6 * 2,
             y + pad6,
             &scene.title,
-            ctx.fonts.small,
+            sw - pad6 * 4,
+            false,
             ctx.palette.text_muted,
         );
         unsafe {
@@ -316,11 +340,16 @@ pub(crate) fn try_render_mermaid_block(
                         gdi_seg(ctx.dc, x2, y2 - ctx.scroll_y, px, py - ctx.scroll_y);
                     }
                     if let Some(lbl) = &ar.label {
-                        ctx.draw_text_at(
-                            (x1 + x2) / 2,
+                        let lo = left + pad6;
+                        let hi = (left + sw - pad6).max(lo);
+                        let mx = ((x1 + x2) / 2).clamp(lo, hi);
+                        draw_mermaid_text(
+                            ctx,
+                            mx,
                             (y1 + y2) / 2 - pad6 * 2,
                             lbl,
-                            ctx.fonts.small,
+                            (x2 - x1).abs().max(sw / 3).min((sw - pad6 * 2).max(1)),
+                            true,
                             ctx.palette.text_muted,
                         );
                     }
@@ -347,7 +376,15 @@ pub(crate) fn try_render_mermaid_block(
             let (x1, y1) = sc.pt(bx.x, bx.y);
             let (x2, y2) = sc.pt(bx.x + bx.w, bx.y + bx.h);
             ctx.draw_round_card(x1, y1, x2, y2, fill, stroke);
-            ctx.draw_text_at(x1 + pad6, y1 + pad6, &bx.label, ctx.fonts.small, tfg);
+            draw_mermaid_text(
+                ctx,
+                x1 + pad6,
+                y1 + pad6,
+                &bx.label,
+                x2 - x1 - pad6 * 2,
+                false,
+                tfg,
+            );
         }
     }
     Some(y + sh + pad6 * 2)

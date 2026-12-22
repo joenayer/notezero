@@ -52,6 +52,9 @@ pub fn render_mermaid_rgba(scene: &MermaidScene, palette: &SemanticPalette) -> D
         }
     }
     for bx in &scene.boxes {
+        if bx.w <= 0 || bx.h <= 0 {
+            continue;
+        }
         let fill = if bx.accent {
             palette.accent
         } else {
@@ -69,14 +72,21 @@ pub fn render_mermaid_rgba(scene: &MermaidScene, palette: &SemanticPalette) -> D
         };
         c.fill_rect(bx.x, bx.y, bx.w, bx.h, fill);
         c.stroke_rect(bx.x, bx.y, bx.w, bx.h, stroke);
-        let max_chars = ((bx.w - 12).max(6) / 6) as usize;
+        let max_chars = ((bx.w.saturating_sub(12)).max(6) / 6) as usize;
         let shown: String = bx.label.chars().take(max_chars).collect();
         let tx = if bx.accent {
-            bx.x + 8
+            bx.x.saturating_add(8)
         } else {
-            bx.x + ((bx.w - (shown.chars().count() as i32) * 6) / 2).max(6)
+            bx.x.saturating_add(
+                (bx.w.saturating_sub((shown.chars().count() as i32) * 6) / 2).max(6),
+            )
         };
-        c.draw_text(tx, bx.y + (bx.h - 7) / 2, &shown, tfg);
+        c.draw_text(
+            tx,
+            bx.y.saturating_add(bx.h.saturating_sub(7) / 2),
+            &shown,
+            tfg,
+        );
     }
     DecodedImage {
         width: w,
@@ -118,21 +128,37 @@ impl Canvas {
     }
 
     fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: Rgb) {
-        for py in y..(y + h) {
-            for px in x..(x + w) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(w).min(self.w);
+        let y1 = y.saturating_add(h).min(self.h);
+        for py in y0..y1 {
+            for px in x0..x1 {
                 self.put(px, py, col);
             }
         }
     }
 
     fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: Rgb) {
-        for px in x..(x + w) {
-            self.put(px, y, col);
-            self.put(px, y + h - 1, col);
+        if w <= 0 || h <= 0 {
+            return;
         }
-        for py in y..(y + h) {
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(w).min(self.w);
+        let y1 = y.saturating_add(h).min(self.h);
+        let right = x.saturating_add(w - 1);
+        let bottom = y.saturating_add(h - 1);
+        for px in x0..x1 {
+            self.put(px, y, col);
+            self.put(px, bottom, col);
+        }
+        for py in y0..y1 {
             self.put(x, py, col);
-            self.put(x + w - 1, py, col);
+            self.put(right, py, col);
         }
     }
 
@@ -169,20 +195,23 @@ impl Canvas {
     }
 
     fn draw_text(&mut self, x: i32, y: i32, text: &str, col: Rgb) {
+        if x >= self.w || y >= self.h || y < -7 {
+            return;
+        }
         let mut cx = x;
         for ch in text.chars() {
+            if cx >= self.w {
+                break;
+            }
             let bits = glyph_5x7(ch.to_ascii_uppercase());
             for (row, &mask) in bits.iter().enumerate() {
                 for bit in 0..5 {
                     if (mask & (1 << (4 - bit))) != 0 {
-                        self.put(cx + bit, y + row as i32, col);
+                        self.put(cx.saturating_add(bit), y.saturating_add(row as i32), col);
                     }
                 }
             }
-            cx += 6;
-            if cx + 5 >= self.w {
-                break;
-            }
+            cx = cx.saturating_add(6);
         }
     }
 }
