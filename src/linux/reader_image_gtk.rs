@@ -6,9 +6,12 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
+use notezero::core::design_tokens::SemanticPalette;
+use notezero::core::mermaid_svg::{render_mermaid_rgba, MermaidScene};
 use notezero::core::reader_image::{
     downscale_rgba, load_local_image, resolve_local_image_path, DecodedImage,
 };
+use notezero::core::settings::ThemeMode;
 
 use crate::linux::gtk_ffi::{
     cstr, sanitize_for_gtk_utf8, GPointer, GtkLib, GtkTextBuffer, GtkTextIter,
@@ -111,11 +114,10 @@ fn load_cached_scaled_image(doc_path: Option<&str>, url: &str) -> Option<Decoded
     Some(scaled)
 }
 
-unsafe fn try_insert_pixbuf_image(
+unsafe fn insert_rgba_pixbuf(
     gtk: &GtkLib,
     rdr_buf: GtkTextBuffer,
-    doc_path: Option<&str>,
-    url: &str,
+    img: DecodedImage,
     alt: &str,
 ) -> bool {
     let Some(insert_pb) = gtk.gtk_text_buffer_insert_pixbuf else {
@@ -124,20 +126,17 @@ unsafe fn try_insert_pixbuf_image(
     let Some((new_from_data, unref)) = load_pixbuf_fns() else {
         return false;
     };
-    let Some(scaled) = load_cached_scaled_image(doc_path, url) else {
-        return false;
-    };
-    let len = scaled.rgba.len();
-    let boxed: Box<[u8]> = scaled.rgba.into_boxed_slice();
+    let len = img.rgba.len();
+    let boxed: Box<[u8]> = img.rgba.into_boxed_slice();
     let raw_ptr = Box::into_raw(boxed) as *mut u8;
     let pb = new_from_data(
         raw_ptr,
         0, // GDK_COLORSPACE_RGB
         1, // has_alpha = TRUE
         8,
-        scaled.width as c_int,
-        scaled.height as c_int,
-        (scaled.width * 4) as c_int,
+        img.width as c_int,
+        img.height as c_int,
+        (img.width * 4) as c_int,
         Some(destroy_rgba_box),
         len as GPointer,
     );
@@ -170,13 +169,48 @@ unsafe fn try_insert_pixbuf_image(
     true
 }
 
-/// Inserts styled segments into `rdr_buf`, substituting standalone local images with
-/// `GdkPixbuf` bitmaps and adjusting subsequent `hits` and `headings` char offsets cleanly.
+unsafe fn try_insert_pixbuf_image(
+    gtk: &GtkLib,
+    rdr_buf: GtkTextBuffer,
+    doc_path: Option<&str>,
+    url: &str,
+    alt: &str,
+) -> bool {
+    let Some(scaled) = load_cached_scaled_image(doc_path, url) else {
+        return false;
+    };
+    insert_rgba_pixbuf(gtk, rdr_buf, scaled, alt)
+}
+
+unsafe fn try_insert_mermaid_pixbuf(
+    gtk: &GtkLib,
+    rdr_buf: GtkTextBuffer,
+    scene: &MermaidScene,
+    theme: ThemeMode,
+) -> bool {
+    let palette = match theme {
+        ThemeMode::Dark => SemanticPalette::dark_mica(),
+        ThemeMode::Paper => SemanticPalette::warm_paper(),
+        ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
+    };
+    let img = render_mermaid_rgba(scene, &palette);
+    if !insert_rgba_pixbuf(gtk, rdr_buf, img, "") {
+        return false;
+    }
+    let mut end = GtkTextIter::zeroed();
+    (gtk.gtk_text_buffer_get_end_iter)(rdr_buf, &mut end);
+    (gtk.gtk_text_buffer_insert)(rdr_buf, &mut end, cstr("\n\n").as_ptr(), 2);
+    true
+}
+
+/// Inserts styled segments into `rdr_buf`, substituting standalone local images and Mermaid
+/// diagrams with `GdkPixbuf` bitmaps and adjusting subsequent `hits` and `headings` char offsets cleanly.
 pub(crate) unsafe fn insert_styled_segments_with_images(
     gtk: &GtkLib,
     rdr_buf: GtkTextBuffer,
     mut styled: StyledReaderOutput,
     doc_path: Option<&str>,
+    theme: ThemeMode,
 ) -> (Vec<LinuxReaderHit>, Vec<LinuxHeadingAnchor>) {
     let mut planned_pos: isize = 0;
     let mut shift: isize = 0;
@@ -190,9 +224,16 @@ pub(crate) unsafe fn insert_styled_segments_with_images(
             .iter()
             .find(|(idx, _, _)| *idx == seg_idx)
             .cloned();
+        let mermaid_match = styled
+            .mermaids
+            .iter()
+            .find(|(idx, _)| *idx == seg_idx)
+            .cloned();
         let before = (gtk.gtk_text_buffer_get_char_count)(rdr_buf) as isize;
         let inserted_img = if let Some((_, alt, url)) = img_match {
             try_insert_pixbuf_image(gtk, rdr_buf, doc_path, &url, &alt)
+        } else if let Some((_, scene)) = mermaid_match {
+            try_insert_mermaid_pixbuf(gtk, rdr_buf, &scene, theme)
         } else {
             false
         };

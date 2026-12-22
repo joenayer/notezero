@@ -754,6 +754,7 @@ def main() -> int:
     check_v084_reader_bitmap_and_paste_guard(errors)
     check_v084_md_table_editing_guard(errors)
     check_v084_md_syntax_hiding_guard(errors)
+    check_v084_mermaid_visual_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -763,7 +764,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (62/62): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (63/63): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1754,6 +1755,25 @@ def check_v084_md_syntax_hiding_guard(errors: list[str]) -> None:
                     f"Rule 62: {path.relative_to(ROOT).as_posix()} calls gtk_text_buffer_get_text "
                     "without literal 1 (include_hidden_chars=TRUE)"
                 )
+
+
+def check_v084_mermaid_visual_guard(errors: list[str]) -> None:
+    """Rule 63: Lock pure-Rust visual Mermaid rendering across HTML SVG, Win32, and Linux GTK 3 (#98 Slice 5)."""
+    required_tokens = [
+        ("src/core/mermaid_svg.rs", "pub fn parse_mermaid_alert_scene("),
+        ("src/core/mermaid_svg.rs", "pub fn render_mermaid_svg("),
+        ("src/core/mermaid_raster.rs", "pub fn render_mermaid_rgba("),
+        ("src/core/reader_html.rs", "render_mermaid_svg(&scene, palette)"),
+        ("src/win32/reader_image.rs", "pub(crate) fn try_render_mermaid_block("),
+        ("src/win32/reader_blocks.rs", "try_render_mermaid_block("),
+        ("src/linux/reader_tags.rs", "parse_mermaid_alert_scene(inner)"),
+        ("src/linux/reader_image_gtk.rs", "try_insert_mermaid_pixbuf("),
+        ("tests/mermaid_visual_tests.rs", "mermaid_rgba_rasterizes_bounded_visual_diagram"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 63: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

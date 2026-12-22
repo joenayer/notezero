@@ -193,6 +193,23 @@ fn extract_mermaid_details(
     (summary, items)
 }
 
+fn format_edge(from: &str, to: &str, label: Option<&str>, colon: bool) -> String {
+    let mut s = String::from(from);
+    s.push_str(" → ");
+    s.push_str(to);
+    if let Some(lbl) = label.filter(|l| !l.is_empty()) {
+        if colon {
+            s.push_str(": ");
+            s.push_str(lbl);
+        } else {
+            s.push_str(" (");
+            s.push_str(lbl);
+            s.push(')');
+        }
+    }
+    s
+}
+
 fn parse_flowchart_edge(line: &str, labels: &mut Vec<(String, String)>) -> Option<String> {
     let connectors = ["-.->", "==>", "-->", "---", "->"];
     for conn in connectors {
@@ -210,18 +227,14 @@ fn parse_flowchart_edge(line: &str, labels: &mut Vec<(String, String)>) -> Optio
             };
             let to = resolve_mermaid_node(to_raw, labels);
             if !from.is_empty() && !to.is_empty() {
-                return Some(match label {
-                    Some(lbl) if !lbl.is_empty() => format!("{from} → {to} ({lbl})"),
-                    _ => format!("{from} → {to}"),
-                });
+                return Some(format_edge(&from, &to, label, false));
             }
         }
     }
     None
 }
 
-fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String {
-    let trimmed = raw.trim();
+fn split_node_shape(trimmed: &str) -> Option<(&str, &str)> {
     for (open, close) in [
         ("((", "))"),
         ("([", "])"),
@@ -233,22 +246,29 @@ fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String
         if let Some(start) = trimmed.find(open) {
             if let Some(end) = trimmed.rfind(close) {
                 if end > start + open.len() {
-                    let id = trimmed[..start].trim();
                     let inner = trimmed[start + open.len()..end].trim().trim_matches('"');
                     if !inner.is_empty() {
-                        if !id.is_empty() {
-                            if let Some((_, val)) = labels.iter_mut().find(|(k, _)| k == id) {
-                                val.clear();
-                                val.push_str(inner);
-                            } else {
-                                labels.push((id.to_owned(), inner.to_owned()));
-                            }
-                        }
-                        return inner.to_owned();
+                        return Some((trimmed[..start].trim(), inner));
                     }
                 }
             }
         }
+    }
+    None
+}
+
+fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String {
+    let trimmed = raw.trim();
+    if let Some((id, inner)) = split_node_shape(trimmed) {
+        if !id.is_empty() {
+            if let Some((_, val)) = labels.iter_mut().find(|(k, _)| k == id) {
+                val.clear();
+                val.push_str(inner);
+            } else {
+                labels.push((id.to_owned(), inner.to_owned()));
+            }
+        }
+        return inner.to_owned();
     }
     let clean = trimmed.trim_matches('"');
     labels
@@ -268,10 +288,7 @@ fn parse_sequence_message(line: &str) -> Option<String> {
                 None => (rhs.trim(), None),
             };
             if !from.is_empty() && !to.is_empty() {
-                return Some(match msg {
-                    Some(m) if !m.is_empty() => format!("{from} → {to}: {m}"),
-                    _ => format!("{from} → {to}"),
-                });
+                return Some(format_edge(from, to, msg, true));
             }
         }
     }
@@ -280,24 +297,17 @@ fn parse_sequence_message(line: &str) -> Option<String> {
 
 fn parse_state_transition(line: &str) -> Option<String> {
     let (lhs, rhs) = line.split_once("-->")?;
-    let from = normalize_state_name(lhs.trim());
+    let from = if lhs.trim() == "[*]" {
+        "Start/End"
+    } else {
+        lhs.trim()
+    };
     let (to_raw, label) = match rhs.split_once(':') {
         Some((t, l)) => (t.trim(), Some(l.trim())),
         None => (rhs.trim(), None),
     };
-    let to = normalize_state_name(to_raw);
-    Some(match label {
-        Some(lbl) if !lbl.is_empty() => format!("{from} → {to} ({lbl})"),
-        _ => format!("{from} → {to}"),
-    })
-}
-
-fn normalize_state_name(raw: &str) -> String {
-    if raw == "[*]" {
-        "Start/End".to_owned()
-    } else {
-        raw.to_owned()
-    }
+    let to = if to_raw == "[*]" { "Start/End" } else { to_raw };
+    Some(format_edge(from, to, label, false))
 }
 
 fn parse_generic_arrow(line: &str) -> Option<String> {
@@ -311,36 +321,18 @@ fn parse_generic_arrow(line: &str) -> Option<String> {
             };
             let to = clean_mermaid_node(to_raw);
             if !from.is_empty() && !to.is_empty() {
-                return Some(match label {
-                    Some(lbl) if !lbl.is_empty() => format!("{from} → {to} ({lbl})"),
-                    _ => format!("{from} → {to}"),
-                });
+                return Some(format_edge(&from, &to, label, false));
             }
         }
     }
     None
 }
 
+#[inline(always)]
 fn clean_mermaid_node(raw: &str) -> String {
     let trimmed = raw.trim();
-    for (open, close) in [
-        ("((", "))"),
-        ("([", "])"),
-        ("[[", "]]"),
-        ("[", "]"),
-        ("(", ")"),
-        ("{", "}"),
-    ] {
-        if let Some(start) = trimmed.find(open) {
-            if let Some(end) = trimmed.rfind(close) {
-                if end > start + open.len() {
-                    let inner = trimmed[start + open.len()..end].trim().trim_matches('"');
-                    if !inner.is_empty() {
-                        return inner.to_owned();
-                    }
-                }
-            }
-        }
+    if let Some((_, inner)) = split_node_shape(trimmed) {
+        return inner.to_owned();
     }
     trimmed.trim_matches('"').to_owned()
 }

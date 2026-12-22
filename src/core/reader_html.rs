@@ -2,6 +2,7 @@
 //! All color values come exclusively from `crate::core::design_tokens::SemanticPalette`.
 
 use crate::core::design_tokens::SemanticPalette;
+use crate::core::mermaid_svg::{parse_mermaid_alert_scene, render_mermaid_svg};
 use crate::core::reader::{
     footnote_anchor_id, spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan,
     Document,
@@ -78,7 +79,7 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
          hr{{border:none;border-top:1px solid {border};margin:24px 0;}}\n"
     ));
     out.push_str("</style>\n</head>\n<body>\n<main>\n");
-    render_blocks(&doc.blocks, &mut out);
+    render_blocks(&doc.blocks, palette, &mut out);
     out.push_str("</main>\n</body>\n</html>\n");
     out
 }
@@ -319,12 +320,17 @@ fn unique_anchor_id(used: &mut Vec<String>, base: &str) -> String {
     }
 }
 
-fn render_blocks(blocks: &[DocBlock], out: &mut String) {
+fn render_blocks(blocks: &[DocBlock], palette: &SemanticPalette, out: &mut String) {
     let mut used_ids = Vec::new();
-    render_blocks_with_ids(blocks, &mut used_ids, out);
+    render_blocks_with_ids(blocks, palette, &mut used_ids, out);
 }
 
-fn render_blocks_with_ids(blocks: &[DocBlock], used_ids: &mut Vec<String>, out: &mut String) {
+fn render_blocks_with_ids(
+    blocks: &[DocBlock],
+    palette: &SemanticPalette,
+    used_ids: &mut Vec<String>,
+    out: &mut String,
+) {
     for block in blocks {
         match block {
             DocBlock::Heading { level, spans, .. } => {
@@ -358,7 +364,7 @@ fn render_blocks_with_ids(blocks: &[DocBlock], used_ids: &mut Vec<String>, out: 
             }
             DocBlock::BlockQuote { blocks: inner, .. } => {
                 out.push_str("<blockquote>\n");
-                render_blocks_with_ids(inner, used_ids, out);
+                render_blocks_with_ids(inner, palette, used_ids, out);
                 out.push_str("</blockquote>\n");
             }
             DocBlock::Alert {
@@ -366,6 +372,12 @@ fn render_blocks_with_ids(blocks: &[DocBlock], used_ids: &mut Vec<String>, out: 
                 blocks: inner,
                 ..
             } => {
+                if let Some(scene) = parse_mermaid_alert_scene(inner) {
+                    out.push_str("<div class=\"mermaid-diagram\">\n");
+                    out.push_str(&render_mermaid_svg(&scene, palette));
+                    out.push_str("\n</div>\n");
+                    continue;
+                }
                 let cls = match kind {
                     AlertKind::Note => "alert-note",
                     AlertKind::Tip => "alert-tip",
@@ -377,7 +389,7 @@ fn render_blocks_with_ids(blocks: &[DocBlock], used_ids: &mut Vec<String>, out: 
                     "<div class=\"alert {cls}\"><div class=\"alert-title\">{}</div>\n",
                     kind.label()
                 ));
-                render_blocks_with_ids(inner, used_ids, out);
+                render_blocks_with_ids(inner, palette, used_ids, out);
                 out.push_str("</div>\n");
             }
             DocBlock::List { items } => {

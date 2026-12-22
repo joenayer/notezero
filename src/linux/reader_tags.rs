@@ -3,9 +3,8 @@
 use std::ffi::c_int;
 
 use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::reader::{
-    footnote_anchor_id, AlertKind, DiffLineKind, DocBlock, DocSpan, Document,
-};
+use notezero::core::mermaid_svg::{parse_mermaid_alert_scene, MermaidScene};
+use notezero::core::reader::{footnote_anchor_id, DiffLineKind, DocBlock, DocSpan, Document};
 use notezero::core::settings::ThemeMode;
 
 /// Builds the GTK 3 CSS stylesheet for the active `ThemeMode` and zoom percentage.
@@ -59,38 +58,18 @@ pub(crate) unsafe fn ensure_reader_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme:
         let cname = cstr(name);
         !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null()
     };
-    if !has("h1") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("h1").as_ptr(),
-            cstr("scale").as_ptr(),
-            1.65_f64,
-            cstr("weight").as_ptr(),
-            PANGO_WEIGHT_BOLD,
-            null,
-        );
-    }
-    if !has("h2") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("h2").as_ptr(),
-            cstr("scale").as_ptr(),
-            1.35_f64,
-            cstr("weight").as_ptr(),
-            PANGO_WEIGHT_BOLD,
-            null,
-        );
-    }
-    if !has("h3") {
-        (gtk.gtk_text_buffer_create_tag)(
-            buf,
-            cstr("h3").as_ptr(),
-            cstr("scale").as_ptr(),
-            1.15_f64,
-            cstr("weight").as_ptr(),
-            PANGO_WEIGHT_BOLD,
-            null,
-        );
+    for (name, scale) in [("h1", 1.65_f64), ("h2", 1.35_f64), ("h3", 1.15_f64)] {
+        if !has(name) {
+            (gtk.gtk_text_buffer_create_tag)(
+                buf,
+                cstr(name).as_ptr(),
+                cstr("scale").as_ptr(),
+                scale,
+                cstr("weight").as_ptr(),
+                PANGO_WEIGHT_BOLD,
+                null,
+            );
+        }
     }
     if !has("bold") {
         (gtk.gtk_text_buffer_create_tag)(
@@ -299,6 +278,7 @@ pub(crate) struct LinuxHeadingAnchor {
 struct SegmentBuilder<'a> {
     out: Vec<(String, Vec<&'static str>)>,
     images: Vec<(usize, String, String)>,
+    mermaids: Vec<(usize, MermaidScene)>,
     hits: Vec<LinuxReaderHit>,
     headings: Vec<LinuxHeadingAnchor>,
     char_pos: usize,
@@ -428,15 +408,15 @@ impl<'a> SegmentBuilder<'a> {
                     blocks: inner,
                     ..
                 } => {
-                    let label = match kind {
-                        AlertKind::Note => "NOTE",
-                        AlertKind::Tip => "TIP",
-                        AlertKind::Important => "IMPORTANT",
-                        AlertKind::Warning => "WARNING",
-                        AlertKind::Caution => "CAUTION",
-                    };
-                    self.push(format!("▸ {label}\n"), vec!["alert"]);
-                    self.push_blocks(inner, None);
+                    if let Some(scene) = parse_mermaid_alert_scene(inner) {
+                        let idx = self.out.len();
+                        let label = format!("[mermaid: {}]\n\n", scene.title);
+                        self.push(label, vec!["quote"]);
+                        self.mermaids.push((idx, scene));
+                    } else {
+                        self.push(format!("▸ {}\n", kind.label()), vec!["alert"]);
+                        self.push_blocks(inner, None);
+                    }
                 }
                 DocBlock::List { items } => {
                     for item in items {
@@ -553,6 +533,7 @@ pub(crate) struct StyledReaderOutput {
     pub(crate) hits: Vec<LinuxReaderHit>,
     pub(crate) headings: Vec<LinuxHeadingAnchor>,
     pub(crate) images: Vec<(usize, String, String)>,
+    pub(crate) mermaids: Vec<(usize, MermaidScene)>,
 }
 
 /// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags and returns
@@ -569,7 +550,7 @@ pub(crate) unsafe fn render_document_rich(
     gtk.write_buffer(rdr_buf, "");
     let styled = build_styled_segments_with_hits(&doc.blocks, revealed_secrets);
     crate::linux::reader_image_gtk::insert_styled_segments_with_images(
-        gtk, rdr_buf, styled, doc_path,
+        gtk, rdr_buf, styled, doc_path, theme,
     )
 }
 
@@ -581,6 +562,7 @@ pub(crate) fn build_styled_segments_with_hits(
     let mut b = SegmentBuilder {
         out: Vec::new(),
         images: Vec::new(),
+        mermaids: Vec::new(),
         hits: Vec::new(),
         headings: Vec::new(),
         char_pos: 0,
@@ -593,5 +575,6 @@ pub(crate) fn build_styled_segments_with_hits(
         hits: b.hits,
         headings: b.headings,
         images: b.images,
+        mermaids: b.mermaids,
     }
 }
