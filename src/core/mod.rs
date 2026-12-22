@@ -22,6 +22,7 @@ pub mod mcp_jail;
 pub mod mcp_json;
 pub(crate) mod mcp_schema;
 pub mod mcp_server;
+pub mod md_live;
 pub mod multi_cursor;
 pub mod onenote;
 pub(crate) mod onenote_store;
