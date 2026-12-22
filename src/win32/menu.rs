@@ -35,12 +35,12 @@ use crate::win32::{
     IDM_MC_ADD_BELOW, IDM_MC_CLEAR, IDM_MC_COPY_COLUMN, IDM_MC_PASTE_COLUMN,
     IDM_VIEW_ACCENT_PRESET, IDM_VIEW_ACCENT_SYSTEM, IDM_VIEW_CLONE_OTHER_VIEW,
     IDM_VIEW_COMPARE_TABS, IDM_VIEW_DIFF_NEXT, IDM_VIEW_DIFF_PREV, IDM_VIEW_EXIT_COMPARE,
-    IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MASK_SECRETS, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB, IDM_VIEW_OUTLINE,
-    IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK,
-    IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_TYPEWRITER_MODE,
-    IDM_VIEW_WORD_WRAP, IDM_VIEW_WORKSPACE_TREE, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
-    IDM_VIEW_ZOOM_RESET,
+    IDM_VIEW_FOCUS_MODE, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_LINE_NUMBERS, IDM_VIEW_MASK_SECRETS,
+    IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_NEXT_TAB,
+    IDM_VIEW_OUTLINE, IDM_VIEW_PREV_TAB, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_TYPEWRITER_MODE, IDM_VIEW_WORD_WRAP, IDM_VIEW_WORKSPACE_TREE, IDM_VIEW_ZOOM_IN,
+    IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{AccentMode, ReaderMode, Settings, ThemeMode};
@@ -292,6 +292,7 @@ impl PopupMenus {
             add_item(view, IDM_VIEW_ZOOM_RESET, "&Restore default zoom\tCtrl+0");
             add_sep(view);
             add_item(view, IDM_VIEW_STATUS_BAR, "&Status bar");
+            add_item(view, IDM_VIEW_LINE_NUMBERS, "&Line Numbers");
             add_item(view, IDM_VIEW_WORD_WRAP, "&Word wrap\tAlt+Z");
             add_item(view, IDM_VIEW_SYNC_SCROLL, "Sync Split S&croll");
             add_item(view, IDM_VIEW_FOCUS_MODE, "Foc&us Mode\tF8");
@@ -389,6 +390,7 @@ impl PopupMenus {
             );
         }
         set(self.view, IDM_VIEW_STATUS_BAR, settings.status_bar);
+        set(self.view, IDM_VIEW_LINE_NUMBERS, settings.show_line_numbers);
         set(self.view, IDM_VIEW_OUTLINE, settings.show_outline);
         set(self.view, IDM_VIEW_WORD_WRAP, settings.word_wrap);
         set(self.view, IDM_VIEW_SYNC_SCROLL, settings.sync_scroll);

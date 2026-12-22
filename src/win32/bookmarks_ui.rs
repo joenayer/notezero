@@ -2,9 +2,9 @@
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, FillRect, LineTo, MoveToEx,
-    SelectObject, SetBkMode, SetTextColor, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC,
-    PS_SOLID, TRANSPARENT,
+    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, FillRect, GetTextMetricsW,
+    LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, HDC, PS_SOLID, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINEINDEX, EM_POSFROMCHAR};
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
@@ -19,13 +19,34 @@ use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::to_wide;
 
-/// Width in device pixels of the left Bookmark + Line-Number gutter when active.
-pub(crate) fn bookmark_gutter_width(app: &AppState) -> i32 {
-    if app.tab().bookmarks.is_empty() {
-        0
-    } else {
-        scale_dp(48, app.dpi)
+/// Computes DPI-scaled gutter width for always-on line numbers and bookmarks (#97).
+pub(crate) fn compute_gutter_width(
+    show_line_numbers: bool,
+    has_bookmarks: bool,
+    total_lines: usize,
+    dpi: u32,
+) -> i32 {
+    if !show_line_numbers && !has_bookmarks {
+        return 0;
     }
+    let dp = if total_lines >= 100_000 {
+        66
+    } else if total_lines >= 10_000 {
+        58
+    } else {
+        48
+    };
+    scale_dp(dp, dpi)
+}
+
+/// Width in device pixels of the left Line-Number + Bookmark gutter when active.
+pub(crate) fn bookmark_gutter_width(app: &AppState) -> i32 {
+    compute_gutter_width(
+        app.settings.show_line_numbers,
+        !app.tab().bookmarks.is_empty(),
+        app.tab().stats.lines,
+        app.dpi,
+    )
 }
 
 /// Toggles bookmark on the current caret line (`Ctrl+F2`).
@@ -168,6 +189,67 @@ fn apply_bookmark_buffer_edit(
     app.invalidate();
 }
 
+/// Maps a Win32 `EDIT` CRLF-encoded UTF-16 character offset to the 0-based logical line index,
+/// that logical line's byte start in LF-normalized `text`, and its CRLF UTF-16 start offset.
+pub(crate) fn logical_line_for_crlf_utf16(text: &str, target_u16: usize) -> (usize, usize, usize) {
+    let mut line0 = 0usize;
+    let mut line_byte_start = 0usize;
+    let mut line_u16_start = 0usize;
+    let mut cur_u16 = 0usize;
+    let mut prev_cr = false;
+    for (byte_idx, ch) in text.char_indices() {
+        let step_u16 = if ch == '\n' {
+            if prev_cr {
+                1
+            } else {
+                2
+            }
+        } else {
+            ch.len_utf16()
+        };
+        cur_u16 += step_u16;
+        prev_cr = ch == '\r';
+        if ch == '\n' {
+            let next_byte = byte_idx + 1;
+            if cur_u16 > target_u16 {
+                break;
+            }
+            line0 += 1;
+            line_byte_start = next_byte;
+            line_u16_start = cur_u16;
+        }
+    }
+    (line0, line_byte_start, line_u16_start)
+}
+
+/// Computes the CRLF UTF-16 offset of the next logical line after `byte_start` in `text`.
+fn next_logical_line_crlf_utf16(
+    text: &str,
+    byte_start: usize,
+    u16_start: usize,
+) -> Option<(usize, usize)> {
+    let slice = text.get(byte_start..)?;
+    let mut cur_u16 = u16_start;
+    let mut prev_cr = false;
+    for (rel_idx, ch) in slice.char_indices() {
+        let step_u16 = if ch == '\n' {
+            if prev_cr {
+                1
+            } else {
+                2
+            }
+        } else {
+            ch.len_utf16()
+        };
+        cur_u16 += step_u16;
+        prev_cr = ch == '\r';
+        if ch == '\n' {
+            return Some((byte_start + rel_idx + 1, cur_u16));
+        }
+    }
+    None
+}
+
 /// Paints the left Bookmark + Line-Number gutter synced to the Win32 `EDIT` viewport.
 pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &AppState) {
     if editor.is_null() || rect.right <= rect.left || rect.bottom <= rect.top {
@@ -185,10 +267,39 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         SelectObject(hdc, old_p);
         DeleteObject(pen);
 
+        let line_h = {
+            let prev = if !app.editor_font.is_null() {
+                SelectObject(hdc, app.editor_font)
+            } else {
+                std::ptr::null_mut()
+            };
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            let h = if !app.editor_font.is_null()
+                && GetTextMetricsW(hdc, &mut tm) != 0
+                && tm.tmHeight > 0
+            {
+                tm.tmHeight + tm.tmExternalLeading
+            } else {
+                scale_dp(18, app.dpi)
+            };
+            if !prev.is_null() {
+                SelectObject(hdc, prev);
+            }
+            h.max(12)
+        };
+
         let first_vis = SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as usize;
-        let line_h = scale_dp(18, app.dpi).max(14);
         let max_rows = ((rect.bottom - rect.top) / line_h + 2) as usize;
         let total_lines = app.tab().stats.lines.max(1);
+        let wrapped = app.settings.word_wrap;
+        let text = &app.tab().text;
+
+        let (mut cur_line0, mut cur_byte, mut cur_u16) = if wrapped {
+            let first_u16 = SendMessageW(editor, EM_LINEINDEX, first_vis, 0).max(0) as usize;
+            logical_line_for_crlf_utf16(text, first_u16)
+        } else {
+            (first_vis, 0, 0)
+        };
 
         let old_f = SelectObject(hdc, app.ui_fonts.small);
         SetBkMode(hdc, TRANSPARENT as i32);
@@ -196,60 +307,110 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         let accent_pen = CreatePen(PS_SOLID, 1, app.palette.accent);
         let dot_d = scale_dp(8, app.dpi).max(6);
         let pad_x = scale_dp(4, app.dpi);
+        let mut last_y: Option<i32> = None;
 
-        for offset in 0..max_rows {
-            let line0 = first_vis + offset;
-            if line0 >= total_lines {
+        for _ in 0..(max_rows + 2) {
+            if cur_line0 >= total_lines {
                 break;
             }
-            let char_idx = SendMessageW(editor, EM_LINEINDEX, line0, 0);
+            let char_idx = if wrapped {
+                cur_u16 as isize
+            } else {
+                SendMessageW(editor, EM_LINEINDEX, cur_line0, 0)
+            };
             if char_idx < 0 {
                 break;
             }
             let pos = SendMessageW(editor, EM_POSFROMCHAR, char_idx as usize, 0);
-            let rel_y = ((pos >> 16) & 0xFFFF) as i16 as i32;
-            let y = rect.top + rel_y;
+            let y = if pos == -1 {
+                last_y.map_or(rect.top, |py| py + line_h)
+            } else {
+                rect.top + (((pos >> 16) & 0xFFFF) as i16 as i32)
+            };
+            last_y = Some(y);
             if y > rect.bottom {
                 break;
             }
-            if y + line_h < rect.top {
-                continue;
-            }
-            let is_bm = app.tab().bookmarks.contains(line0);
-            if is_bm {
-                let cx = rect.left + pad_x;
-                let cy = y + (line_h - dot_d) / 2;
-                let ob = SelectObject(hdc, accent_br);
-                let op = SelectObject(hdc, accent_pen);
-                Ellipse(hdc, cx, cy, cx + dot_d, cy + dot_d);
-                SelectObject(hdc, ob);
-                SelectObject(hdc, op);
-            }
-            SetTextColor(
-                hdc,
+            if y + line_h >= rect.top {
+                let is_bm = app.tab().bookmarks.contains(cur_line0);
+                let is_cur = app.tab().cursor_line == cur_line0 + 1;
                 if is_bm {
-                    app.palette.accent
+                    let cx = rect.left + pad_x;
+                    let cy = y + (line_h - dot_d) / 2;
+                    let ob = SelectObject(hdc, accent_br);
+                    let op = SelectObject(hdc, accent_pen);
+                    Ellipse(hdc, cx, cy, cx + dot_d, cy + dot_d);
+                    SelectObject(hdc, ob);
+                    SelectObject(hdc, op);
+                }
+                if app.settings.show_line_numbers {
+                    SetTextColor(
+                        hdc,
+                        if is_bm {
+                            app.palette.accent
+                        } else if is_cur {
+                            app.palette.text_primary
+                        } else {
+                            app.palette.text_muted
+                        },
+                    );
+                    let mut num_r = RECT {
+                        left: rect.left + pad_x + dot_d + 2,
+                        top: y,
+                        right: rect.right - pad_x,
+                        bottom: y + line_h,
+                    };
+                    let w = to_wide(&(cur_line0 + 1).to_string());
+                    DrawTextW(
+                        hdc,
+                        w.as_ptr(),
+                        -1,
+                        &mut num_r,
+                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
+                }
+            }
+            cur_line0 += 1;
+            if wrapped {
+                if let Some((nb, nu)) = next_logical_line_crlf_utf16(text, cur_byte, cur_u16) {
+                    cur_byte = nb;
+                    cur_u16 = nu;
                 } else {
-                    app.palette.text_muted
-                },
-            );
-            let mut num_r = RECT {
-                left: rect.left + pad_x + dot_d + 2,
-                top: y,
-                right: rect.right - pad_x,
-                bottom: y + line_h,
-            };
-            let w = to_wide(&(line0 + 1).to_string());
-            DrawTextW(
-                hdc,
-                w.as_ptr(),
-                -1,
-                &mut num_r,
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
+                    break;
+                }
+            }
         }
         SelectObject(hdc, old_f);
         DeleteObject(accent_br);
         DeleteObject(accent_pen);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_97_gutter_width_scales_with_line_count_and_dpi() {
+        assert_eq!(compute_gutter_width(false, false, 10, 96), 0);
+        assert_eq!(compute_gutter_width(true, false, 10, 96), 48);
+        assert_eq!(compute_gutter_width(false, true, 10, 96), 48);
+        assert_eq!(compute_gutter_width(true, false, 12_500, 96), 58);
+        assert_eq!(compute_gutter_width(true, false, 150_000, 96), 66);
+        assert!(compute_gutter_width(true, false, 10, 144) > 48);
+    }
+
+    #[test]
+    fn issue_97_logical_line_mapping_handles_wrapped_crlf_utf16_offsets() {
+        let text = "hello\nworld\nthird";
+        // CRLF UTF-16 offsets: "hello\r\n" -> 7, "world\r\n" -> 14
+        assert_eq!(logical_line_for_crlf_utf16(text, 0), (0, 0, 0));
+        assert_eq!(logical_line_for_crlf_utf16(text, 3), (0, 0, 0));
+        assert_eq!(logical_line_for_crlf_utf16(text, 7), (1, 6, 7));
+        assert_eq!(logical_line_for_crlf_utf16(text, 10), (1, 6, 7));
+        assert_eq!(logical_line_for_crlf_utf16(text, 14), (2, 12, 14));
+        assert_eq!(next_logical_line_crlf_utf16(text, 0, 0), Some((6, 7)));
+        assert_eq!(next_logical_line_crlf_utf16(text, 6, 7), Some((12, 14)));
+        assert_eq!(next_logical_line_crlf_utf16(text, 12, 14), None);
     }
 }

@@ -157,6 +157,7 @@ pub const IDM_VIEW_DIFF_PREV: usize = 3025;
 pub const IDM_VIEW_EXIT_COMPARE: usize = 3026;
 pub const IDM_VIEW_WORKSPACE_TREE: usize = 3027;
 pub const IDM_VIEW_MASK_SECRETS: usize = 3028;
+pub const IDM_VIEW_LINE_NUMBERS: usize = 3029;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;

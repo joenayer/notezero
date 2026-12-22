@@ -87,6 +87,7 @@ pub struct Settings {
     pub zoom_percent: i32,
     pub word_wrap: bool,
     pub status_bar: bool,
+    pub show_line_numbers: bool,
     pub show_outline: bool,
     pub auto_save: bool,
     pub auto_save_delay_ms: u32,
@@ -115,6 +116,7 @@ impl Default for Settings {
             zoom_percent: 100,
             word_wrap: true,
             status_bar: true,
+            show_line_numbers: true,
             show_outline: true,
             auto_save: false,
             auto_save_delay_ms: 1000,
@@ -176,6 +178,7 @@ impl Settings {
                 }
                 "word_wrap" => s.word_wrap = parse_bool(val, s.word_wrap),
                 "status_bar" => s.status_bar = parse_bool(val, s.status_bar),
+                "show_line_numbers" => s.show_line_numbers = parse_bool(val, s.show_line_numbers),
                 "show_outline" => s.show_outline = parse_bool(val, s.show_outline),
                 "auto_save" => s.auto_save = parse_bool(val, s.auto_save),
                 "auto_save_delay_ms" => {
@@ -244,6 +247,7 @@ impl Settings {
         ));
         out.push_str(&format!("word_wrap={}\n", self.word_wrap));
         out.push_str(&format!("status_bar={}\n", self.status_bar));
+        out.push_str(&format!("show_line_numbers={}\n", self.show_line_numbers));
         out.push_str(&format!("show_outline={}\n", self.show_outline));
         out.push_str(&format!("auto_save={}\n", self.auto_save));
         out.push_str(&format!(
@@ -321,5 +325,22 @@ fn parse_bool(val: &str, default: bool) -> bool {
         "true" | "1" | "yes" | "on" => true,
         "false" | "0" | "no" | "off" => false,
         _ => default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_97_show_line_numbers_default_true_and_ini_round_trip() {
+        let def = Settings::default();
+        assert!(def.show_line_numbers);
+        let mut custom = def;
+        custom.show_line_numbers = false;
+        let ini = custom.to_ini();
+        assert!(ini.contains("show_line_numbers=false"));
+        let parsed = Settings::parse_ini(&ini);
+        assert!(!parsed.show_line_numbers);
     }
 }

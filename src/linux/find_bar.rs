@@ -325,6 +325,7 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
+    crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     let adv_byte = advance_after_replace(&text, &updated, from_byte, next_byte);
@@ -384,6 +385,7 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
+    crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.last_find_char_offset = None;

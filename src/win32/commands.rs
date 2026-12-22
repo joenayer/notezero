@@ -162,7 +162,7 @@ impl AppState {
         if cmd_id == IDC_EDITOR && notify == EN_VSCROLL as u16 {
             sync_editor_to_reader(self);
             update_focus_overlays(self);
-            if !self.tab().bookmarks.is_empty() {
+            if self.settings.show_line_numbers || !self.tab().bookmarks.is_empty() {
                 self.invalidate();
             }
             return;
@@ -440,6 +440,12 @@ impl AppState {
             }
             IDM_VIEW_STATUS_BAR => {
                 self.settings.status_bar = !self.settings.status_bar;
+                self.refresh_menus();
+                self.layout_children();
+                self.invalidate();
+            }
+            IDM_VIEW_LINE_NUMBERS => {
+                self.settings.show_line_numbers = !self.settings.show_line_numbers;
                 self.refresh_menus();
                 self.layout_children();
                 self.invalidate();
