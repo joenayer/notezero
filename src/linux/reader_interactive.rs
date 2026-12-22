@@ -10,13 +10,13 @@ use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::{compute_stats, encode_bytes};
+use notezero::core::file_watch::{DiskBaseline, FileStamp};
 use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
 use notezero::core::reader::detect_format;
 use notezero::core::search::{
     replace_all_mode_bounded, replace_first_mode, SearchMode, SearchOptions,
 };
 use notezero::core::security::is_safe_link;
-use notezero::core::undo::UndoStack;
 use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
 
 use crate::linux::gtk_ffi::{
@@ -24,18 +24,19 @@ use crate::linux::gtk_ffi::{
     GTK_TEXT_WINDOW_TEXT,
 };
 use crate::linux::reader_tags::{LinuxHitKind, LinuxReaderHit};
-use crate::linux::{LinuxApp, LinuxTab};
-
-pub(crate) fn new_undo_stack(initial: &str) -> UndoStack {
-    UndoStack::new(initial.to_owned())
-}
+use crate::linux::{file_watch, LinuxApp, LinuxTab};
 
 pub(crate) fn record_undo_snapshot(tab: &mut LinuxTab, text: &str) {
-    let _ = tab.undo.push(text.to_owned());
+    // Text too large to snapshot is not the saved text: stay dirty, or auto-reload discards it.
+    if !tab.undo.push(text.to_owned()) {
+        tab.undo.clear_saved();
+    }
 }
 
 pub(crate) fn record_undo_transition(tab: &mut LinuxTab, before: &str, after: &str) {
-    let _ = tab.undo.record_transition(before, after.to_owned());
+    if !tab.undo.record_transition(before, after.to_owned()) {
+        tab.undo.clear_saved();
+    }
 }
 
 pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
@@ -131,6 +132,7 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     let stats = compute_stats(&text);
     let prefix = if tab.dirty { "*" } else { "" };
     let ro = if tab.read_only { " [Read-Only]" } else { "" };
+    let ro = format!("{ro}{}", tab.disk.badge());
     let tab_lbl = cstr(&format!("{prefix}{}", tab.title));
     (app.gtk.gtk_notebook_set_tab_label_text)(app.notebook, tab.page_root, tab_lbl.as_ptr());
 
@@ -163,15 +165,20 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
         return;
     };
     let is_one = notezero::core::onenote::is_onenote_extension(app.tabs[idx].path.as_deref());
-    let target_path = if !save_as && !is_one && !app.tabs[idx].read_only {
+    let own_path = if !save_as && !is_one && !app.tabs[idx].read_only {
         app.tabs[idx].path.clone()
     } else {
         None
-    }
-    .or_else(|| app.choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "Save File"));
-    let Some(path) = target_path else {
+    };
+    let picked = own_path.is_none();
+    let Some(path) =
+        own_path.or_else(|| app.choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "Save File"))
+    else {
         return;
     };
+    if !file_watch::confirm_overwrite(app, idx, &path, picked) {
+        return;
+    }
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
     let text = app.gtk.read_buffer(src_buf);
     let (bytes, _) = encode_bytes(&text, app.tabs[idx].encoding, app.tabs[idx].line_ending);
@@ -182,6 +189,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
                 .and_then(|n| n.to_str())
                 .unwrap_or(&path)
                 .to_owned();
+            app.tabs[idx].disk = DiskBaseline::synced(FileStamp::read_from_path(&path));
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
             app.tabs[idx].dirty = false;
@@ -195,18 +203,10 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
         Err(e) => {
             let msg = format!("Save failed ({path}): {e}");
             eprintln!("notezero: {msg}");
-            set_status_notice(app, &msg);
+            file_watch::note_failed_save(&mut app.tabs[idx], &path);
+            app.status_notice = Some(msg);
+            app.refresh_reader_and_status(idx);
         }
-    }
-}
-
-pub(crate) unsafe fn mark_last_tab_read_only(app: &mut LinuxApp) {
-    if let Some(t) = app.tabs.last_mut() {
-        t.read_only = true;
-        (app.gtk.gtk_text_view_set_editable)(t.src_view, 0);
-    }
-    if let Some(idx) = app.active_index() {
-        refresh_reader_and_status(app, idx);
     }
 }
 
