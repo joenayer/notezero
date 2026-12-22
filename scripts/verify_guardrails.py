@@ -746,6 +746,7 @@ def main() -> int:
     check_v084_macro_output_budget_guard(errors)
     check_v084_linux_recovery_timer_guard(errors)
     check_v084_regex_dollar_escape_guard(errors)
+    check_v084_regex_lazy_boundary_flags_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -755,7 +756,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (54/54): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (55/55): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1547,6 +1548,28 @@ def check_v084_regex_dollar_escape_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 54: {rel} must contain {token!r}")
+
+
+def check_v084_regex_lazy_boundary_flags_guard(errors: list[str]) -> None:
+    """Rule 55: Lock lazy quantifiers, \\b/\\B word boundaries, (?:...) & (?i)/(?s)/(?m) (#96)."""
+    required_tokens = [
+        ("src/core/regex_parse.rs", "const MAX_PARSE_DEPTH: usize"),
+        ("src/core/regex_parse.rs", "WordBoundary {"),
+        ("src/core/regex_parse.rs", "ScopedFlags {"),
+        ("src/core/regex_parse.rs", "lazy: bool,"),
+        ("src/core/regex_parse.rs", "fn try_parse_standalone_flags("),
+        ("src/core/regex.rs", "Node::WordBoundary { negated }"),
+        ("src/core/regex.rs", "Node::ScopedFlags { flags, inner }"),
+        ("src/core/regex.rs", "fn eval_repeat_atomic("),
+        (
+            "tests/regex_search_tests.rs",
+            "fn issue_96_regex_lazy_quantifiers_word_boundaries_noncap_and_inline_flags",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 55: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

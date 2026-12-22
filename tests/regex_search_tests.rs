@@ -342,3 +342,180 @@ fn issue_94_regex_replacement_escapes_literal_dollar_cleanly() {
     assert_eq!(updated, "world-hello ($9=, $5)\nbar-foo ($9=, $5)\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn issue_96_regex_lazy_quantifiers_word_boundaries_noncap_and_inline_flags() {
+    let opts = SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        wrap_around: true,
+    };
+
+    // 1. Lazy quantifiers: *?, +?, ??, {m,n}? match minimal spans instead of greedy.
+    let re_star = CompiledRegex::compile(r#"".*?""#, true).unwrap();
+    let ms: Vec<&str> = re_star
+        .find_all(r#""a" and "b" and "c""#)
+        .into_iter()
+        .map(|m| &r#""a" and "b" and "c""#[m.start..m.end])
+        .collect();
+    assert_eq!(ms, vec![r#""a""#, r#""b""#, r#""c""#]);
+
+    let re_plus = CompiledRegex::compile(r"<.+?>", true).unwrap();
+    let tags: Vec<&str> = re_plus
+        .find_all("<b>bold</b><i>ital</i>")
+        .into_iter()
+        .map(|m| &"<b>bold</b><i>ital</i>"[m.start..m.end])
+        .collect();
+    assert_eq!(tags, vec!["<b>", "</b>", "<i>", "</i>"]);
+
+    let re_opt = CompiledRegex::compile(r"a??b", true).unwrap();
+    let opt_ms: Vec<&str> = re_opt
+        .find_all("ab")
+        .into_iter()
+        .map(|m| &"ab"[m.start..m.end])
+        .collect();
+    assert_eq!(opt_ms, vec!["ab"]);
+
+    let re_opt2 = CompiledRegex::compile(r"ba??", true).unwrap();
+    let opt2_ms: Vec<&str> = re_opt2
+        .find_all("ba")
+        .into_iter()
+        .map(|m| &"ba"[m.start..m.end])
+        .collect();
+    assert_eq!(opt2_ms, vec!["b"]);
+
+    let re_brace = CompiledRegex::compile(r"a{1,3}?", true).unwrap();
+    let brace_ms: Vec<&str> = re_brace
+        .find_all("aaa")
+        .into_iter()
+        .map(|m| &"aaa"[m.start..m.end])
+        .collect();
+    assert_eq!(brace_ms, vec!["a", "a", "a"]);
+
+    // Lazy quantifier on a non-atomic group (?:ab)+?
+    let re_grp_lazy = CompiledRegex::compile(r"(?:ab)+?", true).unwrap();
+    let grp_ms: Vec<&str> = re_grp_lazy
+        .find_all("ababab")
+        .into_iter()
+        .map(|m| &"ababab"[m.start..m.end])
+        .collect();
+    assert_eq!(grp_ms, vec!["ab", "ab", "ab"]);
+
+    // 2. Word boundaries \b and \B (must NOT match literal 'b'/'B').
+    let re_wb = CompiledRegex::compile(r"\bfoo\b", true).unwrap();
+    assert!(re_wb.find_all("bfoob").is_empty());
+    let wb_src = "foo foobar barfoo foo_bar foo!";
+    let wb_ms: Vec<(usize, usize)> = re_wb
+        .find_all(wb_src)
+        .into_iter()
+        .map(|m| (m.start, m.end))
+        .collect();
+    assert_eq!(wb_ms, vec![(0, 3), (26, 29)]);
+
+    let re_nwb = CompiledRegex::compile(r"\Bfoo\B", true).unwrap();
+    let nwb_src = "foo xfooy foobar";
+    let nwb_ms: Vec<&str> = re_nwb
+        .find_all(nwb_src)
+        .into_iter()
+        .map(|m| &nwb_src[m.start..m.end])
+        .collect();
+    assert_eq!(nwb_ms, vec!["foo"]);
+
+    // 3. Non-capturing groups (?:...) do not shift capture indices $1..$9.
+    let (replaced, count) = replace_all_mode(
+        "http://example.com https://notezero.dev",
+        r"(?:https?)://([\w.]+)",
+        "host=$1",
+        opts,
+        SearchMode::Regex,
+    );
+    assert_eq!(count, 2);
+    assert_eq!(replaced, "host=example.com host=notezero.dev");
+
+    // 4. Inline flags: (?i), (?-i), (?s), (?-s), and scoped (?i:...) / (?s:...).
+    let re_ci = CompiledRegex::compile(r"(?i)hello", true).unwrap();
+    assert_eq!(re_ci.find_all("HeLLo world HELLO").len(), 2);
+
+    let re_scoped = CompiledRegex::compile(r"(?i:foo)BAR", true).unwrap();
+    assert_eq!(re_scoped.find_all("FooBAR fooBAR fOoBar").len(), 2);
+
+    let re_toggle = CompiledRegex::compile(r"a(?i)b(?-i)c", true).unwrap();
+    assert_eq!(re_toggle.find_all("aBc abc aBC").len(), 2);
+
+    let re_dotall = CompiledRegex::compile(r"(?s)start.*?end", true).unwrap();
+    let multi = "start\nline2\nend and start\nline3\nend";
+    let dot_ms: Vec<&str> = re_dotall
+        .find_all(multi)
+        .into_iter()
+        .map(|m| &multi[m.start..m.end])
+        .collect();
+    assert_eq!(dot_ms, vec!["start\nline2\nend", "start\nline3\nend"]);
+
+    // Top-level inline flag applies across alternation branches; (?-m) disables multiline ^/$.
+    let re_alt_ci = CompiledRegex::compile(r"(?i)cat|dog", true).unwrap();
+    assert_eq!(re_alt_ci.find_all("CAT and Dog").len(), 2);
+
+    let re_noml = CompiledRegex::compile(r"(?-m)^second$", true).unwrap();
+    assert!(re_noml.find_all("first\nsecond\nthird").is_empty());
+    let re_ml = CompiledRegex::compile(r"(?m)^second$", true).unwrap();
+    assert_eq!(re_ml.find_all("first\nsecond\nthird").len(), 1);
+
+    // Lazy ReDoS pattern still terminates within the bounded step budget.
+    let re_lazy_redos = CompiledRegex::compile(r"(a+?)+b", true).unwrap();
+    assert!(re_lazy_redos.find_all(&"a".repeat(2_000)).is_empty());
+
+    // Nested scoped flags and backtracking across flag boundaries.
+    let re_nested = CompiledRegex::compile(r"(?i:a(?-i:b)c)", true).unwrap();
+    assert_eq!(re_nested.find_all("AbC ABC abc").len(), 2);
+
+    let re_bt_flags = CompiledRegex::compile(r"(?i:a|ab)C", true).unwrap();
+    let bt_ms: Vec<&str> = re_bt_flags
+        .find_all("ABC")
+        .into_iter()
+        .map(|m| &"ABC"[m.start..m.end])
+        .collect();
+    assert_eq!(bt_ms, vec!["ABC"]);
+
+    // Standalone flag scoped strictly inside a non-capturing group.
+    let re_grp_flag = CompiledRegex::compile(r"(?:(?i)a)b", true).unwrap();
+    assert_eq!(re_grp_flag.find_all("Ab AB ab").len(), 2);
+
+    // Unicode word boundaries and empty-string boundary behavior.
+    let re_uni_wb = CompiledRegex::compile(r"\bcafé\b", true).unwrap();
+    assert_eq!(re_uni_wb.find_all("café naïve xcafé").len(), 1);
+    assert!(CompiledRegex::compile(r"\b", true)
+        .unwrap()
+        .find_all("")
+        .is_empty());
+    assert_eq!(
+        CompiledRegex::compile(r"\B", true)
+            .unwrap()
+            .find_all("")
+            .len(),
+        1
+    );
+
+    // Zero-width lazy loops and non-atomic lazy alternation terminate cleanly.
+    let re_zw1 = CompiledRegex::compile(r"(?:)*?", true).unwrap();
+    assert_eq!(re_zw1.find_all("ab").len(), 3);
+    let re_zw2 = CompiledRegex::compile(r"(?:){2,4}?", true).unwrap();
+    assert_eq!(re_zw2.find_all("a").len(), 2);
+    let re_alt_lazy = CompiledRegex::compile(r"(a|aa)+?", true).unwrap();
+    let alt_ms: Vec<&str> = re_alt_lazy
+        .find_all("aaa")
+        .into_iter()
+        .map(|m| &"aaa"[m.start..m.end])
+        .collect();
+    assert_eq!(alt_ms, vec!["a", "a", "a"]);
+
+    // Deeply nested groups and repeated standalone flags are capped safely (no stack overflow).
+    assert!(CompiledRegex::compile(&"(?i)".repeat(2_000), true).is_none());
+    let deep_groups = format!("{}a{}", "(?:".repeat(2_000), ")".repeat(2_000));
+    assert!(CompiledRegex::compile(&deep_groups, true).is_none());
+
+    // Invalid inline flag syntax fails cleanly without panicking.
+    assert!(CompiledRegex::compile(r"(?z)abc", true).is_none());
+    assert!(CompiledRegex::compile(r"(?", true).is_none());
+    assert!(CompiledRegex::compile(r"(?-)abc", true).is_none());
+    assert!(CompiledRegex::compile(r"(?i)*", true).is_none());
+}

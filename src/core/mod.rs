@@ -41,6 +41,7 @@ pub mod reader_search;
 pub mod reader_structured;
 pub mod reader_xml;
 pub mod regex;
+pub(crate) mod regex_parse;
 pub mod search;
 pub mod search_badge;
 pub mod secret_shield;
