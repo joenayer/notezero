@@ -188,7 +188,8 @@ impl<'a> ScopedPath<'a> {
         if unsafe { (api.create_path)(FILL_MODE_ALTERNATE, &mut raw) } != 0 || raw.is_null() {
             return None;
         }
-        let r = radius.clamp(0.5, (w * 0.5).min(h * 0.5));
+        let max_r = (w * 0.5).min(h * 0.5).max(0.5);
+        let r = radius.max(0.5).min(max_r);
         let d = r * 2.0;
         unsafe {
             let _ = (api.add_path_arc)(raw, x, y, d, d, 180.0, 90.0);

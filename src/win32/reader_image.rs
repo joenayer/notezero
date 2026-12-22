@@ -260,7 +260,7 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
     let img = match dib_to_rgba(&dib_bytes) {
         Ok(img) => img,
         Err(err) => {
-            app.status_notice = Some(StatusNotice::warn(format!("Image paste failed: {err}")));
+            app.status_notice = Some(StatusNotice::warn(err));
             app.invalidate();
             return true;
         }
@@ -274,7 +274,7 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
             unsafe {
                 SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as isize);
             }
-            app.status_notice = Some(StatusNotice::info(format!("Saved pasted image: {snippet}")));
+            app.status_notice = Some(StatusNotice::info(snippet));
             app.invalidate();
         }
         Err(err) => {

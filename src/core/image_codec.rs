@@ -20,27 +20,31 @@ pub struct DecodedImage {
 
 /// Decodes PNG or BMP bytes into an RGBA8 `DecodedImage`.
 pub fn decode_image_bytes(bytes: &[u8]) -> Result<DecodedImage, String> {
+    decode_image_inner(bytes).map_err(str::to_owned)
+}
+
+fn decode_image_inner(bytes: &[u8]) -> Result<DecodedImage, &'static str> {
     if bytes.len() > MAX_IMAGE_FILE_BYTES {
-        return Err("Image exceeds 16 MiB limit".to_owned());
+        return Err("Image exceeds 16 MiB limit");
     }
     if bytes.len() >= 8 && bytes[..8] == PNG_SIG {
         decode_png(bytes)
     } else if bytes.len() >= 2 && &bytes[..2] == b"BM" {
         decode_bmp(bytes)
     } else {
-        Err("Unsupported image format (expected PNG or BMP)".to_owned())
+        Err("Unsupported image format (expected PNG or BMP)")
     }
 }
 
-fn validate_dims(w: u32, h: u32) -> Result<usize, String> {
+fn validate_dims(w: u32, h: u32) -> Result<usize, &'static str> {
     if w == 0 || h == 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
-        return Err("Image dimensions out of bounds".to_owned());
+        return Err("Image dimensions out of bounds");
     }
     let pixels = (w as usize)
         .checked_mul(h as usize)
-        .ok_or_else(|| "Image size overflow".to_owned())?;
+        .ok_or("Image size overflow")?;
     if pixels > MAX_IMAGE_PIXELS {
-        return Err("Image pixel count exceeds 8M limit".to_owned());
+        return Err("Image pixel count exceeds 8M limit");
     }
     Ok(pixels)
 }
@@ -58,7 +62,7 @@ fn le_i32(b: &[u8], o: usize) -> Option<i32> {
     b.get(o..o + 4)?.try_into().ok().map(i32::from_le_bytes)
 }
 
-fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
+fn decode_png(bytes: &[u8]) -> Result<DecodedImage, &'static str> {
     let mut pos = 8usize;
     let mut width = 0u32;
     let mut height = 0u32;
@@ -84,22 +88,22 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
             .ok_or("Truncated PNG chunk data")?;
         let expected_crc = be_u32(bytes, data_end).ok_or("Truncated PNG CRC")?;
         if crc32_ieee(&bytes[pos + 4..data_end]) != expected_crc {
-            return Err("Corrupt PNG chunk CRC-32".to_owned());
+            return Err("Corrupt PNG chunk CRC-32");
         }
         if !got_ihdr && ctype != b"IHDR" {
-            return Err("PNG IHDR must be first chunk".to_owned());
+            return Err("PNG IHDR must be first chunk");
         }
         match ctype {
             b"IHDR" => {
                 if got_ihdr || len != 13 {
-                    return Err("Invalid or duplicate PNG IHDR".to_owned());
+                    return Err("Invalid or duplicate PNG IHDR");
                 }
                 width = be_u32(data, 0).ok_or("Bad IHDR width")?;
                 height = be_u32(data, 4).ok_or("Bad IHDR height")?;
                 bit_depth = data[8];
                 color_type = data[9];
                 if data[10] != 0 || data[11] != 0 || data[12] != 0 {
-                    return Err("Unsupported PNG compression/filter/interlace".to_owned());
+                    return Err("Unsupported PNG compression/filter/interlace");
                 }
                 let _ = validate_dims(width, height)?;
                 let depth_ok = match color_type {
@@ -109,13 +113,13 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
                     _ => false,
                 };
                 if !depth_ok {
-                    return Err("Unsupported PNG color type or bit depth".to_owned());
+                    return Err("Unsupported PNG color type or bit depth");
                 }
                 got_ihdr = true;
             }
             b"PLTE" => {
                 if got_plte || (len / 3) * 3 != len || len == 0 || len > 768 {
-                    return Err("Invalid or duplicate PNG PLTE chunk".to_owned());
+                    return Err("Invalid or duplicate PNG PLTE chunk");
                 }
                 got_plte = true;
                 let mut k = 0usize;
@@ -126,14 +130,14 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
             }
             b"tRNS" => {
                 if got_trns {
-                    return Err("Duplicate PNG tRNS chunk".to_owned());
+                    return Err("Duplicate PNG tRNS chunk");
                 }
                 got_trns = true;
                 trns.extend_from_slice(data);
             }
             b"IDAT" => {
                 if idat.len().saturating_add(len) > MAX_IMAGE_FILE_BYTES {
-                    return Err("PNG IDAT exceeds size limit".to_owned());
+                    return Err("PNG IDAT exceeds size limit");
                 }
                 idat.extend_from_slice(data);
             }
@@ -144,13 +148,13 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
     }
 
     if !got_ihdr || idat.len() < 6 {
-        return Err("Missing PNG IHDR or IDAT".to_owned());
+        return Err("Missing PNG IHDR or IDAT");
     }
     let cmf = idat[0];
     let flg = idat[1];
     let zhdr = ((cmf as u16) << 8) | (flg as u16);
     if (cmf & 0x0F) != 8 || (zhdr / 31) * 31 != zhdr || (flg & 0x20) != 0 {
-        return Err("Invalid PNG zlib header".to_owned());
+        return Err("Invalid PNG zlib header");
     }
 
     let channels: usize = match color_type {
@@ -158,7 +162,7 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         2 => 3,
         4 => 2,
         6 => 4,
-        _ => return Err("Unsupported PNG color type".to_owned()),
+        _ => return Err("Unsupported PNG color type"),
     };
     let bpp = (channels * bit_depth as usize).div_ceil(8);
     let stride = (width as usize)
@@ -169,13 +173,14 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         .checked_mul(stride + 1)
         .ok_or("PNG raw buffer overflow")?;
     let mut raw = Vec::new();
-    inflate_raw_into(&idat[2..idat.len() - 4], &mut raw, expected_raw)?;
+    inflate_raw_into(&idat[2..idat.len() - 4], &mut raw, expected_raw)
+        .map_err(|_| "PNG inflate failed")?;
     if raw.len() < expected_raw {
-        return Err("Truncated PNG inflated scanlines".to_owned());
+        return Err("Truncated PNG inflated scanlines");
     }
     let expected_adler = be_u32(&idat, idat.len() - 4).ok_or("Missing PNG zlib Adler-32")?;
     if adler32(&raw) != expected_adler {
-        return Err("Corrupt PNG zlib Adler-32 checksum".to_owned());
+        return Err("Corrupt PNG zlib Adler-32 checksum");
     }
 
     let mut prev = vec![0u8; stride];
@@ -210,7 +215,7 @@ fn unfilter_png_row(
     prev: &[u8],
     cur: &mut [u8],
     bpp: usize,
-) -> Result<(), String> {
+) -> Result<(), &'static str> {
     match filter {
         0 => cur.copy_from_slice(src),
         1 => {
@@ -239,7 +244,7 @@ fn unfilter_png_row(
                 cur[i] = src[i].wrapping_add(paeth(a, b, c));
             }
         }
-        _ => return Err("Unknown PNG scanline filter".to_owned()),
+        _ => return Err("Unknown PNG scanline filter"),
     }
     Ok(())
 }
@@ -267,7 +272,7 @@ fn expand_png_row(
     palette: &[[u8; 3]],
     trns: &[u8],
     out: &mut Vec<u8>,
-) -> Result<(), String> {
+) -> Result<(), &'static str> {
     let step = if bit_depth == 16 { 2 } else { 1 };
     if bit_depth < 8 {
         let mask = (1u8 << bit_depth) - 1;
@@ -349,31 +354,35 @@ fn expand_png_row(
                 out.extend_from_slice(&[px[0], px[step], px[2 * step], px[3 * step]]);
             }
         }
-        _ => return Err("Unsupported PNG color type".to_owned()),
+        _ => return Err("Unsupported PNG color type"),
     }
     Ok(())
 }
 
-fn decode_bmp(bytes: &[u8]) -> Result<DecodedImage, String> {
+fn decode_bmp(bytes: &[u8]) -> Result<DecodedImage, &'static str> {
     if bytes.len() < 54 {
-        return Err("Truncated BMP header".to_owned());
+        return Err("Truncated BMP header");
     }
     let pixel_offset = le_u32(bytes, 10).ok_or("Bad BMP offset")? as usize;
     let dib_size = le_u32(bytes, 14).ok_or("Bad BMP DIB size")? as usize;
     if dib_size < 40 || pixel_offset < 14 + dib_size || pixel_offset >= bytes.len() {
-        return Err("Unsupported BMP header layout".to_owned());
+        return Err("Unsupported BMP header layout");
     }
     decode_dib_with_pixels(&bytes[14..], &bytes[pixel_offset..])
 }
 
 /// Converts a Windows `CF_DIB` (`BITMAPINFOHEADER` + pixels) clipboard buffer into RGBA8.
 pub fn dib_to_rgba(dib: &[u8]) -> Result<DecodedImage, String> {
+    dib_to_rgba_inner(dib).map_err(str::to_owned)
+}
+
+fn dib_to_rgba_inner(dib: &[u8]) -> Result<DecodedImage, &'static str> {
     if dib.len() < 40 {
-        return Err("Truncated CF_DIB header".to_owned());
+        return Err("Truncated CF_DIB header");
     }
     let dib_size = le_u32(dib, 0).ok_or("Bad DIB size")? as usize;
     if dib_size < 40 || dib_size >= dib.len() {
-        return Err("Invalid CF_DIB header size".to_owned());
+        return Err("Invalid CF_DIB header size");
     }
     let compression = le_u32(dib, 16).ok_or("Bad DIB compression")?;
     let extra_masks = if compression == 3 && dib_size == 40 {
@@ -383,22 +392,22 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<DecodedImage, String> {
     };
     let px_start = dib_size.saturating_add(extra_masks);
     if px_start >= dib.len() {
-        return Err("Truncated CF_DIB pixel data".to_owned());
+        return Err("Truncated CF_DIB pixel data");
     }
     decode_dib_with_pixels(dib, &dib[px_start..])
 }
 
-fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, String> {
+fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, &'static str> {
     let dib_size = le_u32(dib, 0).ok_or("Bad DIB size")? as usize;
     let w_raw = le_i32(dib, 4).ok_or("Bad DIB width")?;
     let h_raw = le_i32(dib, 8).ok_or("Bad DIB height")?;
     let bpp = le_u16(dib, 14).ok_or("Bad DIB bpp")?;
     let compression = le_u32(dib, 16).ok_or("Bad DIB compression")?;
     if w_raw <= 0 || h_raw == 0 || h_raw == i32::MIN {
-        return Err("Invalid DIB dimensions".to_owned());
+        return Err("Invalid DIB dimensions");
     }
     if !matches!(bpp, 24 | 32) || !matches!(compression, 0 | 3) || (compression == 3 && bpp != 32) {
-        return Err("Unsupported DIB bit depth or compression".to_owned());
+        return Err("Unsupported DIB bit depth or compression");
     }
     let masks = if compression == 3 {
         let r = le_u32(dib, 40).ok_or("Missing BI_BITFIELDS R mask")?;
@@ -410,7 +419,7 @@ fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, Str
             0
         };
         if r == 0 || g == 0 || b == 0 || (r & g) != 0 || (r & b) != 0 || (g & b) != 0 {
-            return Err("Invalid BI_BITFIELDS channel masks".to_owned());
+            return Err("Invalid BI_BITFIELDS channel masks");
         }
         Some((r, g, b, a))
     } else {
@@ -427,7 +436,7 @@ fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, Str
         .checked_mul(height as usize)
         .ok_or("DIB stride overflow")?;
     if pixels.len() < needed {
-        return Err("Truncated DIB pixel buffer".to_owned());
+        return Err("Truncated DIB pixel buffer");
     }
 
     let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -497,7 +506,7 @@ fn extract_mask_channel(px: u32, mask: u32) -> u8 {
 
 /// Encodes an RGBA8 image into a valid PNG (RFC 1950 zlib stored blocks, zero external crates).
 pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
-    let pixels = validate_dims(width, height)?;
+    let pixels = validate_dims(width, height).map_err(str::to_owned)?;
     if rgba.len() != pixels * 4 {
         return Err("RGBA buffer length mismatch".to_owned());
     }

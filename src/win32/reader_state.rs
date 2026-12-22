@@ -175,7 +175,8 @@ impl ReaderViewState {
         let min_thumb = scale_dp(24, dpi) as f32;
         let thumb_h = ((h as f32 / self.content_height as f32) * track_h as f32)
             .round()
-            .clamp(min_thumb, track_h as f32) as i32;
+            .max(min_thumb)
+            .min(track_h as f32) as i32;
         let max_s = (self.content_height - h).max(1);
         let thumb_y =
             track_pad + ((self.scroll_y as f32 / max_s as f32) * (track_h - thumb_h) as f32) as i32;

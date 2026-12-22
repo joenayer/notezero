@@ -115,11 +115,11 @@ fn hex_val(b: u8) -> Option<u8> {
 pub fn load_local_image(doc_path: Option<&str>, img_url: &str) -> Result<DecodedImage, String> {
     let path = resolve_local_image_path(doc_path, img_url)
         .ok_or_else(|| "Image path is not a safe local file".to_owned())?;
-    let meta = fs::metadata(&path).map_err(|e| format!("Image metadata error: {e}"))?;
+    let meta = fs::metadata(&path).map_err(|_| "Image metadata error".to_owned())?;
     if meta.len() as usize > MAX_IMAGE_FILE_BYTES {
         return Err("Image exceeds 16 MiB limit".to_owned());
     }
-    let bytes = fs::read(&path).map_err(|e| format!("Image read error: {e}"))?;
+    let bytes = fs::read(&path).map_err(|_| "Image read error".to_owned())?;
     decode_image_bytes(&bytes)
 }
 
@@ -181,7 +181,7 @@ pub fn save_pasted_png(
     .parent()
     .ok_or_else(|| "Invalid document directory".to_owned())?;
     let assets_dir = doc_dir.join("assets");
-    fs::create_dir_all(&assets_dir).map_err(|e| format!("Failed to create assets dir: {e}"))?;
+    fs::create_dir_all(&assets_dir).map_err(|_| "Failed to create assets dir".to_owned())?;
 
     let pixels = (img.width as usize).saturating_mul(img.height as usize);
     let scaled_storage;
@@ -211,17 +211,17 @@ pub fn save_pasted_png(
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Failed to create temp image: {e}")),
+            Err(_) => return Err("Failed to create temp image".to_owned()),
         };
-        if let Err(e) = file.write_all(&png).and_then(|()| file.sync_all()) {
+        if file.write_all(&png).and_then(|()| file.sync_all()).is_err() {
             drop(file);
             let _ = fs::remove_file(&tmp);
-            return Err(format!("Failed to write temp image: {e}"));
+            return Err("Failed to write temp image".to_owned());
         }
         drop(file);
-        if let Err(e) = fs::rename(&tmp, &target) {
+        if fs::rename(&tmp, &target).is_err() {
             let _ = fs::remove_file(&tmp);
-            return Err(format!("Failed to finalize pasted image: {e}"));
+            return Err("Failed to finalize pasted image".to_owned());
         }
         return Ok(format!("![pasted image](assets/{filename})"));
     }

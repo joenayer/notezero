@@ -406,7 +406,7 @@ impl<'a> SegmentBuilder<'a> {
                     {
                         if let Some(i) = self.out[start..]
                             .iter()
-                            .position(|s| s.0.starts_with("[img: "))
+                            .position(|s| s.0 == "[img]" || s.0.starts_with("[img: "))
                         {
                             self.images.push((start + i, a.to_owned(), u.to_owned()));
                         }
