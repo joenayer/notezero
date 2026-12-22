@@ -1,8 +1,9 @@
 //! Zero-crate, zero-unsafe Typora-style interactive Markdown (GFM) table editing.
-//!
 //! Pure text-to-edit operations shared by Win32 (`RICHEDIT50W`) and Linux (GTK 3):
 //! `insert_markdown_table`, `table_tab_navigate`, `table_smart_enter`,
 //! `format_markdown_table`, `table_add_row_below`, `table_add_col_right`, `table_cycle_col_align`.
+
+use crate::core::code_assist::clamp_char_boundary;
 
 /// Maximum document byte size for full-table fenced-block scan (256 KiB).
 pub const MAX_TABLE_EDIT_BYTES: usize = 262_144;
@@ -53,18 +54,8 @@ struct ParsedTable {
     col_count: usize,
 }
 
-fn clamp_char_boundary(text: &str, idx: usize) -> usize {
-    let mut i = idx.min(text.len());
-    while i > 0 && !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
 fn push_rep(out: &mut String, ch: char, count: usize) {
-    for _ in 0..count {
-        out.push(ch);
-    }
+    out.extend(std::iter::repeat_n(ch, count));
 }
 
 fn push_usize(out: &mut String, mut n: usize) {
@@ -94,29 +85,41 @@ fn nav_only(s: usize, e: usize) -> TableEdit {
     }
 }
 
-/// Generates an aligned GFM Markdown table template, returning `(markdown, sel_start, sel_end)`
-/// selecting `"Header 1"`.
+/// Generates an aligned GFM Markdown table template, returning `(markdown, sel_start, sel_end)` selecting `"Header 1"`.
 pub fn insert_markdown_table(cols: usize, rows: usize) -> (String, usize, usize) {
-    let cols = cols.clamp(1, 12);
-    let rows = rows.clamp(1, 50);
-    let mut header = Vec::with_capacity(cols);
-    for c in 0..cols {
-        let mut s = String::from("Header ");
-        push_usize(&mut s, c + 1);
-        header.push(s);
-    }
+    let (cols, rows) = (cols.clamp(1, 12), rows.clamp(1, 50));
+    let header = (0..cols)
+        .map(|c| {
+            let mut s = String::from("Header ");
+            push_usize(&mut s, c + 1);
+            s
+        })
+        .collect();
     let mut data = Vec::with_capacity(rows + 1);
     data.push(header);
-    for _ in 0..rows {
-        data.push(vec![String::new(); cols]);
-    }
-    let aligns = vec![TableAlign::Left; cols];
-    render_table(&data, &aligns, 0, 0)
+    data.resize_with(rows + 1, || vec![String::new(); cols]);
+    render_table(&data, &vec![TableAlign::Left; cols], 0, 0, "\n")
 }
 
 /// Fast check for whether `caret_byte` lies inside an active (non-fenced) GFM Markdown table.
 pub fn is_in_markdown_table(text: &str, caret_byte: usize) -> bool {
     parse_table_at(text, caret_byte).is_some()
+}
+
+fn find_closing_backticks(bytes: &[u8], start: usize, run: usize) -> Option<usize> {
+    let mut j = start;
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let cl = bytes[j..].iter().take_while(|&&c| c == b'`').count();
+            if cl == run {
+                return Some(j + cl);
+            }
+            j += cl;
+        } else {
+            j += 1;
+        }
+    }
+    None
 }
 
 /// Splits a pipe-table row into `(start_rel, end_rel)` byte ranges, ignoring `\|` and `` `...` ``.
@@ -125,18 +128,19 @@ fn split_row_cell_ranges(line: &str) -> Vec<(usize, usize)> {
     let len = bytes.len();
     let mut pipes: Vec<usize> = Vec::new();
     let mut i = 0usize;
-    let mut in_code = false;
     while i < len {
         match bytes[i] {
-            b'\\' if !in_code && i + 1 < len => {
-                i += 2;
-                continue;
+            b'\\' if i + 1 < len => i += 2,
+            b'`' => {
+                let run = bytes[i..].iter().take_while(|&&c| c == b'`').count();
+                i = find_closing_backticks(bytes, i + run, run).unwrap_or(i + run);
             }
-            b'`' => in_code = !in_code,
-            b'|' if !in_code => pipes.push(i),
-            _ => {}
+            b'|' => {
+                pipes.push(i);
+                i += 1;
+            }
+            _ => i += 1,
         }
-        i += 1;
     }
     if pipes.is_empty() {
         return Vec::new();
@@ -159,10 +163,8 @@ fn split_row_cell_ranges(line: &str) -> Vec<(usize, usize)> {
         out.push((w[0] + 1, w[1]));
     }
     if !has_trailing {
-        if let Some(&last_p) = pipes.last() {
-            if last_p < trim_end {
-                out.push((last_p + 1, trim_end));
-            }
+        if let Some(&last_p) = pipes.last().filter(|&&p| p < trim_end) {
+            out.push((last_p + 1, trim_end));
         }
     }
     out
@@ -178,11 +180,8 @@ fn parse_separator_row(line: &str) -> Option<Vec<TableAlign>> {
         let cell = line.get(s..e)?.trim();
         let lc = cell.starts_with(':');
         let rc = cell.ends_with(':');
-        let core = cell
-            .strip_prefix(':')
-            .unwrap_or(cell)
-            .strip_suffix(':')
-            .unwrap_or(cell);
+        let core = cell.strip_prefix(':').unwrap_or(cell);
+        let core = core.strip_suffix(':').unwrap_or(core);
         if core.is_empty() || !core.bytes().all(|b| b == b'-') {
             return None;
         }
@@ -206,11 +205,7 @@ fn collect_line_spans(text: &str) -> Vec<LineSpan> {
     let mut start = 0usize;
     for (i, &b) in bytes.iter().enumerate() {
         if b == b'\n' {
-            let end = if i > start && bytes[i - 1] == b'\r' {
-                i - 1
-            } else {
-                i
-            };
+            let end = i - usize::from(i > start && bytes[i - 1] == b'\r');
             out.push(LineSpan {
                 start,
                 end,
@@ -220,11 +215,7 @@ fn collect_line_spans(text: &str) -> Vec<LineSpan> {
         }
     }
     if start < bytes.len() || out.is_empty() {
-        let end = if bytes.len() > start && bytes[bytes.len() - 1] == b'\r' {
-            bytes.len() - 1
-        } else {
-            bytes.len()
-        };
+        let end = bytes.len() - usize::from(bytes.len() > start && bytes[bytes.len() - 1] == b'\r');
         out.push(LineSpan {
             start,
             end,
@@ -246,9 +237,12 @@ fn is_line_inside_fence(text: &str, lines: &[LineSpan], target_line: usize) -> b
             continue;
         }
         let b = trimmed.as_bytes();
-        if b.len() >= 3 && (b[0] == b'`' || b[0] == b'~') {
+        if !b.is_empty() && (b[0] == b'`' || b[0] == b'~') {
             let ch = b[0];
             let count = b.iter().take_while(|&&c| c == ch).count();
+            if count < 3 {
+                continue;
+            }
             let rest = &trimmed[count..];
             match open {
                 None if ch == b'~' || !rest.contains('`') => open = Some((ch, count)),
@@ -270,29 +264,24 @@ fn parse_table_at(text: &str, caret_byte: usize) -> Option<ParsedTable> {
     let lines = collect_line_spans(text);
     let cur_idx = lines
         .iter()
-        .position(|sp| caret >= sp.start && caret <= sp.end)
-        .or_else(|| {
-            lines
-                .iter()
-                .position(|sp| caret >= sp.start && caret < sp.raw_end)
-        })?;
+        .position(|sp| caret >= sp.start && caret < sp.raw_end || caret == sp.end)?;
     if !looks_like_table_row(&text[lines[cur_idx].start..lines[cur_idx].end])
         || is_line_inside_fence(text, &lines, cur_idx)
     {
         return None;
     }
     let mut top = cur_idx;
-    while top > 0
-        && cur_idx - top < MAX_TABLE_ROWS
-        && looks_like_table_row(&text[lines[top - 1].start..lines[top - 1].end])
-    {
+    while top > 0 && cur_idx - top < MAX_TABLE_ROWS {
+        if !looks_like_table_row(&text[lines[top - 1].start..lines[top - 1].end]) {
+            break;
+        }
         top -= 1;
     }
     let mut bot = cur_idx;
-    while bot + 1 < lines.len()
-        && bot - top + 1 < MAX_TABLE_ROWS
-        && looks_like_table_row(&text[lines[bot + 1].start..lines[bot + 1].end])
-    {
+    while bot + 1 < lines.len() && bot - top + 1 < MAX_TABLE_ROWS {
+        if !looks_like_table_row(&text[lines[bot + 1].start..lines[bot + 1].end]) {
+            break;
+        }
         bot += 1;
     }
     if bot - top + 1 < 2 {
@@ -356,15 +345,15 @@ fn extract_rows(text: &str, tbl: &ParsedTable) -> Vec<Vec<String>> {
         }
         let line = &text[sp.start..sp.end];
         let cells = split_row_cell_ranges(line);
-        let mut row = Vec::with_capacity(tbl.col_count);
-        for c in 0..tbl.col_count {
-            let val = cells
-                .get(c)
-                .and_then(|&(s, e)| line.get(s..e))
-                .map_or("", str::trim)
-                .to_owned();
-            row.push(val);
-        }
+        let row = (0..tbl.col_count)
+            .map(|c| {
+                cells
+                    .get(c)
+                    .and_then(|&(s, e)| line.get(s..e))
+                    .map_or("", str::trim)
+                    .to_owned()
+            })
+            .collect();
         rows.push(row);
     }
     rows
@@ -375,6 +364,7 @@ fn render_table(
     aligns: &[TableAlign],
     target_row: usize,
     target_col: usize,
+    newline: &str,
 ) -> (String, usize, usize) {
     let cols = rows.first().map_or(1, Vec::len).max(1);
     let mut widths = vec![3usize; cols];
@@ -387,7 +377,7 @@ fn render_table(
     let (mut sel_s, mut sel_e) = (0usize, 0usize);
     for (r_idx, row) in rows.iter().enumerate() {
         if r_idx > 0 {
-            out.push('\n');
+            out.push_str(newline);
         }
         out.push('|');
         for (c, &w) in widths.iter().enumerate() {
@@ -403,7 +393,8 @@ fn render_table(
             out.push_str(" |");
         }
         if r_idx == 0 {
-            out.push_str("\n|");
+            out.push_str(newline);
+            out.push('|');
             for (c, &w) in widths.iter().enumerate() {
                 out.push(' ');
                 match aligns.get(c).copied().unwrap_or(TableAlign::Left) {
@@ -434,7 +425,12 @@ fn build_replace_edit(
 ) -> TableEdit {
     let start = tbl.lines.first().map_or(0, |s| s.start);
     let end = tbl.lines.last().map_or(start, |s| s.end);
-    let (replacement, rs, re) = render_table(rows, aligns, target_row, target_col);
+    let nl = if tbl.lines.first().is_some_and(|s| s.raw_end - s.end == 2) {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let (replacement, rs, re) = render_table(rows, aligns, target_row, target_col, nl);
     TableEdit {
         replace_start: start,
         replace_end: end,
@@ -447,46 +443,44 @@ fn build_replace_edit(
 /// Typora-style `Tab` (`reverse == false`) / `Shift+Tab` (`reverse == true`) inside a Markdown table.
 pub fn table_tab_navigate(text: &str, caret_byte: usize, reverse: bool) -> Option<TableEdit> {
     let tbl = parse_table_at(text, caret_byte)?;
-    let last_row = tbl.lines.len() - 1;
     let last_col = tbl.col_count.saturating_sub(1);
     if reverse {
-        let (tr, tc) = if tbl.caret_row == 1 {
-            (0, last_col)
-        } else if tbl.caret_col > 0 {
-            (tbl.caret_row, tbl.caret_col - 1)
-        } else if tbl.caret_row == 0 {
-            (0, 0)
-        } else if tbl.caret_row == 2 {
-            (0, last_col)
-        } else {
-            (tbl.caret_row - 1, last_col)
+        let (tr, tc) = match (tbl.caret_row, tbl.caret_col) {
+            (1, _) | (2, 0) => (0, last_col),
+            (0, 0) => (0, 0),
+            (r, c) if c > 0 => (r, c - 1),
+            (r, _) => (r - 1, last_col),
         };
         let (s, e) = existing_cell_selection(text, &tbl.lines[tr], tc);
         return Some(nav_only(s, e));
     }
-    if tbl.caret_row == 1 && tbl.lines.len() > 2 {
-        let (s, e) = existing_cell_selection(text, &tbl.lines[2], 0);
-        return Some(nav_only(s, e));
-    }
-    if tbl.caret_row != 1 && tbl.caret_col < last_col {
-        let (s, e) = existing_cell_selection(text, &tbl.lines[tbl.caret_row], tbl.caret_col + 1);
-        return Some(nav_only(s, e));
-    }
-    if tbl.caret_row != 1 && tbl.caret_row < last_row {
+    let next = if tbl.caret_row == 1 && tbl.lines.len() > 2 {
+        Some((2, 0))
+    } else if tbl.caret_row != 1 && tbl.caret_col < last_col {
+        Some((tbl.caret_row, tbl.caret_col + 1))
+    } else if tbl.caret_row != 1 && tbl.caret_row + 1 < tbl.lines.len() {
         let nr = if tbl.caret_row == 0 {
             2
         } else {
             tbl.caret_row + 1
         };
-        if nr < tbl.lines.len() && nr != 1 {
-            let (s, e) = existing_cell_selection(text, &tbl.lines[nr], 0);
-            return Some(nav_only(s, e));
-        }
+        (nr < tbl.lines.len() && nr != 1).then_some((nr, 0))
+    } else {
+        None
+    };
+    if let Some((nr, nc)) = next {
+        let (s, e) = existing_cell_selection(text, &tbl.lines[nr], nc);
+        return Some(nav_only(s, e));
     }
     let mut rows = extract_rows(text, &tbl);
     rows.push(vec![String::new(); tbl.col_count]);
-    let nr = rows.len() - 1;
-    Some(build_replace_edit(&tbl, &rows, &tbl.aligns, nr, 0))
+    Some(build_replace_edit(
+        &tbl,
+        &rows,
+        &tbl.aligns,
+        rows.len() - 1,
+        0,
+    ))
 }
 
 /// Typora-style smart `Enter` inside a Markdown table (new row below, or exit on empty body row).
@@ -520,19 +514,21 @@ pub fn table_smart_enter(text: &str, caret_byte: usize) -> Option<TableEdit> {
     Some(build_replace_edit(&tbl, &rows, &tbl.aligns, ins, 0))
 }
 
+fn caret_data_row(tbl: &ParsedTable, rows_len: usize) -> usize {
+    tbl.caret_row
+        .saturating_sub(usize::from(tbl.caret_row > 1))
+        .min(rows_len.saturating_sub(1))
+}
+
 /// Pretty-formats the Markdown table under `caret_byte`, preserving alignments and cursor cell.
 pub fn format_markdown_table(text: &str, caret_byte: usize) -> Option<TableEdit> {
     let tbl = parse_table_at(text, caret_byte)?;
     let rows = extract_rows(text, &tbl);
-    let dr = tbl
-        .caret_row
-        .saturating_sub(usize::from(tbl.caret_row > 1))
-        .min(rows.len().saturating_sub(1));
     Some(build_replace_edit(
         &tbl,
         &rows,
         &tbl.aligns,
-        dr,
+        caret_data_row(&tbl, rows.len()),
         tbl.caret_col,
     ))
 }
@@ -559,23 +555,23 @@ pub fn table_add_col_right(text: &str, caret_byte: usize) -> Option<TableEdit> {
     let mut rows = extract_rows(text, &tbl);
     let ic = (tbl.caret_col + 1).min(tbl.col_count);
     for (r_idx, row) in rows.iter_mut().enumerate() {
-        let label = if r_idx == 0 {
-            let mut s = String::from("Col ");
+        let mut s = String::new();
+        if r_idx == 0 {
+            s.push_str("Col ");
             push_usize(&mut s, ic + 1);
-            s
-        } else {
-            String::new()
-        };
-        row.insert(ic, label);
+        }
+        row.insert(ic, s);
     }
     let mut aligns = tbl.aligns.clone();
     aligns.resize(tbl.col_count, TableAlign::Left);
     aligns.insert(ic, TableAlign::Left);
-    let dr = tbl
-        .caret_row
-        .saturating_sub(usize::from(tbl.caret_row > 1))
-        .min(rows.len().saturating_sub(1));
-    Some(build_replace_edit(&tbl, &rows, &aligns, dr, ic))
+    Some(build_replace_edit(
+        &tbl,
+        &rows,
+        &aligns,
+        caret_data_row(&tbl, rows.len()),
+        ic,
+    ))
 }
 
 /// Cycles the alignment (`Left -> Center -> Right -> Left`) of the caret's column and formats the table.
@@ -587,9 +583,11 @@ pub fn table_cycle_col_align(text: &str, caret_byte: usize) -> Option<TableEdit>
     if let Some(slot) = aligns.get_mut(tbl.caret_col) {
         *slot = slot.next();
     }
-    let dr = tbl
-        .caret_row
-        .saturating_sub(usize::from(tbl.caret_row > 1))
-        .min(rows.len().saturating_sub(1));
-    Some(build_replace_edit(&tbl, &rows, &aligns, dr, tbl.caret_col))
+    Some(build_replace_edit(
+        &tbl,
+        &rows,
+        &aligns,
+        caret_data_row(&tbl, rows.len()),
+        tbl.caret_col,
+    ))
 }

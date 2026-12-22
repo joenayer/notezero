@@ -212,7 +212,7 @@ fn build_entries(app: &AppState) -> Vec<PaletteEntry> {
             IDM_EDIT_MD_INSERT_TABLE,
         ),
         (
-            "Format: MD Table Align (Ctrl+Alt+G)",
+            "Format: MD Format Table (Ctrl+Alt+G)",
             IDM_EDIT_MD_FORMAT_TABLE,
         ),
         ("Format: MD Col Align (Ctrl+Alt+A)", IDM_EDIT_MD_TABLE_ALIGN),

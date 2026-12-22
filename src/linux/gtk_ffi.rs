@@ -122,6 +122,8 @@ pub struct GtkLib {
         Option<unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, GPointer)>,
     pub gtk_text_buffer_delete:
         unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, *mut GtkTextIter),
+    pub gtk_text_buffer_begin_user_action: unsafe extern "C" fn(GtkTextBuffer),
+    pub gtk_text_buffer_end_user_action: unsafe extern "C" fn(GtkTextBuffer),
     pub gtk_text_buffer_get_start_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_end_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_iter_at_offset:
@@ -343,6 +345,16 @@ impl GtkLib {
                 gtk_text_buffer_insert_pixbuf: load_sym(handle, b"gtk_text_buffer_insert_pixbuf\0"),
                 gtk_text_buffer_delete: load_sym(handle, b"gtk_text_buffer_delete\0")
                     .ok_or("gtk_text_buffer_delete")?,
+                gtk_text_buffer_begin_user_action: load_sym(
+                    handle,
+                    b"gtk_text_buffer_begin_user_action\0",
+                )
+                .ok_or("gtk_text_buffer_begin_user_action")?,
+                gtk_text_buffer_end_user_action: load_sym(
+                    handle,
+                    b"gtk_text_buffer_end_user_action\0",
+                )
+                .ok_or("gtk_text_buffer_end_user_action")?,
                 gtk_text_buffer_get_start_iter: load_sym(
                     handle,
                     b"gtk_text_buffer_get_start_iter\0",

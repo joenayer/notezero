@@ -363,7 +363,9 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         let Some(tab) = app.tabs.iter().find(|t| t.src_view == src_view) else {
             return 0;
         };
-        if tab.read_only || (!is_ctrl_alt && !is_markdown_path(tab.path.as_deref())) {
+        if tab.read_only
+            || (!is_ctrl_alt && tab.path.is_some() && !is_markdown_path(tab.path.as_deref()))
+        {
             return 0;
         }
         let buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
@@ -383,6 +385,9 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         (app.gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
         let cur_char = (app.gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
         let text = app.gtk.read_buffer(buf);
+        if text.len() > MAX_TABLE_EDIT_BYTES {
+            return 0;
+        }
         let cur_byte = gtk_char_to_byte(&text, cur_char);
         let edit_opt: Option<TableEdit> = if is_tab {
             let reverse = shift || keyval == GDK_KEY_ISO_LEFT_TAB;
@@ -441,11 +446,26 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
             app.gtk.gtk_text_buffer_delete,
             app.gtk.gtk_text_buffer_insert,
             app.gtk.gtk_text_buffer_select_range,
+            app.gtk.gtk_text_buffer_begin_user_action,
+            app.gtk.gtk_text_buffer_end_user_action,
         )
     };
-    let (buf, rep_s, rep_e, replacement, sel_s, sel_e, get_iter, delete_fn, insert_fn, select_fn) =
-        planned;
+    let (
+        buf,
+        rep_s,
+        rep_e,
+        replacement,
+        sel_s,
+        sel_e,
+        get_iter,
+        delete_fn,
+        insert_fn,
+        select_fn,
+        begin_action,
+        end_action,
+    ) = planned;
     if rep_s != rep_e || !replacement.is_empty() {
+        begin_action(buf);
         let mut s_it = GtkTextIter::zeroed();
         let mut e_it = GtkTextIter::zeroed();
         get_iter(buf, &mut s_it, rep_s);
@@ -462,6 +482,7 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
                 replacement.len() as c_int,
             );
         }
+        end_action(buf);
     }
     let mut ss_it = GtkTextIter::zeroed();
     let mut se_it = GtkTextIter::zeroed();

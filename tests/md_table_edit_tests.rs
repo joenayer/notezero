@@ -179,3 +179,97 @@ fn non_table_lines_and_code_fences_return_none() {
     assert!(!is_in_markdown_table(fenced, inside));
     assert!(table_tab_navigate(fenced, inside, false).is_none());
 }
+
+#[test]
+fn left_aligned_separator_inline_backticks_and_fences_work_accurately() {
+    // Left-aligned `:---` separator must be recognized as a valid GFM table.
+    let left_doc = "| L | C | R |\n| :--- | :---: | ---: |\n| a | b | c |\n";
+    let a_pos = left_doc.find("| a").unwrap_or(0) + 2;
+    assert!(is_in_markdown_table(left_doc, a_pos));
+    let fmt = format_markdown_table(left_doc, a_pos);
+    assert!(fmt.is_some());
+    if let Some(ed) = fmt {
+        let (_, sel) = apply(left_doc, &ed);
+        assert_eq!(sel, "a");
+    }
+
+    // Inline `code` or ~~strike~~ on earlier lines must NOT falsely open a code fence.
+    let inline_before = "`code` intro\n~~strike~~\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    let one_pos = inline_before.find('1').unwrap_or(0);
+    assert!(is_in_markdown_table(inline_before, one_pos));
+
+    // Tilde fence (`~~~`) and 3-space indented fence block tables; 4-space indented does not.
+    let tilde_fenced = "   ~~~\n| A | B |\n| --- | --- |\n| 1 | 2 |\n   ~~~\n";
+    assert!(!is_in_markdown_table(
+        tilde_fenced,
+        tilde_fenced.find('1').unwrap_or(0)
+    ));
+    let four_sp = "    ```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    assert!(is_in_markdown_table(
+        four_sp,
+        four_sp.find('1').unwrap_or(0)
+    ));
+    // Backtick fence whose info string contains a backtick is NOT a valid fence (CommonMark §4.5).
+    let bad_info = "```foo`bar\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    assert!(is_in_markdown_table(
+        bad_info,
+        bad_info.find('1').unwrap_or(0)
+    ));
+}
+
+#[test]
+fn crlf_preservation_unclosed_backtick_ragged_empty_unicode_and_limits() {
+    // CRLF preservation + accurate selection offsets
+    let crlf = "| K | V |\r\n| --- | --- |\r\n| x | y |\r\n";
+    let x_pos = crlf.find('x').unwrap_or(0);
+    let f = format_markdown_table(crlf, x_pos);
+    assert!(f.is_some());
+    if let Some(ed) = f {
+        let (out, sel) = apply(crlf, &ed);
+        assert_eq!(sel, "x");
+        assert!(out.contains("\r\n"));
+        assert!(!out.replace("\r\n", "").contains('\n'));
+    }
+
+    // Unclosed backtick in a cell must not swallow subsequent `|` delimiters.
+    let unclosed = "| A | B |\n| --- | --- |\n| `oops | ok |\n";
+    let oops_pos = unclosed.find("`oops").unwrap_or(0);
+    let nav = table_tab_navigate(unclosed, oops_pos, false);
+    assert!(nav.is_some());
+    if let Some(ed) = nav {
+        let (_, sel) = apply(unclosed, &ed);
+        assert_eq!(sel, "ok");
+    }
+
+    // Ragged table + header-only table (0 body rows) + BOF/EOF without trailing newline + emoji/CJK
+    let header_only = "| 名前 | 😀 |\n| :--- | ---: |";
+    let e_ent = table_smart_enter(header_only, 2);
+    assert!(e_ent.is_some());
+    if let Some(ed) = e_ent {
+        let (out, _) = apply(header_only, &ed);
+        assert_eq!(out.lines().count(), 3);
+    }
+    let ragged = "| A | B |\n| --- | --- |\n| 1 | 2 | 3 |";
+    let rf = format_markdown_table(ragged, ragged.find('1').unwrap_or(0));
+    assert!(rf.is_some());
+    if let Some(ed) = rf {
+        let (out, sel) = apply(ragged, &ed);
+        assert_eq!(sel, "1");
+        assert_eq!(out.lines().next().unwrap_or("").matches('|').count(), 4);
+    }
+
+    // MAX_TABLE_EDIT_BYTES and MAX_TABLE_COLS caps
+    let huge = format!(
+        "{}| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+        "x\n".repeat(140_000)
+    );
+    assert!(!is_in_markdown_table(&huge, huge.len() - 4));
+    let mut hdr = String::from("|");
+    let mut sep = String::from("|");
+    for _ in 0..32 {
+        hdr.push_str(" H |");
+        sep.push_str(" --- |");
+    }
+    let max_cols_doc = format!("{hdr}\n{sep}\n");
+    assert!(table_add_col_right(&max_cols_doc, 2).is_none());
+}
