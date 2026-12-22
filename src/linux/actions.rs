@@ -1,21 +1,16 @@
-//! Linux GTK 3 keyboard shortcuts, Find+Replace bar, unsaved-changes close prompt, and tab closing.
+//! Linux GTK 3 keyboard shortcuts, unsaved-changes close prompt, and tab closing.
 
-use std::ffi::{c_int, c_uint, CStr};
+use std::ffi::{c_int, c_uint};
 
 use notezero::core::encoding::{Encoding, LineEnding};
-use notezero::core::search::SearchOptions;
 use notezero::core::settings::{step_zoom, ReaderMode, ThemeMode};
 
+use crate::linux::find_bar::find_in_active;
 use crate::linux::gtk_ffi::{
-    cstr, GPointer, GtkLib, GtkTextIter, GtkWidget, GDK_CONTROL_MASK, GDK_MOD1_MASK,
-    GDK_SHIFT_MASK, GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
-    GTK_WRAP_NONE, GTK_WRAP_WORD,
+    cstr, GPointer, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GTK_FILE_CHOOSER_ACTION_OPEN,
+    GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES, GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
-use crate::linux::reader_interactive::{
-    guarded_replace_all, guarded_replace_first, record_undo_transition, redo_active_tab,
-    reject_if_read_only, set_status_notice, undo_active_tab,
-};
+use crate::linux::reader_interactive::{redo_active_tab, undo_active_tab};
 use crate::linux::{session_io, LinuxApp};
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
@@ -26,56 +21,6 @@ const GDK_KEY_PAGE_DOWN: c_uint = 0xff56;
 const GDK_KEY_RETURN: c_uint = 0xff0d;
 const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
 const GDK_KEY_F11: c_uint = 0xffc8;
-
-/// Widgets composing the collapsible Linux Find + Replace bar.
-pub(crate) struct FindBarWidgets {
-    pub(crate) find_box: GtkWidget,
-    pub(crate) find_entry: GtkWidget,
-    pub(crate) find_next_btn: GtkWidget,
-    pub(crate) replace_row: GtkWidget,
-    pub(crate) replace_entry: GtkWidget,
-    pub(crate) replace_btn: GtkWidget,
-    pub(crate) replace_all_btn: GtkWidget,
-}
-
-/// Builds the 2-row Find + Replace bar (`Ctrl+F` / `Ctrl+H`) packed at the top of `root_box`.
-pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBarWidgets {
-    let find_box = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 4);
-
-    let find_row = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
-    let find_entry = (gtk.gtk_entry_new)();
-    gtk.set_accessible_name(find_entry, "Find");
-    (gtk.gtk_entry_set_placeholder_text)(
-        find_entry,
-        cstr("Find in document (Enter / Shift+Enter)…").as_ptr(),
-    );
-    let find_next_btn = (gtk.gtk_button_new_with_label)(cstr("Find Next").as_ptr());
-    (gtk.gtk_box_pack_start)(find_row, find_entry, 1, 1, 6);
-    (gtk.gtk_box_pack_start)(find_row, find_next_btn, 0, 0, 4);
-    (gtk.gtk_box_pack_start)(find_box, find_row, 0, 0, 2);
-
-    let replace_row = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
-    let replace_entry = (gtk.gtk_entry_new)();
-    gtk.set_accessible_name(replace_entry, "Replace");
-    (gtk.gtk_entry_set_placeholder_text)(replace_entry, cstr("Replace with…").as_ptr());
-    let replace_btn = (gtk.gtk_button_new_with_label)(cstr("Replace").as_ptr());
-    let replace_all_btn = (gtk.gtk_button_new_with_label)(cstr("Replace All").as_ptr());
-    (gtk.gtk_box_pack_start)(replace_row, replace_entry, 1, 1, 6);
-    (gtk.gtk_box_pack_start)(replace_row, replace_btn, 0, 0, 2);
-    (gtk.gtk_box_pack_start)(replace_row, replace_all_btn, 0, 0, 4);
-    (gtk.gtk_box_pack_start)(find_box, replace_row, 0, 0, 2);
-
-    (gtk.gtk_box_pack_start)(root_box, find_box, 0, 0, 4);
-    FindBarWidgets {
-        find_box,
-        find_entry,
-        find_next_btn,
-        replace_row,
-        replace_entry,
-        replace_btn,
-        replace_all_btn,
-    }
-}
 
 /// Converts a Unicode scalar (`char`) offset into a UTF-8 byte offset in `text`.
 pub(crate) fn char_to_byte(text: &str, char_idx: usize) -> usize {
@@ -238,8 +183,8 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     if keyval == GDK_KEY_ESCAPE && (app.find_visible || app.replace_visible) {
         app.find_visible = false;
         app.replace_visible = false;
-        (app.gtk.gtk_widget_set_visible)(app.replace_row, 0);
-        (app.gtk.gtk_widget_set_visible)(app.find_box, 0);
+        (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
+        (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
         if let Some(idx) = app.active_index() {
             (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
         }
@@ -337,17 +282,17 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         Some('f') => {
             app.find_visible = true;
             app.replace_visible = false;
-            (app.gtk.gtk_widget_set_visible)(app.find_box, 1);
-            (app.gtk.gtk_widget_set_visible)(app.replace_row, 0);
-            (app.gtk.gtk_widget_grab_focus)(app.find_entry);
+            (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
+            (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
+            (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
             1
         }
         Some('h') => {
             app.find_visible = true;
             app.replace_visible = true;
-            (app.gtk.gtk_widget_set_visible)(app.find_box, 1);
-            (app.gtk.gtk_widget_set_visible)(app.replace_row, 1);
-            (app.gtk.gtk_widget_grab_focus)(app.find_entry);
+            (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
+            (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 1);
+            (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
             1
         }
         Some('q') => {
@@ -373,170 +318,6 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         }
         _ => 0,
     }
-}
-
-/// Finds, selects, and scrolls to the next (`forward = true`) or previous (`forward = false`)
-/// match in the active tab's source view.
-pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
-    let query = read_entry_text(app, app.find_entry);
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    let src_view = app.tabs[idx].src_view;
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
-    if query.is_empty() {
-        set_status_notice(app, "Find: enter search text");
-        return;
-    }
-    let matches: Vec<usize> = text
-        .match_indices(&query)
-        .map(|(byte_off, _)| text[..byte_off].chars().count())
-        .collect();
-    if matches.is_empty() {
-        set_status_notice(app, &format!("Find '{query}': 0 matches"));
-        return;
-    }
-    let next_pos = if forward {
-        matches
-            .iter()
-            .position(|&off| off > app.last_find_char_offset)
-            .unwrap_or(0)
-    } else {
-        matches
-            .iter()
-            .rposition(|&off| off < app.last_find_char_offset)
-            .unwrap_or(matches.len() - 1)
-    };
-    let char_start = matches[next_pos];
-    let char_end = char_start + query.chars().count();
-    app.last_find_char_offset = char_start;
-
-    let mut s_it = GtkTextIter::zeroed();
-    let mut e_it = GtkTextIter::zeroed();
-    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut s_it, char_start as c_int);
-    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut e_it, char_end as c_int);
-    (app.gtk.gtk_text_buffer_select_range)(src_buf, &s_it, &e_it);
-    (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut s_it, 0.15, 0, 0.0, 0.5);
-
-    set_status_notice(
-        app,
-        &format!("Find '{query}': match {}/{}", next_pos + 1, matches.len()),
-    );
-}
-
-unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String {
-    let raw = (app.gtk.gtk_entry_get_text)(entry);
-    if raw.is_null() {
-        String::new()
-    } else {
-        CStr::from_ptr(raw).to_string_lossy().into_owned()
-    }
-}
-
-/// Replaces the next match at or after the active selection/caret in the current Linux tab.
-pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    if reject_if_read_only(app, idx) {
-        return;
-    }
-    let query = read_entry_text(app, app.find_entry);
-    if query.is_empty() {
-        set_status_notice(app, "Replace: enter search text");
-        return;
-    }
-    let replacement = read_entry_text(app, app.replace_entry);
-    let src_view = app.tabs[idx].src_view;
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
-
-    let mut sel_start = GtkTextIter::zeroed();
-    let mut sel_end = GtkTextIter::zeroed();
-    let start_char =
-        if (app.gtk.gtk_text_buffer_get_selection_bounds)(src_buf, &mut sel_start, &mut sel_end)
-            != 0
-        {
-            (app.gtk.gtk_text_iter_get_offset)(&sel_start).max(0) as usize
-        } else {
-            let mark = (app.gtk.gtk_text_buffer_get_insert)(src_buf);
-            (app.gtk.gtk_text_buffer_get_iter_at_mark)(src_buf, &mut sel_start, mark);
-            (app.gtk.gtk_text_iter_get_offset)(&sel_start).max(0) as usize
-        };
-    let from_byte = char_to_byte(&text, start_char);
-    let opts = SearchOptions {
-        case_sensitive: true,
-        whole_word: false,
-        wrap_around: true,
-    };
-    let Ok(Some((updated, next_byte))) = guarded_replace_first(
-        app.tabs[idx].read_only,
-        &text,
-        &query,
-        &replacement,
-        from_byte,
-        opts,
-    ) else {
-        set_status_notice(app, &format!("Replace '{query}': 0 matches"));
-        return;
-    };
-
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &updated);
-    app.suppress_change = false;
-    record_undo_transition(&mut app.tabs[idx], &text, &updated);
-    app.tabs[idx].dirty = true;
-    let next_char = byte_to_char(&updated, next_byte);
-    app.last_find_char_offset = next_char;
-    let mut it = GtkTextIter::zeroed();
-    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut it, next_char as c_int);
-    (app.gtk.gtk_text_buffer_select_range)(src_buf, &it, &it);
-    (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut it, 0.15, 0, 0.0, 0.5);
-    app.refresh_reader_and_status(idx);
-    set_status_notice(app, &format!("Replaced 1 occurrence of '{query}'"));
-}
-
-/// Replaces every occurrence of the Find query with the Replace text in the current Linux tab.
-pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    if reject_if_read_only(app, idx) {
-        return;
-    }
-    let query = read_entry_text(app, app.find_entry);
-    if query.is_empty() {
-        set_status_notice(app, "Replace All: enter search text");
-        return;
-    }
-    let replacement = read_entry_text(app, app.replace_entry);
-    let src_view = app.tabs[idx].src_view;
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
-    let opts = SearchOptions {
-        case_sensitive: true,
-        whole_word: false,
-        wrap_around: true,
-    };
-    let Ok((updated, count)) =
-        guarded_replace_all(app.tabs[idx].read_only, &text, &query, &replacement, opts)
-    else {
-        return;
-    };
-    if count == 0 {
-        set_status_notice(app, &format!("Replace All '{query}': 0 matches"));
-        return;
-    }
-
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &updated);
-    app.suppress_change = false;
-    record_undo_transition(&mut app.tabs[idx], &text, &updated);
-    app.tabs[idx].dirty = true;
-    app.last_find_char_offset = 0;
-    app.refresh_reader_and_status(idx);
-    set_status_notice(app, &format!("Replaced {count} occurrence(s) of '{query}'"));
 }
 
 pub(crate) unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {
@@ -570,29 +351,4 @@ pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
 
 pub(crate) unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
     cycle_theme(&mut *(data as *mut LinuxApp));
-}
-
-pub(crate) unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    app.find_visible = !app.find_visible;
-    (app.gtk.gtk_widget_set_visible)(app.find_box, i32::from(app.find_visible));
-    if !app.find_visible {
-        app.replace_visible = false;
-        (app.gtk.gtk_widget_set_visible)(app.replace_row, 0);
-    } else {
-        (app.gtk.gtk_widget_set_visible)(app.replace_row, i32::from(app.replace_visible));
-        (app.gtk.gtk_widget_grab_focus)(app.find_entry);
-    }
-}
-
-pub(crate) unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {
-    find_in_active(&mut *(data as *mut LinuxApp), true);
-}
-
-pub(crate) unsafe extern "C" fn on_replace_next(_w: GPointer, data: GPointer) {
-    replace_next_in_active(&mut *(data as *mut LinuxApp));
-}
-
-pub(crate) unsafe extern "C" fn on_replace_all(_w: GPointer, data: GPointer) {
-    replace_all_in_active(&mut *(data as *mut LinuxApp));
 }

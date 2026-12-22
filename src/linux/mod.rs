@@ -1,6 +1,7 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
 
 mod actions;
+mod find_bar;
 mod find_in_files_dialog;
 mod gtk_ffi;
 mod reader_interactive;
@@ -52,10 +53,7 @@ struct LinuxApp {
     header: GtkWidget,
     notebook: GtkWidget,
     status_label: GtkWidget,
-    find_box: GtkWidget,
-    find_entry: GtkWidget,
-    replace_row: GtkWidget,
-    replace_entry: GtkWidget,
+    find_bar: find_bar::FindBarWidgets,
     mode_btn: GtkWidget,
     theme_btn: GtkWidget,
     css_provider: GPointer,
@@ -68,7 +66,7 @@ struct LinuxApp {
     replace_visible: bool,
     benchmark_exit: bool,
     force_encoding: Option<Encoding>,
-    last_find_char_offset: usize,
+    last_find_char_offset: Option<usize>,
     zoom_pct: i32,
     word_wrap: bool,
     pub(crate) find_files_state: GPointer,
@@ -432,7 +430,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         let root_box = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 0);
         (gtk.gtk_container_add)(window, root_box);
 
-        let fb = actions::build_find_bar(&gtk, root_box);
+        let fb = find_bar::build_find_bar(&gtk, root_box);
 
         let notebook = (gtk.gtk_notebook_new)();
         (gtk.gtk_notebook_set_scrollable)(notebook, 1);
@@ -464,10 +462,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             header,
             notebook,
             status_label,
-            find_box: fb.find_box,
-            find_entry: fb.find_entry,
-            replace_row: fb.replace_row,
-            replace_entry: fb.replace_entry,
+            find_bar: fb,
             mode_btn,
             theme_btn,
             css_provider,
@@ -480,7 +475,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             replace_visible: false,
             benchmark_exit: args.benchmark_exit,
             force_encoding: args.force_encoding,
-            last_find_char_offset: 0,
+            last_find_char_offset: None,
             zoom_pct: 100,
             word_wrap: true,
             find_files_state: std::ptr::null_mut(),
@@ -522,37 +517,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         app.gtk
             .connect(btn_save, "clicked", cb(actions::on_save), app_ptr);
         app.gtk
-            .connect(btn_find, "clicked", cb(actions::on_toggle_find), app_ptr);
-        app.gtk.connect(
-            fb.find_entry,
-            "activate",
-            cb(actions::on_find_activate),
-            app_ptr,
-        );
-        app.gtk.connect(
-            fb.find_next_btn,
-            "clicked",
-            cb(actions::on_find_activate),
-            app_ptr,
-        );
-        app.gtk.connect(
-            fb.replace_entry,
-            "activate",
-            cb(actions::on_replace_next),
-            app_ptr,
-        );
-        app.gtk.connect(
-            fb.replace_btn,
-            "clicked",
-            cb(actions::on_replace_next),
-            app_ptr,
-        );
-        app.gtk.connect(
-            fb.replace_all_btn,
-            "clicked",
-            cb(actions::on_replace_all),
-            app_ptr,
-        );
+            .connect(btn_find, "clicked", cb(find_bar::on_toggle_find), app_ptr);
+        find_bar::connect_signals(&app, app_ptr);
         app.gtk
             .connect(mode_btn, "clicked", cb(actions::on_toggle_mode), app_ptr);
         app.gtk
@@ -581,8 +547,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
 
         (app.gtk.gtk_widget_show_all)(window);
-        (app.gtk.gtk_widget_set_visible)(fb.replace_row, 0);
-        (app.gtk.gtk_widget_set_visible)(fb.find_box, 0);
+        (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
+        (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
 
         if app.ipc.is_some() {
             (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);

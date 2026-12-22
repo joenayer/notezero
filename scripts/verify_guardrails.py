@@ -747,6 +747,7 @@ def main() -> int:
     check_v084_linux_recovery_timer_guard(errors)
     check_v084_regex_dollar_escape_guard(errors)
     check_v084_regex_lazy_boundary_flags_guard(errors)
+    check_v084_find_bar_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -756,7 +757,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (55/55): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (56/56): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -979,9 +980,9 @@ def check_v083_async_fif_linux_replace_session(errors: list[str]) -> None:
         ("src/linux/session_io.rs", "deserialize_session"),
         ("src/linux/session_io.rs", "save_session_journal"),
         ("src/linux/session_io.rs", "restore_session_tabs"),
-        ("src/linux/actions.rs", "build_find_bar"),
-        ("src/linux/actions.rs", "replace_next_in_active"),
-        ("src/linux/actions.rs", "replace_all_in_active"),
+        ("src/linux/find_bar.rs", "build_find_bar"),
+        ("src/linux/find_bar.rs", "replace_next_in_active"),
+        ("src/linux/find_bar.rs", "replace_all_in_active"),
         ("src/linux/actions.rs", "save_session_journal"),
         ("src/linux/mod.rs", "mod session_io;"),
         ("src/linux/mod.rs", "restore_session_tabs"),
@@ -1212,9 +1213,9 @@ def check_v084_readonly_mutation_guards(errors: list[str]) -> None:
         ("src/linux/reader_interactive.rs", "pub(crate) unsafe fn reject_if_read_only"),
         ("src/linux/reader_interactive.rs", "pub(crate) fn guarded_replace_first"),
         ("src/linux/reader_interactive.rs", "pub(crate) fn guarded_replace_all"),
-        ("src/linux/actions.rs", "if reject_if_read_only(app, idx)"),
-        ("src/linux/actions.rs", "guarded_replace_first("),
-        ("src/linux/actions.rs", "guarded_replace_all("),
+        ("src/linux/find_bar.rs", "if reject_if_read_only(app, idx)"),
+        ("src/linux/find_bar.rs", "guarded_replace_first("),
+        ("src/linux/find_bar.rs", "guarded_replace_all("),
         ("src/win32/text_actions.rs", "pub(crate) fn reject_if_read_only"),
         ("src/win32/text_actions.rs", "pub(crate) fn run_replace_next_guarded"),
         ("src/win32/text_actions.rs", "pub(crate) fn run_replace_all_guarded"),
@@ -1227,7 +1228,7 @@ def check_v084_readonly_mutation_guards(errors: list[str]) -> None:
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 41: {rel} must contain {token!r}")
 
-    linux_actions = (ROOT / "src/linux/actions.rs").read_text(encoding="utf-8")
+    linux_actions = (ROOT / "src/linux/find_bar.rs").read_text(encoding="utf-8")
     if linux_actions.count("reject_if_read_only(app, idx)") < 2:
         errors.append(
             "Rule 41: src/linux/actions.rs must guard both replace_next_in_active and replace_all_in_active with reject_if_read_only"
@@ -1265,7 +1266,7 @@ def check_v084_large_file_undo_budget(errors: list[str]) -> None:
         ("src/core/undo.rs", "pub fn record_transition"),
         ("src/core/undo.rs", "pub fn is_budget_exceeded"),
         ("src/linux/reader_interactive.rs", "Undo unavailable for files over 16 MB"),
-        ("src/linux/actions.rs", "record_undo_transition"),
+        ("src/linux/find_bar.rs", "record_undo_transition"),
         ("src/win32/text_actions.rs", "tab.undo.record_transition"),
         ("src/win32/commands.rs", "Undo unavailable for files over 16 MB"),
     ]
@@ -1309,8 +1310,8 @@ def check_v084_round7_qa_fixes(errors: list[str]) -> None:
         ("src/linux/mod.rs", 'set_accessible_name(rdr_view, "Reader View")'),
         ("src/linux/mod.rs", 'set_accessible_name(btn_new, "New Tab")'),
         ("src/linux/mod.rs", 'set_accessible_name(btn_close, "Close Tab")'),
-        ("src/linux/actions.rs", 'set_accessible_name(find_entry, "Find")'),
-        ("src/linux/actions.rs", 'set_accessible_name(replace_entry, "Replace")'),
+        ("src/linux/find_bar.rs", 'set_accessible_name(find_entry, "Find")'),
+        ("src/linux/find_bar.rs", 'set_accessible_name(replace_entry, "Replace")'),
         ("src/linux/find_in_files_dialog.rs", 'set_accessible_name(query_entry, "Search Query")'),
     ]
     for rel, token in required_tokens:
@@ -1570,6 +1571,34 @@ def check_v084_regex_lazy_boundary_flags_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 55: {rel} must contain {token!r}")
+
+
+def check_v084_find_bar_parity_guard(errors: list[str]) -> None:
+    """Rule 56: Lock Win32 Whole-Word & Linux GTK 3 Find Bar mode toggles (#99)."""
+    win_fb = (ROOT / "src/win32/find_bar.rs").read_text(encoding="utf-8")
+    if "whole_word: false," in win_fb:
+        errors.append(
+            "Rule 56: src/win32/find_bar.rs must not hardcode whole_word: false"
+        )
+    required_tokens = [
+        ("src/win32/mod.rs", "pub const IDC_WHOLE_WORD: usize"),
+        ("src/win32/commands.rs", "IDC_WHOLE_WORD"),
+        ("src/win32/find_bar.rs", "pub chk_whole_word: HWND,"),
+        ("src/linux/find_bar.rs", "pub(crate) chk_case: GtkWidget,"),
+        ("src/linux/find_bar.rs", "pub(crate) chk_whole_word: GtkWidget,"),
+        ("src/linux/find_bar.rs", "pub(crate) chk_regex: GtkWidget,"),
+        ("src/linux/find_bar.rs", "pub(crate) chk_extended: GtkWidget,"),
+        ("src/linux/find_bar.rs", "find_all_mode("),
+        (
+            "src/linux/find_bar.rs",
+            "fn issue_99_linux_find_bar_mode_resolution_and_match_navigation",
+        ),
+        ("src/linux/reader_interactive.rs", "mode: SearchMode,"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 56: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

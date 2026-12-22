@@ -22,7 +22,7 @@ use crate::win32::theme::{apply_control_theme, Palette, UiFonts};
 use crate::win32::{
     from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
     IDC_FIND_NEXT, IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL,
-    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND,
+    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WHOLE_WORD, IDC_WRAP_AROUND,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::search::{
@@ -53,6 +53,7 @@ pub struct FindBar {
     pub btn_replace: HWND,
     pub btn_replace_all: HWND,
     pub chk_case: HWND,
+    pub chk_whole_word: HWND,
     pub chk_wrap: HWND,
     pub chk_regex: HWND,
     pub chk_extended: HWND,
@@ -99,72 +100,21 @@ impl FindBar {
             h
         };
 
-        let find_edit = make(
-            &edit_cls,
-            "",
-            WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            IDC_FIND_INPUT,
-        );
-        let replace_edit = make(
-            &edit_cls,
-            "",
-            WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            IDC_REPLACE_INPUT,
-        );
-        let btn_next = make(
-            &btn_cls,
-            "Next",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_NEXT,
-        );
-        let btn_prev = make(
-            &btn_cls,
-            "Prev",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_PREV,
-        );
-        let btn_replace = make(
-            &btn_cls,
-            "Replace",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_REPLACE_NEXT,
-        );
-        let btn_replace_all = make(
-            &btn_cls,
-            "All",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_REPLACE_ALL,
-        );
-        let chk_case = make(
-            &btn_cls,
-            "Aa",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_MATCH_CASE,
-        );
-        let chk_wrap = make(
-            &btn_cls,
-            "Wrap",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_WRAP_AROUND,
-        );
-        let chk_regex = make(
-            &btn_cls,
-            ".*",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_FIND_REGEX,
-        );
-        let chk_extended = make(
-            &btn_cls,
-            "\\n",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_FIND_EXTENDED,
-        );
-        let btn_close = make(
-            &btn_cls,
-            "×",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_CLOSE,
-        );
+        let s_edit = WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
+        let s_btn = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32;
+        let s_chk = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+        let find_edit = make(&edit_cls, "", s_edit, IDC_FIND_INPUT);
+        let replace_edit = make(&edit_cls, "", s_edit, IDC_REPLACE_INPUT);
+        let btn_next = make(&btn_cls, "Next", s_btn, IDC_FIND_NEXT);
+        let btn_prev = make(&btn_cls, "Prev", s_btn, IDC_FIND_PREV);
+        let btn_replace = make(&btn_cls, "Replace", s_btn, IDC_REPLACE_NEXT);
+        let btn_replace_all = make(&btn_cls, "All", s_btn, IDC_REPLACE_ALL);
+        let chk_case = make(&btn_cls, "Aa", s_chk, IDC_MATCH_CASE);
+        let chk_whole_word = make(&btn_cls, "Word", s_chk, IDC_WHOLE_WORD);
+        let chk_wrap = make(&btn_cls, "Wrap", s_chk, IDC_WRAP_AROUND);
+        let chk_regex = make(&btn_cls, ".*", s_chk, IDC_FIND_REGEX);
+        let chk_extended = make(&btn_cls, "\\n", s_chk, IDC_FIND_EXTENDED);
+        let btn_close = make(&btn_cls, "×", s_btn, IDC_FIND_CLOSE);
         let lbl_count = make(&static_cls, "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
 
         let find_cue = to_wide("Find");
@@ -185,6 +135,7 @@ impl FindBar {
             btn_replace,
             btn_replace_all,
             chk_case,
+            chk_whole_word,
             chk_wrap,
             chk_regex,
             chk_extended,
@@ -202,7 +153,7 @@ impl FindBar {
         }
     }
 
-    fn all_controls(&self) -> [HWND; 12] {
+    fn all_controls(&self) -> [HWND; 13] {
         [
             self.find_edit,
             self.replace_edit,
@@ -211,6 +162,7 @@ impl FindBar {
             self.btn_replace,
             self.btn_replace_all,
             self.chk_case,
+            self.chk_whole_word,
             self.chk_wrap,
             self.chk_regex,
             self.chk_extended,
@@ -275,6 +227,7 @@ impl FindBar {
                 self.btn_next,
                 self.btn_prev,
                 self.chk_case,
+                self.chk_whole_word,
                 self.chk_wrap,
                 self.chk_regex,
                 self.chk_extended,
@@ -309,15 +262,17 @@ impl FindBar {
         let next_w = scale_dp(52, dpi);
         let prev_w = scale_dp(52, dpi);
         let case_w = scale_dp(44, dpi);
-        let wrap_w = scale_dp(56, dpi);
+        let word_w = scale_dp(52, dpi);
+        let wrap_w = scale_dp(54, dpi);
         let mode_w = scale_dp(42, dpi);
         let close_w = metrics.min_hit_target;
         let fixed_w = pad_x * 2
-            + gap * 8
+            + gap * 9
             + badge_w
             + next_w
             + prev_w
             + case_w
+            + word_w
             + wrap_w
             + mode_w * 2
             + close_w;
@@ -340,6 +295,8 @@ impl FindBar {
             x += prev_w + gap;
             MoveWindow(self.chk_case, x, y1, case_w, h, 1);
             x += case_w + gap;
+            MoveWindow(self.chk_whole_word, x, y1, word_w, h, 1);
+            x += word_w + gap;
             MoveWindow(self.chk_wrap, x, y1, wrap_w, h, 1);
             x += wrap_w + gap;
             MoveWindow(self.chk_regex, x, y1, mode_w, h, 1);
@@ -375,12 +332,14 @@ impl FindBar {
     pub fn options(&self) -> SearchOptions {
         let case_sensitive =
             unsafe { SendMessageW(self.chk_case, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
+        let whole_word =
+            unsafe { SendMessageW(self.chk_whole_word, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
         let wrap_around =
             unsafe { SendMessageW(self.chk_wrap, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
         SearchOptions {
             case_sensitive,
             wrap_around,
-            whole_word: false,
+            whole_word,
         }
     }
 
@@ -459,6 +418,7 @@ impl FindBar {
         }
         order.extend([
             self.chk_case,
+            self.chk_whole_word,
             self.chk_wrap,
             self.chk_regex,
             self.chk_extended,

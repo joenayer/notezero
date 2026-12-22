@@ -252,6 +252,7 @@ pub(crate) fn guarded_replace_first(
     replacement: &str,
     from_byte: usize,
     opts: SearchOptions,
+    mode: SearchMode,
 ) -> Result<Option<(String, usize)>, &'static str> {
     if read_only {
         return Err(READ_ONLY_NOTICE);
@@ -262,7 +263,7 @@ pub(crate) fn guarded_replace_first(
         replacement,
         from_byte,
         opts,
-        SearchMode::Normal,
+        mode,
     ))
 }
 
@@ -273,17 +274,12 @@ pub(crate) fn guarded_replace_all(
     query: &str,
     replacement: &str,
     opts: SearchOptions,
+    mode: SearchMode,
 ) -> Result<(String, usize), &'static str> {
     if read_only {
         return Err(READ_ONLY_NOTICE);
     }
-    Ok(replace_all_mode(
-        text,
-        query,
-        replacement,
-        opts,
-        SearchMode::Normal,
-    ))
+    Ok(replace_all_mode(text, query, replacement, opts, mode))
 }
 
 pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
@@ -570,22 +566,23 @@ mod tests {
         };
         let src = "# Read Only Note\n\n- [ ] Cannot toggle this\n";
         assert_eq!(
-            guarded_replace_first(true, src, "Cannot", "MUTATED", 0, opts),
+            guarded_replace_first(true, src, "Cannot", "MUTATED", 0, opts, SearchMode::Normal),
             Err(READ_ONLY_NOTICE)
         );
         assert_eq!(
-            guarded_replace_all(true, src, "Cannot", "MUTATED", opts),
+            guarded_replace_all(true, src, "Cannot", "MUTATED", opts, SearchMode::Normal),
             Err(READ_ONLY_NOTICE)
         );
 
         let Ok(Some((first_out, _))) =
-            guarded_replace_first(false, src, "Cannot", "Allowed", 0, opts)
+            guarded_replace_first(false, src, "Cannot", "Allowed", 0, opts, SearchMode::Normal)
         else {
             panic!("expected writable single replace to succeed");
         };
         assert!(first_out.contains("Allowed toggle this"));
 
-        let Ok((all_out, count)) = guarded_replace_all(false, src, "Cannot", "Allowed", opts)
+        let Ok((all_out, count)) =
+            guarded_replace_all(false, src, "Cannot", "Allowed", opts, SearchMode::Normal)
         else {
             panic!("expected writable replace all to succeed");
         };
