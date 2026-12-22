@@ -43,6 +43,8 @@ pub(crate) struct PaintCtx<'a> {
     pub(crate) record_anchors: bool,
     pub(crate) revealed_secrets: &'a [usize],
     pub(crate) next_secret_id: usize,
+    pub(crate) doc_path: Option<&'a str>,
+    pub(crate) image_cache: &'a mut crate::win32::reader_image::ReaderImageCache,
 }
 
 impl<'a> PaintCtx<'a> {
@@ -343,6 +345,7 @@ pub struct ReaderPaintOpts<'a> {
     pub loading_label: Option<&'a str>,
     pub fonts: &'a ReaderFonts,
     pub metrics: &'a LayoutMetrics,
+    pub doc_path: Option<&'a str>,
 }
 
 /// Paints the full `Document` into `rect` using double-buffered ClearType GDI.
@@ -416,6 +419,7 @@ pub fn paint_reader_view(
                 block_count: doc.blocks.len(),
             };
             let cache_hit = state.layout_key == cache_key
+                && state.image_cache.is_fresh(opts.doc_path)
                 && state.block_tops.len() == doc.blocks.len()
                 && state.block_bottoms.len() == doc.blocks.len();
 
@@ -449,6 +453,8 @@ pub fn paint_reader_view(
                 record_anchors: !cache_hit,
                 revealed_secrets: &state.revealed_secrets,
                 next_secret_id: 0,
+                doc_path: opts.doc_path,
+                image_cache: &mut state.image_cache,
             };
             let diff_spans = crate::win32::reader_blocks::compute_diff_inline_spans(&doc.blocks);
             let span_at = |i: usize| diff_spans.get(i..i + 1).unwrap_or(&[]);

@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Controls::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, GetParent, GetPropW, RemovePropW, SendMessageW, SetPropW,
     SetWindowLongPtrW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, GWLP_WNDPROC,
-    HMENU, WM_APP, WM_CHAR, WM_NCDESTROY, WM_PASTE, WM_SETFONT, WM_SETREDRAW, WM_USER, WNDPROC,
-    WS_CHILD, WS_HSCROLL, WS_VSCROLL,
+    HMENU, WM_APP, WM_CHAR, WM_COMMAND, WM_NCDESTROY, WM_PASTE, WM_SETFONT, WM_SETREDRAW, WM_USER,
+    WNDPROC, WS_CHILD, WS_HSCROLL, WS_VSCROLL,
 };
 
 use notezero::core::code_assist::{
@@ -285,7 +285,12 @@ unsafe extern "system" fn editor_subclass_proc(
 ) -> LRESULT {
     let is_rich = !GetPropW(hwnd, PROP_IS_RICH.as_ptr()).is_null();
     if msg == WM_PASTE && is_rich {
-        SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
+        let p = GetParent(hwnd);
+        if !p.is_null() {
+            SendMessageW(p, WM_COMMAND, super::IDM_EDIT_PASTE, 0);
+        } else {
+            SendMessageW(hwnd, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
+        }
         return 0;
     }
     if msg == WM_CHAR && wparam == b'\r' as usize {
@@ -584,12 +589,8 @@ mod tests {
     fn issue_97_win32_utf16_spans_handle_surrogates_and_size_cap() {
         let src = "// 😀\nlet n = 7;\n";
         let spans = collect_utf16_spans(Some("demo.rs"), src);
-        // "// 😀\n" = 3 + 2 (surrogate pair) + 1 = 6 UTF-16 code units before "let"
         let kw = spans.iter().find(|s| s.kind == SyntaxTokenKind::Keyword);
-        assert!(kw.is_some());
-        if let Some(k) = kw {
-            assert_eq!((k.start_u16, k.end_u16), (6, 9));
-        }
+        assert_eq!(kw.map(|k| (k.start_u16, k.end_u16)), Some((6, 9)));
         assert!(collect_utf16_spans(Some("plain.txt"), src).is_empty());
         let huge = "let a = 1;\n".repeat((MAX_LIVE_SYNTAX_BYTES / 11) + 10);
         assert!(collect_utf16_spans(Some("huge.rs"), &huge).is_empty());

@@ -751,6 +751,7 @@ def main() -> int:
     check_v084_line_numbers_and_live_syntax_guard(errors)
     check_v084_code_assist_and_win32_syntax_guard(errors)
     check_v084_typora_live_markdown_guard(errors)
+    check_v084_reader_bitmap_and_paste_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -760,7 +761,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (59/59): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (60/60): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1192,7 +1193,7 @@ def check_v084_linux_qa_dogfood_fixes(errors: list[str]) -> None:
     #61 visible error feedback for read-only/failed saves and corrupt OneNote files."""
     required_tokens = [
         ("src/linux/gtk_ffi.rs", "pub fn sanitize_for_gtk_utf8"),
-        ("src/linux/reader_tags.rs", "sanitize_for_gtk_utf8"),
+        ("src/linux/reader_image_gtk.rs", "sanitize_for_gtk_utf8"),
         ("src/linux/reader_tags.rs", "pub(crate) struct LinuxHeadingAnchor"),
         ("src/core/wikilinks.rs", "pub fn heading_matches_anchor"),
         ("src/core/wikilinks.rs", "pub fn slugify_heading"),
@@ -1666,6 +1667,35 @@ def check_v084_typora_live_markdown_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 59: {rel} must contain {token!r}")
+
+
+
+def check_v084_reader_bitmap_and_paste_guard(errors: list[str]) -> None:
+    """Rule 60: Lock Reader View local bitmap decoding/rendering and CF_DIB paste (#98 Slice 2)."""
+    required_tokens = [
+        ("src/core/image_codec.rs", "pub const MAX_IMAGE_FILE_BYTES: usize"),
+        ("src/core/image_codec.rs", "pub const MAX_PASTE_PIXELS: usize"),
+        ("src/core/image_codec.rs", "Corrupt PNG chunk CRC-32"),
+        ("src/core/image_codec.rs", "Corrupt PNG zlib Adler-32 checksum"),
+        ("src/core/image_codec.rs", "fn extract_mask_channel("),
+        ("src/core/image_codec.rs", "pub fn decode_image_bytes("),
+        ("src/core/image_codec.rs", "pub fn dib_to_rgba("),
+        ("src/core/image_codec.rs", "pub fn encode_png_rgba("),
+        ("src/core/reader_image.rs", "pub fn resolve_local_image_path("),
+        ("src/core/reader_image.rs", "create_new(true)"),
+        ("src/core/reader_image.rs", "pub fn extract_standalone_image("),
+        ("src/core/reader_image.rs", "pub fn save_pasted_png("),
+        ("src/win32/reader_image.rs", "SetBrushOrgEx("),
+        ("src/win32/reader_image.rs", "pub(crate) fn render_standalone_image("),
+        ("src/win32/reader_image.rs", "pub(crate) fn try_paste_win32_clipboard_image("),
+        ("src/win32/source_highlight.rs", "super::IDM_EDIT_PASTE"),
+        ("src/linux/reader_image_gtk.rs", "static PIXBUF_FNS: OnceLock<"),
+        ("src/linux/reader_image_gtk.rs", "pub(crate) unsafe fn insert_styled_segments_with_images("),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 60: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

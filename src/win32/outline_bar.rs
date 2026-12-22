@@ -315,7 +315,8 @@ pub fn paint_outline_bar(
             let min_thumb = scale_dp(24, dpi) as f32;
             let thumb_h = ((body_h as f32 / state.content_height as f32) * track_h as f32)
                 .round()
-                .clamp(min_thumb, track_h as f32) as i32;
+                .max(min_thumb)
+                .min(track_h as f32) as i32;
             let max_s = (state.content_height - body_h).max(1);
             let thumb_y = hdr_h
                 + track_pad

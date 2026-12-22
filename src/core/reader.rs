@@ -104,6 +104,7 @@ pub struct SpanStyle {
     pub code: bool,
     pub link: Option<String>,
     pub link_safe: bool,
+    pub is_image: bool,
     pub secret_raw: Option<String>,
 }
 

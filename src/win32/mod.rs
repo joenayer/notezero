@@ -30,6 +30,7 @@ pub mod outline_bar;
 pub mod palette_dialog;
 pub mod parity_features;
 pub mod reader_blocks;
+mod reader_image;
 pub mod reader_state;
 pub mod reader_tables;
 pub mod reader_view;

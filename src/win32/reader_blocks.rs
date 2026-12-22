@@ -141,8 +141,35 @@ impl<'a> PaintCtx<'a> {
                     }
                 }
                 DocBlock::Paragraph { spans, .. } => {
-                    y = self.render_spans(spans, left, y, max_w, None, self.palette.text_primary);
-                    y += scale_dp(12, dpi);
+                    if let Some((alt, url)) =
+                        notezero::core::reader_image::extract_standalone_image(spans)
+                    {
+                        if let Some(ny) = crate::win32::reader_image::render_standalone_image(
+                            self, alt, url, left, y, max_w,
+                        ) {
+                            y = ny;
+                        } else {
+                            y = self.render_spans(
+                                spans,
+                                left,
+                                y,
+                                max_w,
+                                None,
+                                self.palette.text_primary,
+                            );
+                            y += scale_dp(12, dpi);
+                        }
+                    } else {
+                        y = self.render_spans(
+                            spans,
+                            left,
+                            y,
+                            max_w,
+                            None,
+                            self.palette.text_primary,
+                        );
+                        y += scale_dp(12, dpi);
+                    }
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
                     let top = y;

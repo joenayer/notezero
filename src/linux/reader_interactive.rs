@@ -124,6 +124,7 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
         &doc,
         app.theme,
         &tab.revealed_secrets,
+        tab.path.as_deref(),
     );
     tab.reader_hits = hits;
     tab.reader_headings = headings;

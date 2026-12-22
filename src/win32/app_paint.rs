@@ -113,6 +113,7 @@ impl AppState {
                     loading_label: loading_label.as_deref(),
                     fonts: &self.reader_fonts,
                     metrics: &metrics,
+                    doc_path: None,
                 };
                 if let Some(ref doc) = self.parity.compare.cached_doc {
                     paint_reader_view(
@@ -134,6 +135,7 @@ impl AppState {
                     loading_label: loading_label.as_deref(),
                     fonts: &self.reader_fonts,
                     metrics: &metrics,
+                    doc_path: tab.path.as_deref(),
                 };
                 if let Some(ref doc) = tab.doc {
                     paint_reader_view(hdc, rr, doc, &mut tab.reader, &palette, &opts);
