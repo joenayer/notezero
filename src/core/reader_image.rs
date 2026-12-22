@@ -1,11 +1,12 @@
 //! Local Markdown image extraction, safe relative-path resolution, scaling, and clipboard paste (#98 Slice 2).
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 pub use crate::core::image_codec::{
-    decode_image_bytes, dib_to_rgba, encode_png_rgba, DecodedImage, MAX_IMAGE_DIM,
-    MAX_IMAGE_FILE_BYTES, MAX_IMAGE_PIXELS,
+    decode_image_bytes, dib_to_rgba, encode_png_rgba, DecodedImage, MAX_DIB_BYTES, MAX_IMAGE_DIM,
+    MAX_IMAGE_FILE_BYTES, MAX_IMAGE_PIXELS, MAX_PASTE_PIXELS,
 };
 use crate::core::reader::DocSpan;
 
@@ -39,7 +40,12 @@ pub fn resolve_local_image_path(doc_path: Option<&str>, img_url: &str) -> Option
     if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
+    let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    let decoded = decode_percent_spaces(without_query);
+    if decoded.is_empty() || decoded.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return None;
+    }
+    let lower = decoded.to_ascii_lowercase();
     const SCHEMES: &[&str] = &[
         "http://",
         "https://",
@@ -50,13 +56,12 @@ pub fn resolve_local_image_path(doc_path: Option<&str>, img_url: &str) -> Option
         "ftp:",
     ];
     if SCHEMES.iter().any(|p| lower.starts_with(p))
-        || trimmed.starts_with("//")
-        || trimmed.starts_with(r"\\")
+        || decoded.starts_with("//")
+        || decoded.starts_with(r"\\")
+        || decoded.contains('\\')
     {
         return None;
     }
-    let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-    let decoded = decode_percent_spaces(without_query);
     let rel = Path::new(&decoded);
     if rel.is_absolute() {
         return None;
@@ -163,6 +168,8 @@ pub fn downscale_rgba(img: &DecodedImage, max_w: u32, max_h: u32) -> DecodedImag
 
 /// Saves a pasted RGBA image as a PNG under `<doc_dir>/assets/pasted-<epoch_secs>.png`
 /// and returns the Markdown image snippet `![pasted image](assets/...)`.
+/// Automatically downscales images above `MAX_PASTE_PIXELS` so stored-block PNGs always
+/// fit under `MAX_IMAGE_FILE_BYTES` (16 MiB) and reload cleanly in Reader View.
 pub fn save_pasted_png(
     doc_path: Option<&str>,
     img: &DecodedImage,
@@ -175,21 +182,48 @@ pub fn save_pasted_png(
     .ok_or_else(|| "Invalid document directory".to_owned())?;
     let assets_dir = doc_dir.join("assets");
     fs::create_dir_all(&assets_dir).map_err(|e| format!("Failed to create assets dir: {e}"))?;
-    let png = encode_png_rgba(img.width, img.height, &img.rgba)?;
 
-    let mut filename = format!("pasted-{epoch_secs}.png");
-    let mut target = assets_dir.join(&filename);
-    let mut suffix = 1u32;
-    while target.exists() && suffix < 1000 {
-        filename = format!("pasted-{epoch_secs}-{suffix}.png");
-        target = assets_dir.join(&filename);
-        suffix += 1;
+    let pixels = (img.width as usize).saturating_mul(img.height as usize);
+    let scaled_storage;
+    let to_encode = if pixels > MAX_PASTE_PIXELS && img.width > 0 && img.height > 0 {
+        let scale = (MAX_PASTE_PIXELS as f64 / pixels as f64).sqrt();
+        let tw = ((img.width as f64 * scale).floor() as u32).max(1);
+        let th = ((img.height as f64 * scale).floor() as u32).max(1);
+        scaled_storage = downscale_rgba(img, tw, th);
+        &scaled_storage
+    } else {
+        img
+    };
+    let png = encode_png_rgba(to_encode.width, to_encode.height, &to_encode.rgba)?;
+
+    let pid = std::process::id();
+    for suffix in 0u32..1000 {
+        let filename = if suffix == 0 {
+            format!("pasted-{epoch_secs}.png")
+        } else {
+            format!("pasted-{epoch_secs}-{suffix}.png")
+        };
+        let target = assets_dir.join(&filename);
+        if target.exists() {
+            continue;
+        }
+        let tmp = assets_dir.join(format!(".pasted-{epoch_secs}-{pid}-{suffix}.tmp"));
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to create temp image: {e}")),
+        };
+        if let Err(e) = file.write_all(&png).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed to write temp image: {e}"));
+        }
+        drop(file);
+        if let Err(e) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed to finalize pasted image: {e}"));
+        }
+        return Ok(format!("![pasted image](assets/{filename})"));
     }
-    let tmp = assets_dir.join(format!(".{filename}.tmp"));
-    fs::write(&tmp, &png).map_err(|e| format!("Failed to write temp image: {e}"))?;
-    if let Err(e) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to finalize pasted image: {e}"));
-    }
-    Ok(format!("![pasted image](assets/{filename})"))
+    Err("Too many pasted images created in the same second".to_owned())
 }

@@ -3,8 +3,11 @@
 use crate::core::cab_inflate::inflate_raw_into;
 
 pub const MAX_IMAGE_FILE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_DIB_BYTES: usize = 36 * 1024 * 1024;
 pub const MAX_IMAGE_DIM: u32 = 4096;
 pub const MAX_IMAGE_PIXELS: usize = 8_000_000;
+/// Cap for uncompressed stored-block PNG encoding so saved PNGs always stay under 16 MiB.
+pub const MAX_PASTE_PIXELS: usize = 3_500_000;
 const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// Decoded RGBA8 bitmap (`width * height * 4` bytes, top-to-bottom).
@@ -62,6 +65,8 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
     let mut bit_depth = 0u8;
     let mut color_type = 0u8;
     let mut got_ihdr = false;
+    let mut got_plte = false;
+    let mut got_trns = false;
     let mut palette: Vec<[u8; 3]> = Vec::new();
     let mut trns: Vec<u8> = Vec::new();
     let mut idat: Vec<u8> = Vec::new();
@@ -77,13 +82,17 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         let data = bytes
             .get(data_start..data_end)
             .ok_or("Truncated PNG chunk data")?;
-        if next_pos > bytes.len() {
-            return Err("Truncated PNG CRC".to_owned());
+        let expected_crc = be_u32(bytes, data_end).ok_or("Truncated PNG CRC")?;
+        if crc32_ieee(&bytes[pos + 4..data_end]) != expected_crc {
+            return Err("Corrupt PNG chunk CRC-32".to_owned());
+        }
+        if !got_ihdr && ctype != b"IHDR" {
+            return Err("PNG IHDR must be first chunk".to_owned());
         }
         match ctype {
             b"IHDR" => {
-                if len != 13 {
-                    return Err("Invalid PNG IHDR length".to_owned());
+                if got_ihdr || len != 13 {
+                    return Err("Invalid or duplicate PNG IHDR".to_owned());
                 }
                 width = be_u32(data, 0).ok_or("Bad IHDR width")?;
                 height = be_u32(data, 4).ok_or("Bad IHDR height")?;
@@ -93,19 +102,22 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
                     return Err("Unsupported PNG compression/filter/interlace".to_owned());
                 }
                 let _ = validate_dims(width, height)?;
-                if !matches!(bit_depth, 8 | 16) || (color_type == 3 && bit_depth != 8) {
-                    return Err("Unsupported PNG bit depth".to_owned());
-                }
-                if !matches!(color_type, 0 | 2 | 3 | 4 | 6) {
-                    return Err("Unsupported PNG color type".to_owned());
+                let depth_ok = match color_type {
+                    0 => matches!(bit_depth, 1 | 2 | 4 | 8 | 16),
+                    3 => matches!(bit_depth, 1 | 2 | 4 | 8),
+                    2 | 4 | 6 => matches!(bit_depth, 8 | 16),
+                    _ => false,
+                };
+                if !depth_ok {
+                    return Err("Unsupported PNG color type or bit depth".to_owned());
                 }
                 got_ihdr = true;
             }
             b"PLTE" => {
-                if (len / 3) * 3 != len || len > 768 {
-                    return Err("Invalid PNG PLTE chunk".to_owned());
+                if got_plte || (len / 3) * 3 != len || len == 0 || len > 768 {
+                    return Err("Invalid or duplicate PNG PLTE chunk".to_owned());
                 }
-                palette.clear();
+                got_plte = true;
                 let mut k = 0usize;
                 while k + 3 <= data.len() {
                     palette.push([data[k], data[k + 1], data[k + 2]]);
@@ -113,7 +125,10 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
                 }
             }
             b"tRNS" => {
-                trns.clear();
+                if got_trns {
+                    return Err("Duplicate PNG tRNS chunk".to_owned());
+                }
+                got_trns = true;
                 trns.extend_from_slice(data);
             }
             b"IDAT" => {
@@ -145,10 +160,11 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         6 => 4,
         _ => return Err("Unsupported PNG color type".to_owned()),
     };
-    let bpp = channels * (bit_depth as usize / 8);
+    let bpp = (channels * bit_depth as usize).div_ceil(8);
     let stride = (width as usize)
-        .checked_mul(bpp)
-        .ok_or("PNG stride overflow")?;
+        .checked_mul(channels * bit_depth as usize)
+        .ok_or("PNG stride overflow")?
+        .div_ceil(8);
     let expected_raw = (height as usize)
         .checked_mul(stride + 1)
         .ok_or("PNG raw buffer overflow")?;
@@ -156,6 +172,10 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
     inflate_raw_into(&idat[2..idat.len() - 4], &mut raw, expected_raw)?;
     if raw.len() < expected_raw {
         return Err("Truncated PNG inflated scanlines".to_owned());
+    }
+    let expected_adler = be_u32(&idat, idat.len() - 4).ok_or("Missing PNG zlib Adler-32")?;
+    if adler32(&raw) != expected_adler {
+        return Err("Corrupt PNG zlib Adler-32 checksum".to_owned());
     }
 
     let mut prev = vec![0u8; stride];
@@ -166,7 +186,15 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         let filter = raw[base];
         let src = &raw[base + 1..base + 1 + stride];
         unfilter_png_row(filter, src, &prev, &mut cur, bpp)?;
-        expand_png_row(&cur, color_type, bit_depth, &palette, &trns, &mut rgba)?;
+        expand_png_row(
+            &cur,
+            width as usize,
+            color_type,
+            bit_depth,
+            &palette,
+            &trns,
+            &mut rgba,
+        )?;
         prev.copy_from_slice(&cur);
     }
     Ok(DecodedImage {
@@ -233,6 +261,7 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 
 fn expand_png_row(
     cur: &[u8],
+    width: usize,
     color_type: u8,
     bit_depth: u8,
     palette: &[[u8; 3]],
@@ -240,16 +269,65 @@ fn expand_png_row(
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
     let step = if bit_depth == 16 { 2 } else { 1 };
+    if bit_depth < 8 {
+        let mask = (1u8 << bit_depth) - 1;
+        let max_v = mask as u16;
+        let trns_gray = (trns.len() >= 2).then(|| u16::from_be_bytes([trns[0], trns[1]]));
+        for x in 0..width {
+            let bit_off = x * bit_depth as usize;
+            let shift = 8 - bit_depth as usize - (bit_off & 7);
+            let sample = (cur[bit_off / 8] >> shift) & mask;
+            if color_type == 3 {
+                let rgb = palette
+                    .get(sample as usize)
+                    .ok_or("PNG palette index out of range")?;
+                let a = trns.get(sample as usize).copied().unwrap_or(255);
+                out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+            } else {
+                let v = ((sample as u16 * 255) / max_v) as u8;
+                let a = if trns_gray == Some(sample as u16) {
+                    0
+                } else {
+                    255
+                };
+                out.extend_from_slice(&[v, v, v, a]);
+            }
+        }
+        return Ok(());
+    }
     match color_type {
         0 => {
+            let trns_gray = (trns.len() >= 2).then(|| u16::from_be_bytes([trns[0], trns[1]]));
             for ch in cur.chunks_exact(step) {
-                let v = ch[0];
-                out.extend_from_slice(&[v, v, v, 255]);
+                let sample = if step == 2 {
+                    u16::from_be_bytes([ch[0], ch[1]])
+                } else {
+                    ch[0] as u16
+                };
+                let a = if trns_gray == Some(sample) { 0 } else { 255 };
+                out.extend_from_slice(&[ch[0], ch[0], ch[0], a]);
             }
         }
         2 => {
+            let trns_rgb = (trns.len() >= 6).then(|| {
+                (
+                    u16::from_be_bytes([trns[0], trns[1]]),
+                    u16::from_be_bytes([trns[2], trns[3]]),
+                    u16::from_be_bytes([trns[4], trns[5]]),
+                )
+            });
             for px in cur.chunks_exact(3 * step) {
-                out.extend_from_slice(&[px[0], px[step], px[2 * step], 255]);
+                let sample = if step == 2 {
+                    (
+                        u16::from_be_bytes([px[0], px[1]]),
+                        u16::from_be_bytes([px[2], px[3]]),
+                        u16::from_be_bytes([px[4], px[5]]),
+                    )
+                } else {
+                    (px[0] as u16, px[1] as u16, px[2] as u16)
+                };
+                let a = if trns_rgb == Some(sample) { 0 } else { 255 };
+                out.extend_from_slice(&[px[0], px[step], px[2 * step], a]);
             }
         }
         3 => {
@@ -263,8 +341,7 @@ fn expand_png_row(
         }
         4 => {
             for px in cur.chunks_exact(2 * step) {
-                let v = px[0];
-                out.extend_from_slice(&[v, v, v, px[step]]);
+                out.extend_from_slice(&[px[0], px[0], px[0], px[step]]);
             }
         }
         6 => {
@@ -312,6 +389,7 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<DecodedImage, String> {
 }
 
 fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, String> {
+    let dib_size = le_u32(dib, 0).ok_or("Bad DIB size")? as usize;
     let w_raw = le_i32(dib, 4).ok_or("Bad DIB width")?;
     let h_raw = le_i32(dib, 8).ok_or("Bad DIB height")?;
     let bpp = le_u16(dib, 14).ok_or("Bad DIB bpp")?;
@@ -319,9 +397,25 @@ fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, Str
     if w_raw <= 0 || h_raw == 0 || h_raw == i32::MIN {
         return Err("Invalid DIB dimensions".to_owned());
     }
-    if !matches!(bpp, 24 | 32) || !matches!(compression, 0 | 3) {
+    if !matches!(bpp, 24 | 32) || !matches!(compression, 0 | 3) || (compression == 3 && bpp != 32) {
         return Err("Unsupported DIB bit depth or compression".to_owned());
     }
+    let masks = if compression == 3 {
+        let r = le_u32(dib, 40).ok_or("Missing BI_BITFIELDS R mask")?;
+        let g = le_u32(dib, 44).ok_or("Missing BI_BITFIELDS G mask")?;
+        let b = le_u32(dib, 48).ok_or("Missing BI_BITFIELDS B mask")?;
+        let a = if dib_size >= 56 {
+            le_u32(dib, 52).unwrap_or(0)
+        } else {
+            0
+        };
+        if r == 0 || g == 0 || b == 0 || (r & g) != 0 || (r & b) != 0 || (g & b) != 0 {
+            return Err("Invalid BI_BITFIELDS channel masks".to_owned());
+        }
+        Some((r, g, b, a))
+    } else {
+        None
+    };
     let width = w_raw as u32;
     let top_down = h_raw < 0;
     let height = h_raw.unsigned_abs();
@@ -345,21 +439,39 @@ fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, Str
         for x in 0..width as usize {
             let s = src_base + x * bytes_per_px;
             let d = dst_base + x * 4;
-            rgba[d] = pixels[s + 2];
-            rgba[d + 1] = pixels[s + 1];
-            rgba[d + 2] = pixels[s];
-            let a = if bytes_per_px == 4 {
-                pixels[s + 3]
+            if let Some((rm, gm, bm, am)) = masks {
+                let px =
+                    u32::from_le_bytes([pixels[s], pixels[s + 1], pixels[s + 2], pixels[s + 3]]);
+                rgba[d] = extract_mask_channel(px, rm);
+                rgba[d + 1] = extract_mask_channel(px, gm);
+                rgba[d + 2] = extract_mask_channel(px, bm);
+                let a = if am != 0 {
+                    extract_mask_channel(px, am)
+                } else {
+                    255
+                };
+                if am != 0 && a != 0 {
+                    any_alpha = true;
+                }
+                rgba[d + 3] = a;
             } else {
-                255
-            };
-            if bytes_per_px == 4 && a != 0 {
-                any_alpha = true;
+                rgba[d] = pixels[s + 2];
+                rgba[d + 1] = pixels[s + 1];
+                rgba[d + 2] = pixels[s];
+                let a = if bytes_per_px == 4 {
+                    pixels[s + 3]
+                } else {
+                    255
+                };
+                if bytes_per_px == 4 && a != 0 {
+                    any_alpha = true;
+                }
+                rgba[d + 3] = a;
             }
-            rgba[d + 3] = a;
         }
     }
-    if bytes_per_px == 4 && !any_alpha {
+    let has_alpha_channel = bytes_per_px == 4 && masks.is_none_or(|(_, _, _, am)| am != 0);
+    if has_alpha_channel && !any_alpha {
         let mut idx = 3usize;
         while idx < rgba.len() {
             rgba[idx] = 255;
@@ -371,6 +483,16 @@ fn decode_dib_with_pixels(dib: &[u8], pixels: &[u8]) -> Result<DecodedImage, Str
         height,
         rgba,
     })
+}
+
+fn extract_mask_channel(px: u32, mask: u32) -> u8 {
+    let shift = mask.trailing_zeros();
+    let max_v = mask >> shift;
+    if max_v == 0 {
+        return 0;
+    }
+    let val = (px & mask) >> shift;
+    ((val as u64 * 255) / max_v as u64) as u8
 }
 
 /// Encodes an RGBA8 image into a valid PNG (RFC 1950 zlib stored blocks, zero external crates).

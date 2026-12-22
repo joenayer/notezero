@@ -1674,15 +1674,22 @@ def check_v084_reader_bitmap_and_paste_guard(errors: list[str]) -> None:
     """Rule 60: Lock Reader View local bitmap decoding/rendering and CF_DIB paste (#98 Slice 2)."""
     required_tokens = [
         ("src/core/image_codec.rs", "pub const MAX_IMAGE_FILE_BYTES: usize"),
-        ("src/core/image_codec.rs", "pub const MAX_IMAGE_DIM: u32"),
+        ("src/core/image_codec.rs", "pub const MAX_PASTE_PIXELS: usize"),
+        ("src/core/image_codec.rs", "Corrupt PNG chunk CRC-32"),
+        ("src/core/image_codec.rs", "Corrupt PNG zlib Adler-32 checksum"),
+        ("src/core/image_codec.rs", "fn extract_mask_channel("),
         ("src/core/image_codec.rs", "pub fn decode_image_bytes("),
         ("src/core/image_codec.rs", "pub fn dib_to_rgba("),
         ("src/core/image_codec.rs", "pub fn encode_png_rgba("),
         ("src/core/reader_image.rs", "pub fn resolve_local_image_path("),
+        ("src/core/reader_image.rs", "create_new(true)"),
         ("src/core/reader_image.rs", "pub fn extract_standalone_image("),
         ("src/core/reader_image.rs", "pub fn save_pasted_png("),
+        ("src/win32/reader_image.rs", "SetBrushOrgEx("),
         ("src/win32/reader_image.rs", "pub(crate) fn render_standalone_image("),
         ("src/win32/reader_image.rs", "pub(crate) fn try_paste_win32_clipboard_image("),
+        ("src/win32/source_highlight.rs", "super::IDM_EDIT_PASTE"),
+        ("src/linux/reader_image_gtk.rs", "static PIXBUF_FNS: OnceLock<"),
         ("src/linux/reader_image_gtk.rs", "pub(crate) unsafe fn insert_styled_segments_with_images("),
     ]
     for rel, token in required_tokens:

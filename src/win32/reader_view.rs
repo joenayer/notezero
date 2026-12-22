@@ -419,7 +419,7 @@ pub fn paint_reader_view(
                 block_count: doc.blocks.len(),
             };
             let cache_hit = state.layout_key == cache_key
-                && state.image_cache.path_matches(opts.doc_path)
+                && state.image_cache.is_fresh(opts.doc_path)
                 && state.block_tops.len() == doc.blocks.len()
                 && state.block_bottoms.len() == doc.blocks.len();
 

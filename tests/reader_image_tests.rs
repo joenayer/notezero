@@ -82,7 +82,8 @@ fn issue_98_dib_to_rgba_converts_win32_clipboard_dib() {
 
 #[test]
 fn issue_98_resolve_local_image_path_blocks_remote_and_traversal() {
-    let dir = std::env::temp_dir().join("nz_img_path_test");
+    let dir = std::env::temp_dir().join(format!("nz_img_path_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
     let assets = dir.join("assets");
     let _ = fs::create_dir_all(&assets);
     let doc = dir.join("note.md");
@@ -97,6 +98,10 @@ fn issue_98_resolve_local_image_path_blocks_remote_and_traversal() {
     assert!(resolve_local_image_path(Some(&doc_str), "data:image/png;base64,AA==").is_none());
     assert!(resolve_local_image_path(Some(&doc_str), "javascript:alert(1)").is_none());
     assert!(resolve_local_image_path(Some(&doc_str), "../escape.png").is_none());
+    assert!(resolve_local_image_path(Some(&doc_str), "%2e%2e/escape.png").is_none());
+    assert!(resolve_local_image_path(Some(&doc_str), r"..\escape.png").is_none());
+    assert!(resolve_local_image_path(Some(&doc_str), r"\\server\share\a.png").is_none());
+    assert!(resolve_local_image_path(Some(&doc_str), "/etc/passwd").is_none());
     assert!(resolve_local_image_path(Some(&doc_str), "assets/a\0b.png").is_none());
 
     let resolved = resolve_local_image_path(Some(&doc_str), "assets/shot.png")
@@ -167,7 +172,7 @@ fn issue_98_fit_image_box_and_downscale_rgba() {
 
 #[test]
 fn issue_98_save_pasted_png_writes_asset_and_returns_markdown() {
-    let dir = std::env::temp_dir().join("nz_img_paste_test");
+    let dir = std::env::temp_dir().join(format!("nz_img_paste_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("mkdir");
     let doc = dir.join("doc.md");
@@ -179,16 +184,182 @@ fn issue_98_save_pasted_png_writes_asset_and_returns_markdown() {
             255, 128, 0, 255, 0, 128, 255, 255, 10, 20, 30, 255, 40, 50, 60, 255,
         ],
     };
-    let md = save_pasted_png(doc.to_str(), &img, 1734890000).expect("save_pasted_png");
-    assert!(md.starts_with("![pasted image](assets/pasted-1734890000"));
-    assert!(md.ends_with(".png)"));
-    let rel = md
-        .trim_start_matches("![pasted image](")
-        .trim_end_matches(')');
-    let saved: PathBuf = dir.join(rel);
+    let md1 = save_pasted_png(doc.to_str(), &img, 1734890000).expect("save_pasted_png 1");
+    let md2 = save_pasted_png(doc.to_str(), &img, 1734890000).expect("save_pasted_png 2");
+    assert_eq!(md1, "![pasted image](assets/pasted-1734890000.png)");
+    assert_eq!(md2, "![pasted image](assets/pasted-1734890000-1.png)");
+    let saved: PathBuf = dir.join("assets/pasted-1734890000.png");
     assert!(saved.is_file());
     let roundtrip = decode_image_bytes(&fs::read(&saved).expect("read saved")).expect("decode");
     assert_eq!(roundtrip, img);
     assert!(save_pasted_png(None, &img, 1).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn test_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn test_adler32(data: &[u8]) -> u32 {
+    let (mut s1, mut s2) = (1u32, 0u32);
+    for &b in data {
+        s1 = (s1 + b as u32) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    (s2 << 16) | s1
+}
+
+fn build_test_png(
+    w: u32,
+    h: u32,
+    bit_depth: u8,
+    color_type: u8,
+    extra: &[([u8; 4], &[u8])],
+    raw_scanlines: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::from(&b"\x89PNG\r\n\x1a\n"[..]);
+    let push_chunk = |buf: &mut Vec<u8>, tag: [u8; 4], data: &[u8]| {
+        buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = buf.len();
+        buf.extend_from_slice(&tag);
+        buf.extend_from_slice(data);
+        let crc = test_crc32(&buf[start..]);
+        buf.extend_from_slice(&crc.to_be_bytes());
+    };
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&w.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&h.to_be_bytes());
+    ihdr[8] = bit_depth;
+    ihdr[9] = color_type;
+    push_chunk(&mut out, *b"IHDR", &ihdr);
+    for (tag, data) in extra {
+        push_chunk(&mut out, *tag, data);
+    }
+    let mut zlib = vec![0x78, 0x01, 0x01];
+    let blen = raw_scanlines.len() as u16;
+    zlib.extend_from_slice(&blen.to_le_bytes());
+    zlib.extend_from_slice(&(!blen).to_le_bytes());
+    zlib.extend_from_slice(raw_scanlines);
+    zlib.extend_from_slice(&test_adler32(raw_scanlines).to_be_bytes());
+    push_chunk(&mut out, *b"IDAT", &zlib);
+    push_chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+#[test]
+fn issue_98_png_rejects_corrupt_crc_and_adler32() {
+    let mut png = encode_png_rgba(1, 1, &[10, 20, 30, 255]).expect("encode");
+    // Corrupt last byte of IHDR CRC (offset 8 + 4 + 4 + 13 + 3 = 32)
+    let mut bad_crc = png.clone();
+    bad_crc[32] ^= 0xFF;
+    assert!(decode_image_bytes(&bad_crc).is_err());
+
+    // Corrupt Adler-32 inside IDAT and recompute valid chunk CRC so Adler-32 check is isolated
+    let idat_pos = 33usize;
+    let idat_len = u32::from_be_bytes([
+        png[idat_pos],
+        png[idat_pos + 1],
+        png[idat_pos + 2],
+        png[idat_pos + 3],
+    ]) as usize;
+    let adler_last = idat_pos + 8 + idat_len - 1;
+    png[adler_last] ^= 0x01;
+    let new_crc = test_crc32(&png[idat_pos + 4..idat_pos + 8 + idat_len]);
+    png[idat_pos + 8 + idat_len..idat_pos + 12 + idat_len].copy_from_slice(&new_crc.to_be_bytes());
+    assert!(decode_image_bytes(&png).is_err());
+}
+
+#[test]
+fn issue_98_png_decodes_filters_trns_and_subbyte_indexed() {
+    // 2x2 Gray8 with tRNS=10 and filter=1 (Sub) on row 0, filter=2 (Up) on row 1
+    // Row 0 raw pixels: [10, 30] -> Sub: [10, 20]
+    // Row 1 raw pixels: [10, 50] -> Up:  [0, 20]
+    let gray_png = build_test_png(2, 2, 8, 0, &[(*b"tRNS", &[0, 10])], &[1, 10, 20, 2, 0, 20]);
+    let dec = decode_image_bytes(&gray_png).expect("gray8+tRNS must decode");
+    assert_eq!(
+        dec.rgba,
+        vec![
+            10, 10, 10, 0, 30, 30, 30, 255, // row 0 (10 is transparent)
+            10, 10, 10, 0, 50, 50, 50, 255, // row 1
+        ]
+    );
+
+    // 2x1 RGB8 with tRNS=(1,2,3)
+    let rgb_png = build_test_png(
+        2,
+        1,
+        8,
+        2,
+        &[(*b"tRNS", &[0, 1, 0, 2, 0, 3])],
+        &[0, 1, 2, 3, 9, 8, 7],
+    );
+    let dec_rgb = decode_image_bytes(&rgb_png).expect("rgb8+tRNS must decode");
+    assert_eq!(dec_rgb.rgba, vec![1, 2, 3, 0, 9, 8, 7, 255]);
+
+    // 2x1 4-bit indexed PNG with PLTE + tRNS
+    let plte = [255u8, 0, 0, 0, 255, 0];
+    let idx_png = build_test_png(
+        2,
+        1,
+        4,
+        3,
+        &[(*b"PLTE", &plte), (*b"tRNS", &[128, 255])],
+        &[0, 0x01],
+    );
+    let dec_idx = decode_image_bytes(&idx_png).expect("4-bit indexed PNG must decode");
+    assert_eq!(dec_idx.rgba, vec![255, 0, 0, 128, 0, 255, 0, 255]);
+}
+
+#[test]
+fn issue_98_dib_bitfields_respects_custom_channel_masks() {
+    // 1x1 32-bit BI_BITFIELDS with RGBA masks (R=0x000000FF, G=0x0000FF00, B=0x00FF0000)
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&1i32.to_le_bytes());
+    dib.extend_from_slice(&(-1i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+    dib.extend_from_slice(&4u32.to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    dib.extend_from_slice(&0x0000_00FFu32.to_le_bytes()); // R mask
+    dib.extend_from_slice(&0x0000_FF00u32.to_le_bytes()); // G mask
+    dib.extend_from_slice(&0x00FF_0000u32.to_le_bytes()); // B mask
+                                                          // Pixel word: R=0x11, G=0x22, B=0x33, X=0x00
+    dib.extend_from_slice(&0x0033_2211u32.to_le_bytes());
+
+    let img = dib_to_rgba(&dib).expect("BI_BITFIELDS DIB must decode");
+    assert_eq!(img.rgba, vec![0x11, 0x22, 0x33, 255]);
+}
+
+#[test]
+fn issue_98_save_pasted_png_downscales_oversized_images_under_16mib() {
+    let dir = std::env::temp_dir().join(format!("nz_img_4k_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir");
+    let doc = dir.join("doc.md");
+    fs::write(&doc, "# 4K\n").expect("write doc");
+    // 2500x2000 = 5,000,000 pixels (> MAX_PASTE_PIXELS = 3,500,000)
+    let big = DecodedImage {
+        width: 2500,
+        height: 2000,
+        rgba: vec![0x7Fu8; 2500 * 2000 * 4],
+    };
+    let md = save_pasted_png(doc.to_str(), &big, 1734890001).expect("oversized paste must succeed");
+    let rel = md
+        .trim_start_matches("![pasted image](")
+        .trim_end_matches(')');
+    let bytes = fs::read(dir.join(rel)).expect("read saved PNG");
+    assert!(bytes.len() <= notezero::core::reader_image::MAX_IMAGE_FILE_BYTES);
+    let reloaded = load_local_image(doc.to_str(), rel).expect("reloaded PNG must decode");
+    assert!(reloaded.width < 2500 && reloaded.height < 2000);
     let _ = fs::remove_dir_all(&dir);
 }

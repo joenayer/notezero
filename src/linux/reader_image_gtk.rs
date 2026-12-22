@@ -2,8 +2,13 @@
 //! and `gtk_text_buffer_insert_pixbuf` (#98 Slice 2). Falls back cleanly to `[img: alt]`.
 
 use std::ffi::{c_char, c_int, c_void};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
-use notezero::core::reader_image::{downscale_rgba, load_local_image};
+use notezero::core::reader_image::{
+    downscale_rgba, load_local_image, resolve_local_image_path, DecodedImage,
+};
 
 use crate::linux::gtk_ffi::{
     cstr, sanitize_for_gtk_utf8, GPointer, GtkLib, GtkTextBuffer, GtkTextIter,
@@ -27,6 +32,11 @@ const RTLD_LAZY: c_int = 1;
 const RTLD_LOCAL: c_int = 0;
 const MAX_GTK_IMG_W: u32 = 720;
 const MAX_GTK_IMG_H: u32 = 480;
+const MAX_GTK_CACHE_ENTRIES: usize = 16;
+
+type CachedGtkImg = (PathBuf, (u64, u64), DecodedImage);
+static PIXBUF_FNS: OnceLock<Option<(GdkPixbufNewFromDataFn, GObjectUnrefFn)>> = OnceLock::new();
+static GTK_IMG_CACHE: OnceLock<Mutex<Vec<CachedGtkImg>>> = OnceLock::new();
 
 extern "C" {
     fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
@@ -42,27 +52,63 @@ unsafe extern "C" fn destroy_rgba_box(pixels: *mut u8, data: GPointer) {
 }
 
 unsafe fn load_pixbuf_fns() -> Option<(GdkPixbufNewFromDataFn, GObjectUnrefFn)> {
-    let pb_lib = dlopen(c"libgdk_pixbuf-2.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
-    if pb_lib.is_null() {
-        return None;
+    *PIXBUF_FNS.get_or_init(|| {
+        let pb_lib = dlopen(c"libgdk_pixbuf-2.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
+        if pb_lib.is_null() {
+            return None;
+        }
+        let sym = dlsym(pb_lib, c"gdk_pixbuf_new_from_data".as_ptr());
+        if sym.is_null() {
+            return None;
+        }
+        let go_lib = dlopen(c"libgobject-2.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
+        let unref_sym = if !go_lib.is_null() {
+            dlsym(go_lib, c"g_object_unref".as_ptr())
+        } else {
+            dlsym(pb_lib, c"g_object_unref".as_ptr())
+        };
+        if unref_sym.is_null() {
+            return None;
+        }
+        Some((
+            std::mem::transmute::<*mut c_void, GdkPixbufNewFromDataFn>(sym),
+            std::mem::transmute::<*mut c_void, GObjectUnrefFn>(unref_sym),
+        ))
+    })
+}
+
+fn load_cached_scaled_image(doc_path: Option<&str>, url: &str) -> Option<DecodedImage> {
+    let path = resolve_local_image_path(doc_path, url)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| {
+            d.as_secs() ^ (d.subsec_nanos() as u64).rotate_left(32)
+        });
+    let stamp = (mtime, meta.len());
+    let cache = GTK_IMG_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(pos) = guard.iter().position(|(p, _, _)| p == &path) {
+            if guard[pos].1 == stamp {
+                let item = guard.remove(pos);
+                let cloned = item.2.clone();
+                guard.push(item);
+                return Some(cloned);
+            }
+            guard.remove(pos);
+        }
     }
-    let sym = dlsym(pb_lib, c"gdk_pixbuf_new_from_data".as_ptr());
-    if sym.is_null() {
-        return None;
+    let img = load_local_image(doc_path, url).ok()?;
+    let scaled = downscale_rgba(&img, MAX_GTK_IMG_W, MAX_GTK_IMG_H);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_GTK_CACHE_ENTRIES {
+            guard.remove(0);
+        }
+        guard.push((path, stamp, scaled.clone()));
     }
-    let go_lib = dlopen(c"libgobject-2.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
-    let unref_sym = if !go_lib.is_null() {
-        dlsym(go_lib, c"g_object_unref".as_ptr())
-    } else {
-        dlsym(pb_lib, c"g_object_unref".as_ptr())
-    };
-    if unref_sym.is_null() {
-        return None;
-    }
-    Some((
-        std::mem::transmute::<*mut c_void, GdkPixbufNewFromDataFn>(sym),
-        std::mem::transmute::<*mut c_void, GObjectUnrefFn>(unref_sym),
-    ))
+    Some(scaled)
 }
 
 unsafe fn try_insert_pixbuf_image(
@@ -78,10 +124,9 @@ unsafe fn try_insert_pixbuf_image(
     let Some((new_from_data, unref)) = load_pixbuf_fns() else {
         return false;
     };
-    let Ok(img) = load_local_image(doc_path, url) else {
+    let Some(scaled) = load_cached_scaled_image(doc_path, url) else {
         return false;
     };
-    let scaled = downscale_rgba(&img, MAX_GTK_IMG_W, MAX_GTK_IMG_H);
     let len = scaled.rgba.len();
     let boxed: Box<[u8]> = scaled.rgba.into_boxed_slice();
     let raw_ptr = Box::into_raw(boxed) as *mut u8;

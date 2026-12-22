@@ -4,8 +4,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Graphics::Gdi::{
-    SetStretchBltMode, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    HALFTONE, SRCCOPY,
+    SetBrushOrgEx, SetStretchBltMode, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HALFTONE, SRCCOPY,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
@@ -16,8 +16,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::md_live::is_markdown_path;
+use notezero::core::reader::DocFormat;
 use notezero::core::reader_image::{
-    dib_to_rgba, fit_image_box, load_local_image, save_pasted_png, DecodedImage,
+    dib_to_rgba, fit_image_box, load_local_image, resolve_local_image_path, save_pasted_png,
+    DecodedImage, MAX_DIB_BYTES,
 };
 
 use crate::win32::app::{AppState, StatusNotice};
@@ -37,18 +39,40 @@ pub(crate) struct CachedReaderBitmap {
     pub(crate) bgra: Vec<u8>,
 }
 
-/// Bounded linear cache of decoded Reader View bitmaps (zero `HashMap` per repo guardrail).
+/// Bounded LRU cache of decoded Reader View bitmaps (zero `HashMap` per repo guardrail).
+/// Tracks file `(mtime, len)` stamps so modified or newly-created images refresh automatically.
 #[derive(Default)]
 pub(crate) struct ReaderImageCache {
     doc_path: Option<String>,
     bg_color: u32,
-    entries: Vec<(String, Option<CachedReaderBitmap>)>,
+    entries: Vec<(String, (u64, u64), CachedReaderBitmap)>,
     total_bytes: usize,
 }
 
+fn file_stamp(doc_path: Option<&str>, url: &str) -> Option<(u64, u64)> {
+    let path = resolve_local_image_path(doc_path, url)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| {
+            d.as_secs() ^ (d.subsec_nanos() as u64).rotate_left(32)
+        });
+    Some((mtime, meta.len()))
+}
+
 impl ReaderImageCache {
-    pub(crate) fn path_matches(&self, doc_path: Option<&str>) -> bool {
-        self.entries.is_empty() || self.doc_path.as_deref() == doc_path
+    pub(crate) fn is_fresh(&self, doc_path: Option<&str>) -> bool {
+        if self.entries.is_empty() {
+            return true;
+        }
+        if self.doc_path.as_deref() != doc_path {
+            return false;
+        }
+        self.entries
+            .iter()
+            .all(|(url, stamp, _)| file_stamp(doc_path, url) == Some(*stamp))
     }
 
     pub(crate) fn get_or_load(
@@ -63,25 +87,30 @@ impl ReaderImageCache {
             self.entries.clear();
             self.total_bytes = 0;
         }
-        if let Some(pos) = self.entries.iter().position(|(k, _)| k == url) {
-            return self.entries[pos].1.as_ref();
+        let stamp = file_stamp(doc_path, url)?;
+        if let Some(pos) = self.entries.iter().position(|(k, _, _)| k == url) {
+            if self.entries[pos].1 == stamp {
+                let item = self.entries.remove(pos);
+                self.entries.push(item);
+                return self.entries.last().map(|(_, _, v)| v);
+            }
+            let (_, _, old) = self.entries.remove(pos);
+            self.total_bytes = self.total_bytes.saturating_sub(old.bgra.len());
         }
         let loaded = load_local_image(doc_path, url)
             .ok()
-            .map(|img| rgba_to_blended_bgra(&img, bg_color));
-        let added_bytes = loaded.as_ref().map_or(0, |b| b.bgra.len());
+            .map(|img| rgba_to_blended_bgra(&img, bg_color))?;
+        let added_bytes = loaded.bgra.len();
         while (self.entries.len() >= MAX_CACHE_IMAGES
             || self.total_bytes.saturating_add(added_bytes) > MAX_CACHE_BYTES)
             && !self.entries.is_empty()
         {
-            if let Some((_, Some(old))) = self.entries.first() {
-                self.total_bytes = self.total_bytes.saturating_sub(old.bgra.len());
-            }
-            self.entries.remove(0);
+            let (_, _, old) = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(old.bgra.len());
         }
         self.total_bytes = self.total_bytes.saturating_add(added_bytes);
-        self.entries.push((url.to_owned(), loaded));
-        self.entries.last().and_then(|(_, v)| v.as_ref())
+        self.entries.push((url.to_owned(), stamp, loaded));
+        self.entries.last().map(|(_, _, v)| v)
     }
 }
 
@@ -176,6 +205,7 @@ pub(crate) fn render_standalone_image(
             };
             unsafe {
                 SetStretchBltMode(ctx.dc, HALFTONE);
+                SetBrushOrgEx(ctx.dc, 0, 0, std::ptr::null_mut());
                 StretchDIBits(
                     ctx.dc,
                     left + pad,
@@ -208,7 +238,9 @@ pub(crate) fn render_standalone_image(
 /// image (without `CF_UNICODETEXT`), saves it to `<doc_dir>/assets/pasted-<ts>.png` and
 /// inserts `![pasted image](assets/...)` at the caret. Returns `true` if handled.
 pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
-    if app.editor.is_null() || app.tab().read_only || !is_markdown_path(app.tab().path.as_deref()) {
+    let is_md =
+        app.tab().format == DocFormat::Markdown || is_markdown_path(app.tab().path.as_deref());
+    if app.editor.is_null() || app.tab().read_only || !is_md {
         return false;
     }
     let has_text = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 };
@@ -216,8 +248,14 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
     if has_text || !has_dib {
         return false;
     }
-    let Some(dib_bytes) = read_clipboard_dib(app.hwnd) else {
-        return false;
+    let dib_bytes = match read_clipboard_dib(app.hwnd) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return false,
+        Err(err) => {
+            app.status_notice = Some(StatusNotice::warn(err));
+            app.invalidate();
+            return true;
+        }
     };
     let img = match dib_to_rgba(&dib_bytes) {
         Ok(img) => img,
@@ -247,20 +285,24 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
     true
 }
 
-fn read_clipboard_dib(owner: windows_sys::Win32::Foundation::HWND) -> Option<Vec<u8>> {
+fn read_clipboard_dib(
+    owner: windows_sys::Win32::Foundation::HWND,
+) -> Result<Option<Vec<u8>>, String> {
     unsafe {
         if OpenClipboard(owner) == 0 {
-            return None;
+            return Ok(None);
         }
-        let mut out = None;
+        let mut out: Result<Option<Vec<u8>>, String> = Ok(None);
         let handle = GetClipboardData(CF_DIB);
         if !handle.is_null() {
             let size = GlobalSize(handle);
-            if (40..=notezero::core::reader_image::MAX_IMAGE_FILE_BYTES).contains(&size) {
+            if size > MAX_DIB_BYTES {
+                out = Err("Clipboard image exceeds 36 MiB DIB limit".to_owned());
+            } else if size >= 40 {
                 let ptr = GlobalLock(handle) as *const u8;
                 if !ptr.is_null() {
                     let slice = std::slice::from_raw_parts(ptr, size);
-                    out = Some(slice.to_vec());
+                    out = Ok(Some(slice.to_vec()));
                     GlobalUnlock(handle);
                 }
             }

@@ -354,6 +354,11 @@ impl<'a> SegmentBuilder<'a> {
                 continue;
             }
             if let Some(url) = &sp.style.link {
+                if sp.style.is_image {
+                    tags.push("quote");
+                    self.push(sp.text.clone(), tags);
+                    continue;
+                }
                 tags.push("link");
                 let (s, e) = self.push(sp.text.clone(), tags);
                 self.hits.push(LinuxReaderHit {
@@ -394,13 +399,18 @@ impl<'a> SegmentBuilder<'a> {
                     self.push("\n\n".to_owned(), Vec::new());
                 }
                 DocBlock::Paragraph { spans, .. } => {
-                    if let Some((alt, url)) =
+                    let start = self.out.len();
+                    self.push_spans(spans, extra_tag);
+                    if let Some((a, u)) =
                         notezero::core::reader_image::extract_standalone_image(spans)
                     {
-                        self.images
-                            .push((self.out.len(), alt.to_owned(), url.to_owned()));
+                        if let Some(i) = self.out[start..]
+                            .iter()
+                            .position(|s| s.0.starts_with("[img: "))
+                        {
+                            self.images.push((start + i, a.to_owned(), u.to_owned()));
+                        }
                     }
-                    self.push_spans(spans, extra_tag);
                     self.push("\n\n".to_owned(), Vec::new());
                 }
                 DocBlock::CodeBlock { lang, code, .. } => {
