@@ -256,7 +256,7 @@ unsafe fn read_buffer_window(
     let mut e_it = GtkTextIter::zeroed();
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, win_start as c_int);
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, win_end as c_int);
-    let ptr = (gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 0);
+    let ptr = (gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 1);
     if ptr.is_null() {
         return String::new();
     }
@@ -358,6 +358,18 @@ unsafe extern "C" fn on_src_mark_set(
         return;
     }
     update_bracket_match(&app.gtk, buf, app.theme);
+    if let Some(tab) = app
+        .tabs
+        .iter()
+        .find(|t| (app.gtk.gtk_text_view_get_buffer)(t.src_view) == buf)
+    {
+        crate::linux::md_live_gtk::refresh_gtk_md_focus(
+            &app.gtk,
+            buf,
+            tab.path.as_deref(),
+            app.theme,
+        );
+    }
 }
 
 enum GtkEnterOp {

@@ -753,6 +753,7 @@ def main() -> int:
     check_v084_typora_live_markdown_guard(errors)
     check_v084_reader_bitmap_and_paste_guard(errors)
     check_v084_md_table_editing_guard(errors)
+    check_v084_md_syntax_hiding_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -762,7 +763,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (61/61): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (62/62): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1721,6 +1722,38 @@ def check_v084_md_table_editing_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 61: {rel} must contain {token!r}")
+
+
+def check_v084_md_syntax_hiding_guard(errors: list[str]) -> None:
+    """Rule 62: Lock Typora-style focus-aware live Markdown syntax hiding (#98 Slice 4)."""
+    required_tokens = [
+        ("src/core/md_live.rs", "HiddenMarker,"),
+        ("src/core/md_live.rs", "pub fn active_lines_byte_range("),
+        ("src/core/md_live.rs", "pub fn collect_markdown_live_spans_focused("),
+        ("src/win32/md_live_win32.rs", "const CFM_HIDDEN: u32 = 0x0100;"),
+        ("src/win32/md_live_win32.rs", "const CFE_HIDDEN: u32 = 0x0100;"),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn should_refresh_win32_md_focus("),
+        ("src/win32/source_highlight.rs", "md_live::should_refresh_win32_md_focus("),
+        ("src/linux/md_live_gtk.rs", '"md_mark_hidden"'),
+        ("src/linux/md_live_gtk.rs", 'cstr("invisible")'),
+        ("src/linux/md_live_gtk.rs", "pub(crate) unsafe fn refresh_gtk_md_focus("),
+        ("src/linux/source_highlight.rs", "md_live_gtk::refresh_gtk_md_focus("),
+        ("tests/md_live_conceal_tests.rs", "focused_live_spans_conceal_inactive_heading_and_inline_markers_only"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 62: {rel} must contain {token!r}")
+    # Prevent GTK hidden-char data loss: every gtk_text_buffer_get_text call must pass literal 1 (TRUE).
+    for path in sorted((ROOT / "src" / "linux").rglob("*.rs")):
+        cleaned = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+        for m in re.finditer(r"gtk_text_buffer_get_text\)\s*\(([^;)]*)\)", cleaned):
+            args = [a.strip() for a in m.group(1).split(",")]
+            if len(args) != 4 or args[3] != "1":
+                errors.append(
+                    f"Rule 62: {path.relative_to(ROOT).as_posix()} calls gtk_text_buffer_get_text "
+                    "without literal 1 (include_hidden_chars=TRUE)"
+                )
 
 
 if __name__ == "__main__":

@@ -454,8 +454,18 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     let path = app.tab().path.as_deref();
     let text = &app.tab().text;
     let spans = collect_utf16_spans(path, text);
+    let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
+    unsafe {
+        SendMessageW(
+            app.editor,
+            EM_GETSEL,
+            (&mut sel_s as *mut u32) as WPARAM,
+            (&mut sel_e as *mut u32) as LPARAM,
+        );
+    }
+    let focus_bytes = md_live::win32_sel_to_focus_range(text, sel_s, sel_e);
     let md_spans = if spans.is_empty() {
-        md_live::collect_win32_md_spans(path, text)
+        md_live::collect_win32_md_spans(path, text, Some(focus_bytes))
     } else {
         Vec::new()
     };
@@ -475,16 +485,12 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     let base_twips =
         md_live::base_twips_for_font(app.settings.font_size, app.settings.zoom_percent);
     let has_md = !md_spans.is_empty();
-    let reset_size = has_md || app.md_live_applied;
+    let md_focus = has_md.then(|| {
+        notezero::core::md_live::active_lines_byte_range(text, focus_bytes.0, focus_bytes.1)
+    });
+    let reset_size = has_md || app.md_live_focus.is_some();
     app.suppress_change = true;
     unsafe {
-        let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
-        SendMessageW(
-            editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
         let first_vis = SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0) as i32;
         let modified = SendMessageW(editor, EM_GETMODIFY, 0, 0);
         SendMessageW(editor, WM_SETREDRAW, 0, 0);
@@ -512,14 +518,18 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         InvalidateRect(editor, std::ptr::null(), 0);
     }
     app.syntax_applied = has_spans;
-    app.md_live_applied = has_md;
+    app.md_live_focus = md_focus;
     app.bracket_pair_u16 = new_brackets;
     app.suppress_change = false;
 }
 
-/// Lightweight O(1) bracket-pair highlight update on caret movement (touches at most 4 characters).
+/// Lightweight O(1) bracket-pair + live Markdown focus-line update on caret movement.
 pub(crate) fn update_win32_bracket_highlight(app: &mut AppState) {
     if !app.is_richedit || app.editor.is_null() {
+        return;
+    }
+    if md_live::should_refresh_win32_md_focus(app) {
+        apply_win32_live_syntax(app);
         return;
     }
     let new_brackets =
