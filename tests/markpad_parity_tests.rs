@@ -338,3 +338,33 @@ fn latex_math_deep_nesting_and_multibyte_utf8_never_panic() {
     assert!(diff.unified_text.contains("-こんにちは 🚀"));
     assert!(diff.unified_text.contains("+こんにちは ✨"));
 }
+
+#[test]
+fn issue_98_inline_backtick_fence_and_linear_bounded_scan() {
+    use notezero::core::md_live::{
+        collect_markdown_live_spans, compute_markdown_enter, MdEnterAction, MdLiveKind,
+    };
+
+    // CommonMark §4.5: backtick fence info string cannot contain backticks; must not swallow doc.
+    let doc = "```inline```\n# Heading After\n- item";
+    let spans = collect_markdown_live_spans(doc);
+    assert!(spans
+        .iter()
+        .any(|s| s.kind == MdLiveKind::Heading1 && &doc[s.start..s.end] == "Heading After"));
+    assert!(!spans.iter().any(|s| s.kind == MdLiveKind::CodeFence));
+    assert_eq!(
+        compute_markdown_enter(doc, doc.len()),
+        Some(MdEnterAction::Insert("\n- ".to_owned()))
+    );
+
+    // Worst-case 60 KiB unmatched inline delimiters must complete linearly without quadratic blowup.
+    let adversarial = "[a](b ".repeat(10_000);
+    let t0 = std::time::Instant::now();
+    let adv_spans = collect_markdown_live_spans(&adversarial);
+    assert!(adv_spans.is_empty());
+    assert!(
+        t0.elapsed().as_millis() < 500,
+        "adversarial inline scan exceeded 500ms: {:?}",
+        t0.elapsed()
+    );
+}

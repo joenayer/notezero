@@ -118,6 +118,8 @@ pub struct GtkLib {
     pub gtk_text_buffer_set_text: unsafe extern "C" fn(GtkTextBuffer, *const c_char, c_int),
     pub gtk_text_buffer_insert:
         unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, *const c_char, c_int),
+    pub gtk_text_buffer_delete:
+        unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter, *mut GtkTextIter),
     pub gtk_text_buffer_get_start_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_end_iter: unsafe extern "C" fn(GtkTextBuffer, *mut GtkTextIter),
     pub gtk_text_buffer_get_iter_at_offset:
@@ -336,6 +338,8 @@ impl GtkLib {
                     .ok_or("gtk_text_buffer_set_text")?,
                 gtk_text_buffer_insert: load_sym(handle, b"gtk_text_buffer_insert\0")
                     .ok_or("gtk_text_buffer_insert")?,
+                gtk_text_buffer_delete: load_sym(handle, b"gtk_text_buffer_delete\0")
+                    .ok_or("gtk_text_buffer_delete")?,
                 gtk_text_buffer_get_start_iter: load_sym(
                     handle,
                     b"gtk_text_buffer_get_start_iter\0",

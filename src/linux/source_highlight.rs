@@ -8,6 +8,9 @@ use notezero::core::code_assist::{
     compute_auto_indent, find_matching_bracket, utf8_byte_to_char_offset,
 };
 use notezero::core::design_tokens::SemanticPalette;
+use notezero::core::md_live::{
+    compute_markdown_enter, is_markdown_path, MdEnterAction, MAX_LIVE_MD_BYTES,
+};
 use notezero::core::settings::ThemeMode;
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
@@ -170,8 +173,10 @@ pub(crate) unsafe fn apply_live_syntax(
 
     let spans = collect_highlight_spans(path, text);
     if spans.is_empty() {
+        crate::linux::md_live_gtk::apply_gtk_live_markdown(gtk, buf, path, text, theme);
         return;
     }
+    crate::linux::md_live_gtk::remove_md_tags(gtk, buf);
     ensure_syntax_tags(gtk, buf, theme);
     let cached = [
         tag_name(SyntaxTokenKind::Keyword, theme).map(cstr),
@@ -355,10 +360,15 @@ unsafe extern "C" fn on_src_mark_set(
     update_bracket_match(&app.gtk, buf, app.theme);
 }
 
+enum GtkEnterOp {
+    Insert(String),
+    ClearPrefix(c_int),
+}
+
 unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GPointer) -> c_int {
     const GDK_KEY_RETURN: c_uint = 0xff0d;
     const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
-    let (buf, mut cur_it, ins, insert_fn) = {
+    let (buf, mut cur_it, op, insert_fn, delete_fn, get_iter_fn) = {
         let app = &*(data as *const crate::linux::LinuxApp);
         let mut keyval: c_uint = 0;
         let mut state: c_uint = 0;
@@ -369,10 +379,12 @@ unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GP
         {
             return 0;
         }
+        let mut tab_path: Option<String> = None;
         if let Some(tab) = app.tabs.iter().find(|t| t.src_view == src_view) {
             if tab.read_only {
                 return 0;
             }
+            tab_path = tab.path.clone();
         }
         let buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
         let mut s_it = GtkTextIter::zeroed();
@@ -384,23 +396,67 @@ unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GP
         let mut cur_it = GtkTextIter::zeroed();
         (app.gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
         let cur_char = (app.gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
-        let win_start = cur_char.saturating_sub(2048);
-        let line_ctx = read_buffer_window(&app.gtk, buf, win_start, cur_char);
-        let line_start = line_ctx.rfind('\n').map_or(0, |i| i + 1);
-        let use_tabs = line_ctx[line_start..].starts_with('\t');
-        let indent = compute_auto_indent(&line_ctx, line_ctx.len(), use_tabs, 4);
-        if indent.is_empty() {
-            return 0;
-        }
+        let op = if is_markdown_path(tab_path.as_deref()) {
+            let char_count = (app.gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
+            let win_start = if cur_char > MAX_LIVE_MD_BYTES {
+                cur_char.saturating_sub(2048)
+            } else {
+                0
+            };
+            let win_end = cur_char.saturating_add(512).min(char_count);
+            let ctx = read_buffer_window(&app.gtk, buf, win_start, win_end);
+            let cur_b = char_to_byte(&ctx, cur_char.saturating_sub(win_start));
+            match compute_markdown_enter(&ctx, cur_b) {
+                Some(MdEnterAction::Insert(ins)) => Some(GtkEnterOp::Insert(ins)),
+                Some(MdEnterAction::ClearEmptyPrefix(prefix_bytes)) => {
+                    let start_b = cur_b.saturating_sub(prefix_bytes);
+                    if ctx.is_char_boundary(start_b) && ctx.is_char_boundary(cur_b) {
+                        let prefix_chars = ctx[start_b..cur_b].chars().count();
+                        let del_start = cur_char.saturating_sub(prefix_chars) as c_int;
+                        Some(GtkEnterOp::ClearPrefix(del_start))
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        let final_op = match op {
+            Some(md_op) => md_op,
+            None => {
+                let win_start = cur_char.saturating_sub(2048);
+                let line_ctx = read_buffer_window(&app.gtk, buf, win_start, cur_char);
+                let line_start = line_ctx.rfind('\n').map_or(0, |i| i + 1);
+                let use_tabs = line_ctx[line_start..].starts_with('\t');
+                let indent = compute_auto_indent(&line_ctx, line_ctx.len(), use_tabs, 4);
+                if indent.is_empty() {
+                    return 0;
+                }
+                GtkEnterOp::Insert(format!("\n{indent}"))
+            }
+        };
         (
             buf,
             cur_it,
-            format!("\n{indent}"),
+            final_op,
             app.gtk.gtk_text_buffer_insert,
+            app.gtk.gtk_text_buffer_delete,
+            app.gtk.gtk_text_buffer_get_iter_at_offset,
         )
     };
-    // `&LinuxApp` is dropped before `gtk_text_buffer_insert` synchronously fires `"changed"`.
-    insert_fn(buf, &mut cur_it, ins.as_ptr().cast(), ins.len() as c_int);
+    // `&LinuxApp` is dropped before mutating `buf` (which synchronously fires `"changed"`).
+    match op {
+        GtkEnterOp::Insert(ins) => {
+            insert_fn(buf, &mut cur_it, ins.as_ptr().cast(), ins.len() as c_int);
+        }
+        GtkEnterOp::ClearPrefix(del_start) => {
+            let mut del_it = GtkTextIter::zeroed();
+            get_iter_fn(buf, &mut del_it, del_start);
+            delete_fn(buf, &mut del_it, &mut cur_it);
+        }
+    }
     1
 }
 

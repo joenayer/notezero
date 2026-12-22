@@ -23,6 +23,7 @@ use notezero::core::code_assist::{
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
 use crate::win32::app::AppState;
+use crate::win32::md_live_win32 as md_live;
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
 
@@ -46,8 +47,13 @@ const ENM_SCROLL: usize = 0x0000_0004;
 const SCF_SELECTION: usize = 0x0001;
 const SCF_ALL: usize = 0x0004;
 
-const CFM_COLOR: u32 = 0x4000_0000;
-const CFM_BACKCOLOR: u32 = 0x0400_0000;
+pub(crate) const CFM_BOLD: u32 = 0x0000_0001;
+pub(crate) const CFM_ITALIC: u32 = 0x0000_0002;
+pub(crate) const CFM_UNDERLINE: u32 = 0x0000_0004;
+pub(crate) const CFM_STRIKEOUT: u32 = 0x0000_0008;
+pub(crate) const CFM_SIZE: u32 = 0x8000_0000;
+pub(crate) const CFM_COLOR: u32 = 0x4000_0000;
+pub(crate) const CFM_BACKCOLOR: u32 = 0x0400_0000;
 const CF_UNICODETEXT: usize = 13;
 
 #[repr(C)]
@@ -58,19 +64,20 @@ struct CharRange {
 
 /// Exact Win32 `CHARFORMAT2W` layout (116 bytes, `#pragma pack(4)` equivalent).
 #[repr(C)]
-struct CharFormat2W {
+#[derive(Default)]
+pub(crate) struct CharFormat2W {
     cb_size: u32,
-    dw_mask: u32,
-    dw_effects: u32,
-    y_height: i32,
+    pub(crate) dw_mask: u32,
+    pub(crate) dw_effects: u32,
+    pub(crate) y_height: i32,
     y_offset: i32,
-    cr_text_color: u32,
+    pub(crate) cr_text_color: u32,
     b_char_set: u8,
     b_pitch_and_family: u8,
     sz_face_name: [u16; 32],
     w_weight: u16,
     s_spacing: i16,
-    cr_back_color: u32,
+    pub(crate) cr_back_color: u32,
     lcid: u32,
     dw_reserved: u32,
     s_style: i16,
@@ -82,28 +89,10 @@ struct CharFormat2W {
 }
 
 impl CharFormat2W {
-    fn zeroed() -> Self {
+    pub(crate) fn zeroed() -> Self {
         Self {
             cb_size: std::mem::size_of::<Self>() as u32,
-            dw_mask: 0,
-            dw_effects: 0,
-            y_height: 0,
-            y_offset: 0,
-            cr_text_color: 0,
-            b_char_set: 0,
-            b_pitch_and_family: 0,
-            sz_face_name: [0; 32],
-            w_weight: 0,
-            s_spacing: 0,
-            cr_back_color: 0,
-            lcid: 0,
-            dw_reserved: 0,
-            s_style: 0,
-            w_kerning: 0,
-            b_underline_type: 0,
-            b_animation: 0,
-            b_rev_author: 0,
-            b_underline_color: 0,
+            ..Self::default()
         }
     }
 }
@@ -342,12 +331,16 @@ pub(crate) fn on_caret_sync_timer(hwnd: HWND, state: &mut AppState) {
     }
 }
 
-/// Handles `WM_APP_AUTO_INDENT` on the main window: inserts `\r\n` + computed indentation when non-empty.
+/// Handles `WM_APP_AUTO_INDENT` on the main window: applies Typora-style Markdown list/task/quote
+/// continuation on `.md` tabs, otherwise inserts `\r\n` + code indentation when non-empty.
 pub(crate) fn handle_auto_indent(app: &mut AppState) -> LRESULT {
     if app.editor.is_null() || app.tab().read_only {
         return 0;
     }
     app.sync_from_editor();
+    if md_live::try_handle_win32_markdown_enter(app) {
+        return 1;
+    }
     let indent = compute_auto_indent(&app.tab().text, app.tab().cursor_byte, false, 4);
     if indent.is_empty() {
         return 0;
@@ -416,22 +409,43 @@ pub(crate) fn collect_utf16_spans(path: Option<&str>, text: &str) -> Vec<Utf16Hi
     out
 }
 
-unsafe fn set_range_color(editor: HWND, start: i32, end: i32, mask: u32, fg: u32, bg: u32) {
+/// Applies `EM_SETBKGNDCOLOR` + `EM_SETCHARFORMAT(SCF_ALL)` to `RICHEDIT50W`.
+pub(crate) unsafe fn apply_richedit_all_format(editor: HWND, bg: u32, cf: &CharFormat2W) {
+    SendMessageW(editor, EM_SETBKGNDCOLOR, 0, bg as LPARAM);
+    SendMessageW(
+        editor,
+        EM_SETCHARFORMAT,
+        SCF_ALL,
+        (cf as *const CharFormat2W) as LPARAM,
+    );
+}
+
+/// Applies a custom `CharFormat2W` to UTF-16 range `[start, end)` in `RICHEDIT50W`.
+pub(crate) unsafe fn apply_richedit_range_format(
+    editor: HWND,
+    start: i32,
+    end: i32,
+    cf: &CharFormat2W,
+) {
     let cr = CharRange {
         cp_min: start,
         cp_max: end,
     };
     SendMessageW(editor, EM_EXSETSEL, 0, (&cr as *const CharRange) as LPARAM);
-    let mut cf = CharFormat2W::zeroed();
-    cf.dw_mask = mask;
-    cf.cr_text_color = fg;
-    cf.cr_back_color = bg;
     SendMessageW(
         editor,
         EM_SETCHARFORMAT,
         SCF_SELECTION,
-        (&cf as *const CharFormat2W) as LPARAM,
+        (cf as *const CharFormat2W) as LPARAM,
     );
+}
+
+unsafe fn set_range_color(editor: HWND, start: i32, end: i32, mask: u32, fg: u32, bg: u32) {
+    let mut cf = CharFormat2W::zeroed();
+    cf.dw_mask = mask;
+    cf.cr_text_color = fg;
+    cf.cr_back_color = bg;
+    apply_richedit_range_format(editor, start, end, &cf);
 }
 
 unsafe fn paint_bracket_pair(editor: HWND, (a, b): (i32, i32), bg: u32) {
@@ -439,34 +453,39 @@ unsafe fn paint_bracket_pair(editor: HWND, (a, b): (i32, i32), bg: u32) {
     set_range_color(editor, b, b + 1, CFM_BACKCOLOR, 0, bg);
 }
 
-/// Applies live syntax highlighting + active bracket highlight to `RICHEDIT50W`.
+/// Applies live syntax highlighting (or Typora-style live Markdown) + bracket highlight to `RICHEDIT50W`.
 pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     if !app.is_richedit || app.editor.is_null() {
         return;
     }
-    let spans = collect_utf16_spans(app.tab().path.as_deref(), &app.tab().text);
-    let new_brackets =
-        find_matching_bracket(&app.tab().text, app.tab().cursor_byte).map(|(a, b)| {
-            (
-                utf8_lf_to_utf16_single_nl(&app.tab().text, a) as i32,
-                utf8_lf_to_utf16_single_nl(&app.tab().text, b) as i32,
-            )
-        });
-    if spans.is_empty()
-        && !app.syntax_applied
-        && app.bracket_pair_u16.is_none()
-        && new_brackets.is_none()
+    let path = app.tab().path.as_deref();
+    let text = &app.tab().text;
+    let spans = collect_utf16_spans(path, text);
+    let md_spans = if spans.is_empty() {
+        md_live::collect_win32_md_spans(path, text)
+    } else {
+        Vec::new()
+    };
+    let new_brackets = find_matching_bracket(text, app.tab().cursor_byte).map(|(a, b)| {
+        (
+            utf8_lf_to_utf16_single_nl(text, a) as i32,
+            utf8_lf_to_utf16_single_nl(text, b) as i32,
+        )
+    });
+    let has_spans = !spans.is_empty() || !md_spans.is_empty();
+    if !has_spans && !app.syntax_applied && app.bracket_pair_u16.is_none() && new_brackets.is_none()
     {
         return;
     }
-    let has_spans = !spans.is_empty();
 
-    let editor = app.editor;
-    let palette = app.palette;
+    let (editor, palette) = (app.editor, app.palette);
+    let base_twips =
+        md_live::base_twips_for_font(app.settings.font_size, app.settings.zoom_percent);
+    let has_md = !md_spans.is_empty();
+    let reset_size = has_md || app.md_live_applied;
     app.suppress_change = true;
     unsafe {
-        let mut sel_s: u32 = 0;
-        let mut sel_e: u32 = 0;
+        let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
         SendMessageW(
             editor,
             EM_GETSEL,
@@ -477,11 +496,14 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         let modified = SendMessageW(editor, EM_GETMODIFY, 0, 0);
         SendMessageW(editor, WM_SETREDRAW, 0, 0);
 
-        apply_richedit_theme(editor, &palette);
+        md_live::reset_richedit_base_format(editor, &palette, base_twips, reset_size);
         for sp in spans {
             if let Some(fg) = token_color(sp.kind, &palette) {
                 set_range_color(editor, sp.start_u16, sp.end_u16, CFM_COLOR, fg, 0);
             }
+        }
+        if !md_spans.is_empty() {
+            md_live::apply_win32_md_spans(editor, &md_spans, &palette, base_twips);
         }
         if let Some(pair) = new_brackets {
             paint_bracket_pair(editor, pair, palette.find_highlight_bg);
@@ -497,6 +519,7 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         InvalidateRect(editor, std::ptr::null(), 0);
     }
     app.syntax_applied = has_spans;
+    app.md_live_applied = has_md;
     app.bracket_pair_u16 = new_brackets;
     app.suppress_change = false;
 }

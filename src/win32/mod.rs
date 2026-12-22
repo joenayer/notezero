@@ -23,6 +23,7 @@ pub mod focus_ui;
 pub mod goto_dialog;
 pub mod large_file;
 pub mod macro_ui;
+pub mod md_live_win32;
 pub mod menu;
 pub mod multicursor_ui;
 pub mod outline_bar;

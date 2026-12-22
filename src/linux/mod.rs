@@ -4,6 +4,7 @@ mod actions;
 mod find_bar;
 mod find_in_files_dialog;
 mod gtk_ffi;
+mod md_live_gtk;
 mod reader_interactive;
 mod reader_tags;
 mod session_io;

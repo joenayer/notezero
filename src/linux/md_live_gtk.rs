@@ -1,0 +1,329 @@
+//! Linux GTK 3 Typora-style live inline Markdown styling & smart Enter continuation (#98 Slice 1).
+//! Zero hardcoded colors — every color derives from `SemanticPalette`.
+
+use std::ffi::c_int;
+
+use notezero::core::design_tokens::SemanticPalette;
+use notezero::core::md_live::{
+    collect_markdown_live_spans, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
+};
+use notezero::core::settings::ThemeMode;
+
+use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer, GtkTextIter};
+
+const PANGO_WEIGHT_BOLD: c_int = 700;
+const PANGO_STYLE_ITALIC: c_int = 2;
+const PANGO_UNDERLINE_SINGLE: c_int = 1;
+
+/// A character-offset live Markdown span for GTK `GtkTextBuffer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GtkMdSpan {
+    pub(crate) start_char: usize,
+    pub(crate) end_char: usize,
+    pub(crate) kind: MdLiveKind,
+}
+
+/// Converts UTF-8 byte spans from `collect_markdown_live_spans` into GTK char-offset spans.
+pub(crate) fn collect_gtk_md_spans(path: Option<&str>, text: &str) -> Vec<GtkMdSpan> {
+    if !is_markdown_path(path) || text.is_empty() || text.len() > MAX_LIVE_MD_BYTES {
+        return Vec::new();
+    }
+    let raw = collect_markdown_live_spans(text);
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    let mut prev_start_b = 0usize;
+    let mut prev_start_c = 0usize;
+    for sp in raw {
+        let sc = if sp.start >= prev_start_b {
+            prev_start_c + text[prev_start_b..sp.start].chars().count()
+        } else {
+            text[..sp.start].chars().count()
+        };
+        let ec = sc + text[sp.start..sp.end].chars().count();
+        prev_start_b = sp.start;
+        prev_start_c = sc;
+        if ec > sc {
+            out.push(GtkMdSpan {
+                start_char: sc,
+                end_char: ec,
+                kind: sp.kind,
+            });
+        }
+    }
+    out
+}
+
+fn md_tag_name(kind: MdLiveKind, theme: ThemeMode) -> &'static str {
+    let dark = matches!(theme, ThemeMode::Dark);
+    let paper = matches!(theme, ThemeMode::Paper);
+    match (kind, dark, paper) {
+        (MdLiveKind::Heading1, true, _) => "md_h1_dark",
+        (MdLiveKind::Heading1, false, true) => "md_h1_paper",
+        (MdLiveKind::Heading1, false, false) => "md_h1_light",
+        (MdLiveKind::Heading2, true, _) => "md_h2_dark",
+        (MdLiveKind::Heading2, false, true) => "md_h2_paper",
+        (MdLiveKind::Heading2, false, false) => "md_h2_light",
+        (MdLiveKind::Heading3, true, _) => "md_h3_dark",
+        (MdLiveKind::Heading3, false, true) => "md_h3_paper",
+        (MdLiveKind::Heading3, false, false) => "md_h3_light",
+        (MdLiveKind::Heading4, true, _) => "md_h4_dark",
+        (MdLiveKind::Heading4, false, true) => "md_h4_paper",
+        (MdLiveKind::Heading4, false, false) => "md_h4_light",
+        (MdLiveKind::Bold, _, _) => "md_bold",
+        (MdLiveKind::Italic, _, _) => "md_italic",
+        (MdLiveKind::Strike, true, _) => "md_strike_dark",
+        (MdLiveKind::Strike, false, true) => "md_strike_paper",
+        (MdLiveKind::Strike, false, false) => "md_strike_light",
+        (MdLiveKind::InlineCode, true, _) => "md_code_dark",
+        (MdLiveKind::InlineCode, false, true) => "md_code_paper",
+        (MdLiveKind::InlineCode, false, false) => "md_code_light",
+        (MdLiveKind::LinkText, true, _) => "md_link_dark",
+        (MdLiveKind::LinkText, false, true) => "md_link_paper",
+        (MdLiveKind::LinkText, false, false) => "md_link_light",
+        (MdLiveKind::Quote, true, _) => "md_quote_dark",
+        (MdLiveKind::Quote, false, true) => "md_quote_paper",
+        (MdLiveKind::Quote, false, false) => "md_quote_light",
+        (MdLiveKind::CodeFence, true, _) => "md_fence_dark",
+        (MdLiveKind::CodeFence, false, true) => "md_fence_paper",
+        (MdLiveKind::CodeFence, false, false) => "md_fence_light",
+        (MdLiveKind::TaskDone, true, _) => "md_done_dark",
+        (MdLiveKind::TaskDone, false, true) => "md_done_paper",
+        (MdLiveKind::TaskDone, false, false) => "md_done_light",
+        (MdLiveKind::Marker, true, _) => "md_mark_dark",
+        (MdLiveKind::Marker, false, true) => "md_mark_paper",
+        (MdLiveKind::Marker, false, false) => "md_mark_light",
+    }
+}
+
+const ALL_MD_KINDS: [MdLiveKind; 13] = [
+    MdLiveKind::Heading1,
+    MdLiveKind::Heading2,
+    MdLiveKind::Heading3,
+    MdLiveKind::Heading4,
+    MdLiveKind::Bold,
+    MdLiveKind::Italic,
+    MdLiveKind::Strike,
+    MdLiveKind::InlineCode,
+    MdLiveKind::LinkText,
+    MdLiveKind::Quote,
+    MdLiveKind::CodeFence,
+    MdLiveKind::TaskDone,
+    MdLiveKind::Marker,
+];
+
+/// Removes all `md_*` live Markdown tags from `buf` without disturbing `bracket_match_*` tags.
+pub(crate) unsafe fn remove_md_tags(gtk: &GtkLib, buf: GtkTextBuffer) {
+    let table = (gtk.gtk_text_buffer_get_tag_table)(buf);
+    if table.is_null() {
+        return;
+    }
+    let mut start = GtkTextIter::zeroed();
+    let mut end = GtkTextIter::zeroed();
+    (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut start, 0);
+    (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, -1);
+    for th in [ThemeMode::Dark, ThemeMode::Paper, ThemeMode::Light] {
+        for kind in ALL_MD_KINDS {
+            let cname = cstr(md_tag_name(kind, th));
+            if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+                (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
+            }
+        }
+    }
+}
+
+unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
+    let table = (gtk.gtk_text_buffer_get_tag_table)(buf);
+    if table.is_null() {
+        return;
+    }
+    let p = match theme {
+        ThemeMode::Dark => SemanticPalette::dark_mica(),
+        ThemeMode::Paper => SemanticPalette::warm_paper(),
+        ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
+    };
+    let null: *const std::ffi::c_char = std::ptr::null();
+    let accent = cstr(&p.accent.to_css_hex());
+    let muted = cstr(&p.text_secondary.to_css_hex());
+    let tip = cstr(&p.alert_tip.to_css_hex());
+    let note = cstr(&p.alert_note.to_css_hex());
+    let code_bg = cstr(&p.code_bg.to_css_hex());
+
+    let missing = |name: &str| -> bool {
+        let cname = cstr(name);
+        (gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null()
+    };
+
+    for (kind, scale) in [
+        (MdLiveKind::Heading1, 1.45_f64),
+        (MdLiveKind::Heading2, 1.28_f64),
+        (MdLiveKind::Heading3, 1.14_f64),
+        (MdLiveKind::Heading4, 1.0_f64),
+    ] {
+        let name = md_tag_name(kind, theme);
+        if missing(name) {
+            (gtk.gtk_text_buffer_create_tag)(
+                buf,
+                cstr(name).as_ptr(),
+                cstr("weight").as_ptr(),
+                PANGO_WEIGHT_BOLD,
+                cstr("scale").as_ptr(),
+                scale,
+                cstr("foreground").as_ptr(),
+                accent.as_ptr(),
+                null,
+            );
+        }
+    }
+    if missing("md_bold") {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("md_bold").as_ptr(),
+            cstr("weight").as_ptr(),
+            PANGO_WEIGHT_BOLD,
+            null,
+        );
+    }
+    if missing("md_italic") {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("md_italic").as_ptr(),
+            cstr("style").as_ptr(),
+            PANGO_STYLE_ITALIC,
+            null,
+        );
+    }
+    for kind in [MdLiveKind::Strike, MdLiveKind::TaskDone] {
+        let name = md_tag_name(kind, theme);
+        if missing(name) {
+            (gtk.gtk_text_buffer_create_tag)(
+                buf,
+                cstr(name).as_ptr(),
+                cstr("strikethrough").as_ptr(),
+                1 as c_int,
+                cstr("foreground").as_ptr(),
+                muted.as_ptr(),
+                null,
+            );
+        }
+    }
+    let code_name = md_tag_name(MdLiveKind::InlineCode, theme);
+    if missing(code_name) {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr(code_name).as_ptr(),
+            cstr("foreground").as_ptr(),
+            tip.as_ptr(),
+            cstr("background").as_ptr(),
+            code_bg.as_ptr(),
+            null,
+        );
+    }
+    let link_name = md_tag_name(MdLiveKind::LinkText, theme);
+    if missing(link_name) {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr(link_name).as_ptr(),
+            cstr("foreground").as_ptr(),
+            accent.as_ptr(),
+            cstr("underline").as_ptr(),
+            PANGO_UNDERLINE_SINGLE,
+            null,
+        );
+    }
+    let quote_name = md_tag_name(MdLiveKind::Quote, theme);
+    if missing(quote_name) {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr(quote_name).as_ptr(),
+            cstr("style").as_ptr(),
+            PANGO_STYLE_ITALIC,
+            cstr("foreground").as_ptr(),
+            muted.as_ptr(),
+            null,
+        );
+    }
+    let fence_name = md_tag_name(MdLiveKind::CodeFence, theme);
+    if missing(fence_name) {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr(fence_name).as_ptr(),
+            cstr("foreground").as_ptr(),
+            note.as_ptr(),
+            cstr("background").as_ptr(),
+            code_bg.as_ptr(),
+            null,
+        );
+    }
+    let mark_name = md_tag_name(MdLiveKind::Marker, theme);
+    if missing(mark_name) {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr(mark_name).as_ptr(),
+            cstr("foreground").as_ptr(),
+            muted.as_ptr(),
+            null,
+        );
+    }
+}
+
+/// Applies Typora-style live Markdown tags to `buf`. Returns `true` if Markdown spans were applied.
+pub(crate) unsafe fn apply_gtk_live_markdown(
+    gtk: &GtkLib,
+    buf: GtkTextBuffer,
+    path: Option<&str>,
+    text: &str,
+    theme: ThemeMode,
+) -> bool {
+    remove_md_tags(gtk, buf);
+    let spans = collect_gtk_md_spans(path, text);
+    if spans.is_empty() {
+        return false;
+    }
+    ensure_md_tags(gtk, buf, theme);
+    let mut cached = Vec::with_capacity(ALL_MD_KINDS.len());
+    for kind in ALL_MD_KINDS {
+        cached.push(cstr(md_tag_name(kind, theme)));
+    }
+    for sp in spans {
+        let slot = match sp.kind {
+            MdLiveKind::Heading1 => 0,
+            MdLiveKind::Heading2 => 1,
+            MdLiveKind::Heading3 => 2,
+            MdLiveKind::Heading4 => 3,
+            MdLiveKind::Bold => 4,
+            MdLiveKind::Italic => 5,
+            MdLiveKind::Strike => 6,
+            MdLiveKind::InlineCode => 7,
+            MdLiveKind::LinkText => 8,
+            MdLiveKind::Quote => 9,
+            MdLiveKind::CodeFence => 10,
+            MdLiveKind::TaskDone => 11,
+            MdLiveKind::Marker => 12,
+        };
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, sp.start_char as c_int);
+        (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, sp.end_char as c_int);
+        (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cached[slot].as_ptr(), &s_it, &e_it);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_98_gtk_md_spans_handle_utf8_and_non_markdown() {
+        let src = "# Café\n**bold**";
+        let spans = collect_gtk_md_spans(Some("doc.md"), src);
+        let h1 = spans.iter().find(|s| s.kind == MdLiveKind::Heading1);
+        assert!(h1.is_some());
+        if let Some(h) = h1 {
+            assert_eq!((h.start_char, h.end_char), (2, 6));
+        }
+        assert!(collect_gtk_md_spans(Some("main.rs"), src).is_empty());
+    }
+}

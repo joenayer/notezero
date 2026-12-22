@@ -750,6 +750,7 @@ def main() -> int:
     check_v084_find_bar_parity_guard(errors)
     check_v084_line_numbers_and_live_syntax_guard(errors)
     check_v084_code_assist_and_win32_syntax_guard(errors)
+    check_v084_typora_live_markdown_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -759,7 +760,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (58/58): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (59/59): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1644,6 +1645,27 @@ def check_v084_code_assist_and_win32_syntax_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 58: {rel} must contain {token!r}")
+
+
+def check_v084_typora_live_markdown_guard(errors: list[str]) -> None:
+    """Rule 59: Lock Typora-style live inline Markdown styling & smart Enter (#98 Slice 1)."""
+    required_tokens = [
+        ("src/core/md_live.rs", "pub const MAX_LIVE_MD_BYTES: usize"),
+        ("src/core/md_live.rs", "pub const MAX_INLINE_SPAN_BYTES: usize"),
+        ("src/core/md_live.rs", "pub fn collect_markdown_live_spans("),
+        ("src/core/md_live.rs", "pub fn compute_markdown_enter("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn utf16_single_nl_len("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn base_twips_for_font("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn collect_win32_md_spans("),
+        ("src/win32/md_live_win32.rs", "pub(crate) unsafe fn apply_win32_md_spans("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn try_handle_win32_markdown_enter("),
+        ("src/win32/md_live_win32.rs", "is_char_boundary("),
+        ("src/linux/md_live_gtk.rs", "pub(crate) unsafe fn apply_gtk_live_markdown("),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 59: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
