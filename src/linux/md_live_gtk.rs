@@ -33,17 +33,17 @@ pub(crate) fn collect_gtk_md_spans(path: Option<&str>, text: &str) -> Vec<GtkMdS
         return Vec::new();
     }
     let mut out = Vec::with_capacity(raw.len());
-    let mut prev_b = 0usize;
-    let mut prev_c = 0usize;
+    let mut prev_start_b = 0usize;
+    let mut prev_start_c = 0usize;
     for sp in raw {
-        let sc = if sp.start >= prev_b {
-            prev_c + text[prev_b..sp.start].chars().count()
+        let sc = if sp.start >= prev_start_b {
+            prev_start_c + text[prev_start_b..sp.start].chars().count()
         } else {
             text[..sp.start].chars().count()
         };
         let ec = sc + text[sp.start..sp.end].chars().count();
-        prev_b = sp.end;
-        prev_c = ec;
+        prev_start_b = sp.start;
+        prev_start_c = sc;
         if ec > sc {
             out.push(GtkMdSpan {
                 start_char: sc,

@@ -5,6 +5,8 @@ use crate::core::code_assist::clamp_char_boundary;
 
 /// Maximum buffer size (64 KiB) for synchronous live inline Markdown styling.
 pub const MAX_LIVE_MD_BYTES: usize = 64 * 1024;
+/// Maximum byte lookahead for a single inline Markdown span (guarantees O(N) worst-case scans).
+pub const MAX_INLINE_SPAN_BYTES: usize = 512;
 
 /// Semantic style kind for live inline Markdown rendering inside the editable buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,17 +64,20 @@ pub fn is_markdown_path(path: Option<&str>) -> bool {
 }
 
 /// Checks if `trimmed` begins a fenced code block (```` ``` ```` or `~~~`) and returns `(ch, len)`.
+/// Per CommonMark §4.5, a backtick fence's info string cannot contain backticks.
 fn parse_fence(trimmed: &str) -> Option<(u8, usize)> {
     let first = *trimmed.as_bytes().first()?;
     if first != b'`' && first != b'~' {
         return None;
     }
     let count = trimmed.bytes().take_while(|&b| b == first).count();
-    if count >= 3 {
-        Some((first, count))
-    } else {
-        None
+    if count < 3 {
+        return None;
     }
+    if first == b'`' && trimmed[count..].contains('`') {
+        return None;
+    }
+    Some((first, count))
 }
 
 /// Returns `true` if `trimmed` is a Markdown horizontal rule (`---`, `***`, `___`).
@@ -303,6 +308,12 @@ fn push_span(out: &mut Vec<MdLiveSpan>, start: usize, end: usize, kind: MdLiveKi
     }
 }
 
+#[inline]
+fn bounded_slice(s: &str, start: usize) -> &str {
+    let end = clamp_char_boundary(s, start.saturating_add(MAX_INLINE_SPAN_BYTES).min(s.len()));
+    &s[start..end]
+}
+
 fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
     let b = s.as_bytes();
     let len = b.len();
@@ -311,7 +322,7 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
     while i < len {
         // Inline code: `...`
         if b[i] == b'`' {
-            if let Some(rel_end) = s[i + 1..].find('`') {
+            if let Some(rel_end) = bounded_slice(s, i + 1).find('`') {
                 if rel_end > 0 {
                     let close = i + 1 + rel_end;
                     push_span(out, base + i, base + i + 1, MdLiveKind::Marker);
@@ -326,10 +337,10 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
         // Link / Image: [text](url) or ![alt](path)
         if b[i] == b'[' || (b[i] == b'!' && i + 1 < len && b[i + 1] == b'[') {
             let open_br = if b[i] == b'!' { i + 1 } else { i };
-            if let Some(rel_rb) = s[open_br + 1..].find(']') {
+            if let Some(rel_rb) = bounded_slice(s, open_br + 1).find(']') {
                 let rb = open_br + 1 + rel_rb;
                 if rb + 1 < len && b[rb + 1] == b'(' {
-                    if let Some(rel_rp) = s[rb + 2..].find(')') {
+                    if let Some(rel_rp) = bounded_slice(s, rb + 2).find(')') {
                         let rp = rb + 2 + rel_rp;
                         push_span(out, base + i, base + open_br + 1, MdLiveKind::Marker);
                         push_span(out, base + open_br + 1, base + rb, MdLiveKind::LinkText);
@@ -348,7 +359,7 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                 || (b[i] == b'_' && b[i + 1] == b'_' && (i == 0 || !is_word_byte(b[i - 1]))))
         {
             let delim = &s[i..i + 2];
-            if let Some(rel_end) = s[i + 2..].find(delim) {
+            if let Some(rel_end) = bounded_slice(s, i + 2).find(delim) {
                 let close = i + 2 + rel_end;
                 let boundary_ok = b[i] != b'_' || close + 2 >= len || !is_word_byte(b[close + 2]);
                 if rel_end > 0 && boundary_ok {
@@ -374,7 +385,7 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                 && (i == 0 || !is_word_byte(b[i - 1])))
         {
             let ch = b[i] as char;
-            if let Some(rel_end) = s[i + 1..].find(ch) {
+            if let Some(rel_end) = bounded_slice(s, i + 1).find(ch) {
                 let close = i + 1 + rel_end;
                 let boundary_ok = b[i] != b'_' || close + 1 >= len || !is_word_byte(b[close + 1]);
                 if rel_end > 0 && b[close - 1] != b' ' && boundary_ok {

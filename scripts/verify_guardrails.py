@@ -1651,11 +1651,15 @@ def check_v084_typora_live_markdown_guard(errors: list[str]) -> None:
     """Rule 59: Lock Typora-style live inline Markdown styling & smart Enter (#98 Slice 1)."""
     required_tokens = [
         ("src/core/md_live.rs", "pub const MAX_LIVE_MD_BYTES: usize"),
+        ("src/core/md_live.rs", "pub const MAX_INLINE_SPAN_BYTES: usize"),
         ("src/core/md_live.rs", "pub fn collect_markdown_live_spans("),
         ("src/core/md_live.rs", "pub fn compute_markdown_enter("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn utf16_single_nl_len("),
+        ("src/win32/md_live_win32.rs", "pub(crate) fn base_twips_for_font("),
         ("src/win32/md_live_win32.rs", "pub(crate) fn collect_win32_md_spans("),
         ("src/win32/md_live_win32.rs", "pub(crate) unsafe fn apply_win32_md_spans("),
         ("src/win32/md_live_win32.rs", "pub(crate) fn try_handle_win32_markdown_enter("),
+        ("src/win32/md_live_win32.rs", "is_char_boundary("),
         ("src/linux/md_live_gtk.rs", "pub(crate) unsafe fn apply_gtk_live_markdown("),
     ]
     for rel, token in required_tokens:

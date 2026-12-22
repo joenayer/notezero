@@ -23,6 +23,7 @@ use notezero::core::code_assist::{
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
 use crate::win32::app::AppState;
+use crate::win32::md_live_win32 as md_live;
 use crate::win32::theme::Palette;
 use crate::win32::to_wide;
 
@@ -337,7 +338,7 @@ pub(crate) fn handle_auto_indent(app: &mut AppState) -> LRESULT {
         return 0;
     }
     app.sync_from_editor();
-    if crate::win32::md_live_win32::try_handle_win32_markdown_enter(app) {
+    if md_live::try_handle_win32_markdown_enter(app) {
         return 1;
     }
     let indent = compute_auto_indent(&app.tab().text, app.tab().cursor_byte, false, 4);
@@ -461,7 +462,7 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     let text = &app.tab().text;
     let spans = collect_utf16_spans(path, text);
     let md_spans = if spans.is_empty() {
-        crate::win32::md_live_win32::collect_win32_md_spans(path, text)
+        md_live::collect_win32_md_spans(path, text)
     } else {
         Vec::new()
     };
@@ -477,13 +478,14 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         return;
     }
 
-    let editor = app.editor;
-    let palette = app.palette;
-    let zoom_pct = app.settings.zoom_percent;
+    let (editor, palette) = (app.editor, app.palette);
+    let base_twips =
+        md_live::base_twips_for_font(app.settings.font_size, app.settings.zoom_percent);
+    let has_md = !md_spans.is_empty();
+    let reset_size = has_md || app.md_live_applied;
     app.suppress_change = true;
     unsafe {
-        let mut sel_s: u32 = 0;
-        let mut sel_e: u32 = 0;
+        let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
         SendMessageW(
             editor,
             EM_GETSEL,
@@ -494,16 +496,14 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         let modified = SendMessageW(editor, EM_GETMODIFY, 0, 0);
         SendMessageW(editor, WM_SETREDRAW, 0, 0);
 
-        crate::win32::md_live_win32::reset_richedit_base_format(editor, &palette, zoom_pct);
+        md_live::reset_richedit_base_format(editor, &palette, base_twips, reset_size);
         for sp in spans {
             if let Some(fg) = token_color(sp.kind, &palette) {
                 set_range_color(editor, sp.start_u16, sp.end_u16, CFM_COLOR, fg, 0);
             }
         }
         if !md_spans.is_empty() {
-            crate::win32::md_live_win32::apply_win32_md_spans(
-                editor, &md_spans, &palette, zoom_pct,
-            );
+            md_live::apply_win32_md_spans(editor, &md_spans, &palette, base_twips);
         }
         if let Some(pair) = new_brackets {
             paint_bracket_pair(editor, pair, palette.find_highlight_bg);
@@ -519,6 +519,7 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
         InvalidateRect(editor, std::ptr::null(), 0);
     }
     app.syntax_applied = has_spans;
+    app.md_live_applied = has_md;
     app.bracket_pair_u16 = new_brackets;
     app.suppress_change = false;
 }

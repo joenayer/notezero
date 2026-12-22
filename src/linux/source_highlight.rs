@@ -8,7 +8,9 @@ use notezero::core::code_assist::{
     compute_auto_indent, find_matching_bracket, utf8_byte_to_char_offset,
 };
 use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::md_live::{compute_markdown_enter, is_markdown_path, MdEnterAction};
+use notezero::core::md_live::{
+    compute_markdown_enter, is_markdown_path, MdEnterAction, MAX_LIVE_MD_BYTES,
+};
 use notezero::core::settings::ThemeMode;
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
@@ -396,16 +398,25 @@ unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GP
         let cur_char = (app.gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
         let op = if is_markdown_path(tab_path.as_deref()) {
             let char_count = (app.gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
+            let win_start = if cur_char > MAX_LIVE_MD_BYTES {
+                cur_char.saturating_sub(2048)
+            } else {
+                0
+            };
             let win_end = cur_char.saturating_add(512).min(char_count);
-            let ctx = read_buffer_window(&app.gtk, buf, 0, win_end);
-            let cur_b = char_to_byte(&ctx, cur_char);
+            let ctx = read_buffer_window(&app.gtk, buf, win_start, win_end);
+            let cur_b = char_to_byte(&ctx, cur_char.saturating_sub(win_start));
             match compute_markdown_enter(&ctx, cur_b) {
                 Some(MdEnterAction::Insert(ins)) => Some(GtkEnterOp::Insert(ins)),
                 Some(MdEnterAction::ClearEmptyPrefix(prefix_bytes)) => {
                     let start_b = cur_b.saturating_sub(prefix_bytes);
-                    let prefix_chars = ctx[start_b..cur_b].chars().count();
-                    let del_start = cur_char.saturating_sub(prefix_chars) as c_int;
-                    Some(GtkEnterOp::ClearPrefix(del_start))
+                    if ctx.is_char_boundary(start_b) && ctx.is_char_boundary(cur_b) {
+                        let prefix_chars = ctx[start_b..cur_b].chars().count();
+                        let del_start = cur_char.saturating_sub(prefix_chars) as c_int;
+                        Some(GtkEnterOp::ClearPrefix(del_start))
+                    } else {
+                        None
+                    }
                 }
                 None => None,
             }
