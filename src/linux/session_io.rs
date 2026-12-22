@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use notezero::core::encoding::decode_bytes;
+use notezero::core::file_watch::{DiskBaseline, FileStamp};
 use notezero::core::session::{
     deserialize_session, serialize_session, RecoveryScheduler, SessionSnapshot, SessionTab,
     DEFAULT_RECOVERY_DEBOUNCE_MS, MAX_DRAFT_BYTES,
@@ -19,7 +19,7 @@ use notezero::core::session::{
 
 use crate::linux::actions::{byte_to_char, char_to_byte};
 use crate::linux::gtk_ffi::{cstr, GPointer, GtkTextIter};
-use crate::linux::LinuxApp;
+use crate::linux::{load_file, LinuxApp};
 
 /// Poll interval (ms) for the on-demand GLib crash-recovery timer (matches Win32's 250 ms).
 pub(crate) const RECOVERY_POLL_MS: u32 = 250;
@@ -306,27 +306,36 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
     let mut recovered_drafts = 0usize;
 
     for st in snapshot.tabs {
-        let (text, enc, eol, dirty) = if let Some(draft) = st.draft_text {
-            if st.dirty {
-                recovered_drafts += 1;
-            }
-            (draft, st.encoding, st.line_ending, st.dirty)
-        } else if let Some(ref file_path) = st.path {
-            let Ok(disk_bytes) = std::fs::read(file_path) else {
-                continue;
+        let text = if let Some(draft) = st.draft_text {
+            let disk = match st.path.as_deref() {
+                Some(p) => DiskBaseline::recovered_draft(FileStamp::read_from_path(p)),
+                None => DiskBaseline::default(),
             };
-            let dec = decode_bytes(&disk_bytes);
-            (dec.text, dec.encoding, dec.line_ending, false)
+            app.add_tab(st.path, &draft, st.encoding, st.line_ending);
+            if let Some(tab) = app.tabs.last_mut() {
+                tab.disk = disk;
+                tab.dirty = st.dirty;
+                if st.dirty {
+                    recovered_drafts += 1;
+                    tab.undo.clear_saved();
+                }
+            }
+            draft
+        } else if let Some(file_path) = st.path {
+            let file = match load_file(&file_path, None) {
+                Ok(file) => file,
+                Err(msg) => {
+                    eprintln!("notezero: {msg}");
+                    continue;
+                }
+            };
+            app.add_loaded_tab(file_path, &file);
+            file.text
         } else {
             continue;
         };
 
-        app.add_tab(st.path, &text, enc, eol);
         if let Some(tab) = app.tabs.last_mut() {
-            tab.dirty = dirty;
-            if dirty {
-                tab.undo.clear_saved();
-            }
             if st.cursor_byte > 0 {
                 let char_off = byte_to_char(&text, st.cursor_byte) as c_int;
                 let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);

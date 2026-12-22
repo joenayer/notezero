@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [Unreleased]
 
+### Fixed
+- **Linux GTK 3 External-Change Guard (#100)**: a clean tab now reloads when another program changes its file, keeping the caret and scroll position. A tab with unsaved edits is never reloaded; it shows one notice per change and a `[Changed on disk]` or `[Deleted on disk]` marker. Saving over a version the tab has not seen, saving a recovered draft, or picking an existing file in Save As now asks first, with Cancel as the default.
+
 ## [0.8.3-beta] - 2026-12-17
 
 ### Added

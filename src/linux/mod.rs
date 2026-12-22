@@ -1,6 +1,8 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
 
 mod actions;
+mod dialogs;
+mod file_watch;
 mod find_bar;
 mod find_in_files_dialog;
 mod gtk_ffi;
@@ -10,20 +12,21 @@ mod session_io;
 mod single_instance;
 mod source_highlight;
 
-use std::ffi::{c_int, CStr};
+use std::ffi::c_int;
 use std::path::Path;
 
 use notezero::core::cli::GuiLaunchArgs;
 use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
+use notezero::core::file_watch::{DiskBaseline, FileStamp};
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 use gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE,
-    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL,
-    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
+    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
+    GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
+    GTK_WRAP_WORD,
 };
 use single_instance::{try_forward_to_existing, IpcServer};
 
@@ -46,6 +49,7 @@ struct LinuxTab {
     rdr_view: GtkWidget,
     ast_cache: IncrementalReaderCache,
     pub(crate) undo: UndoStack,
+    disk: DiskBaseline,
 }
 
 struct LinuxApp {
@@ -74,6 +78,57 @@ struct LinuxApp {
     pub(crate) pending_scroll: Option<(usize, usize, usize)>,
     pub(crate) status_notice: Option<String>,
     pub(crate) recovery: session_io::LinuxRecoveryState,
+    file_watch_source_id: u32,
+}
+
+/// A file decoded for display, plus the disk version it was read from.
+struct LoadedFile {
+    text: String,
+    encoding: Encoding,
+    line_ending: LineEnding,
+    read_only: bool,
+    notice: Option<String>,
+    stamp: Option<FileStamp>,
+}
+
+fn load_file(path: &str, force_encoding: Option<Encoding>) -> Result<LoadedFile, String> {
+    // Stamp first: a write that lands during the read then shows up as a change, not as seen.
+    let stamp = FileStamp::read_from_path(path);
+    let bytes = std::fs::read(path).map_err(|e| format!("Failed to open {path}: {e}"))?;
+    let fs_ro = std::fs::metadata(path)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(false);
+    let (text, encoding, line_ending, mut read_only) =
+        match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
+            Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
+            Some(Err(err)) => return Err(format!("Failed to open OneNote ({path}): {err}")),
+            None => {
+                let dec = match force_encoding {
+                    Some(enc) => decode_bytes_with(&bytes, enc),
+                    None => decode_bytes(&bytes),
+                };
+                (dec.text, dec.encoding, dec.line_ending, fs_ro)
+            }
+        };
+    let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
+    let notice = if nul_count > 0 {
+        read_only = true;
+        Some(format!(
+            "Opened read-only: replaced {nul_count} embedded NUL byte(s) — Save As to write copy."
+        ))
+    } else if fs_ro && !notezero::core::onenote::is_onenote_extension(Some(path)) {
+        Some("Opened read-only (file permissions) — Save As to write copy.".to_owned())
+    } else {
+        None
+    };
+    Ok(LoadedFile {
+        text,
+        encoding,
+        line_ending,
+        read_only,
+        notice,
+        stamp,
+    })
 }
 
 impl LinuxApp {
@@ -221,7 +276,8 @@ impl LinuxApp {
             src_view,
             rdr_view,
             ast_cache: IncrementalReaderCache::new(),
-            undo: reader_interactive::new_undo_stack(text),
+            undo: UndoStack::new(text.to_owned()),
+            disk: DiskBaseline::default(),
         });
         self.last_find_char_offset = None;
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
@@ -238,47 +294,15 @@ impl LinuxApp {
             self.refresh_reader_and_status(existing_idx);
             return;
         }
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) => {
-                let msg = format!("Failed to open {path}: {e}");
+        let file = match load_file(path, self.force_encoding) {
+            Ok(file) => file,
+            Err(msg) => {
                 eprintln!("notezero: {msg}");
                 reader_interactive::set_status_notice(self, &msg);
                 return;
             }
         };
-        let fs_ro = std::fs::metadata(path)
-            .map(|m| m.permissions().readonly())
-            .unwrap_or(false);
-        let (text, encoding, line_ending, mut is_ro) =
-            match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
-                Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
-                Some(Err(err)) => {
-                    let msg = format!("Failed to open OneNote ({path}): {err}");
-                    eprintln!("notezero: {msg}");
-                    reader_interactive::set_status_notice(self, &msg);
-                    return;
-                }
-                None => {
-                    let dec = match self.force_encoding {
-                        Some(enc) => decode_bytes_with(&bytes, enc),
-                        None => decode_bytes(&bytes),
-                    };
-                    (dec.text, dec.encoding, dec.line_ending, fs_ro)
-                }
-            };
-        let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
-        if nul_count > 0 {
-            is_ro = true;
-            self.status_notice = Some(format!(
-                "Opened read-only: replaced {nul_count} embedded NUL byte(s) — Save As to write copy."
-            ));
-        } else if fs_ro && !notezero::core::onenote::is_onenote_extension(Some(path)) {
-            self.status_notice =
-                Some("Opened read-only (file permissions) — Save As to write copy.".to_owned());
-        } else {
-            self.status_notice = None;
-        }
+        self.status_notice = file.notice.clone();
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
             if self.gtk.read_buffer(src_buf).is_empty() {
@@ -286,55 +310,18 @@ impl LinuxApp {
                 self.tabs.remove(0);
             }
         }
-        self.add_tab(Some(path.to_owned()), &text, encoding, line_ending);
-        if is_ro {
-            reader_interactive::mark_last_tab_read_only(self);
-        }
+        self.add_loaded_tab(path.to_owned(), &file);
     }
 
     unsafe fn save_active(&mut self, save_as: bool) {
         reader_interactive::save_active_tab(self, save_as);
-    }
-
-    unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
-        let t = cstr(title);
-        let cancel = cstr("Cancel");
-        let accept = cstr(if action == GTK_FILE_CHOOSER_ACTION_SAVE {
-            "Save"
-        } else {
-            "Open"
-        });
-        let dlg = (self.gtk.gtk_file_chooser_dialog_new)(
-            t.as_ptr(),
-            self.window,
-            action,
-            cancel.as_ptr(),
-            GTK_RESPONSE_CANCEL,
-            accept.as_ptr(),
-            GTK_RESPONSE_ACCEPT,
-            std::ptr::null(),
-        );
-        let resp = (self.gtk.gtk_dialog_run)(dlg);
-        let chosen = if resp == GTK_RESPONSE_ACCEPT {
-            let raw = (self.gtk.gtk_file_chooser_get_filename)(dlg);
-            if raw.is_null() {
-                None
-            } else {
-                let s = CStr::from_ptr(raw).to_string_lossy().into_owned();
-                (self.gtk.g_free)(raw.cast());
-                Some(s)
-            }
-        } else {
-            None
-        };
-        (self.gtk.gtk_widget_destroy)(dlg);
-        chosen
     }
 }
 
 unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     session_io::cancel_recovery_timer(app);
+    file_watch::stop(app);
     (app.gtk.gtk_main_quit)();
 }
 
@@ -375,6 +362,9 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
 
 unsafe extern "C" fn on_ipc_tick(data: GPointer) -> c_int {
     let app = &mut *(data as *mut LinuxApp);
+    if dialogs::confirm_open() {
+        return 1;
+    }
     let incoming = app
         .ipc
         .as_ref()
@@ -506,6 +496,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             pending_scroll: None,
             status_notice: None,
             recovery: session_io::LinuxRecoveryState::new(),
+            file_watch_source_id: 0,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 
@@ -579,10 +570,13 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
         if args.benchmark_exit {
             (app.gtk.g_timeout_add)(40, on_benchmark_quit, app_ptr);
+        } else {
+            file_watch::start(&mut app);
         }
 
         (app.gtk.gtk_main)();
         session_io::cancel_recovery_timer(&mut app);
+        file_watch::stop(&mut app);
         drop(app);
     }
     0
