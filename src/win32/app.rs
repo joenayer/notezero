@@ -6,8 +6,7 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, HBRUSH, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETMODIFY, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETLIMITTEXT, EM_SETMODIFY,
-    EM_SETREADONLY, EM_SETSEL,
+    EM_GETMODIFY, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -17,10 +16,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyAcceleratorTable, DestroyWindow, DispatchMessageW, GetMessageW,
     KillTimer, LoadCursorW, LoadImageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer,
     SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateAcceleratorW, TranslateMessage,
-    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL,
-    GWLP_USERDATA, HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, MSG, SW_SHOW, WM_SETFONT,
-    WM_SETREDRAW, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_HSCROLL, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE, WS_VSCROLL,
+    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HICON, IDC_ARROW, IMAGE_ICON,
+    LR_DEFAULTSIZE, MSG, SW_SHOW, WM_SETREDRAW, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 
 use notezero::core::design_tokens::LayoutMetrics;
@@ -41,8 +39,8 @@ use crate::win32::dialogs::{
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
 use crate::win32::large_file::{
-    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end, resolve_caret_byte,
-    INITIAL_EDIT_CHUNK_BYTES,
+    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
+    resolve_caret_byte_mode, INITIAL_EDIT_CHUNK_BYTES,
 };
 use crate::win32::menu::{build_accelerators, MenuTabState, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
@@ -56,7 +54,7 @@ use crate::win32::tab_bar::TabBarState;
 use crate::win32::theme::{
     apply_control_theme, apply_dark_titlebar, enable_dark_mode_menus, Palette, ReaderFonts, UiFonts,
 };
-use crate::win32::{to_wide, LaunchOptions, IDC_EDITOR};
+use crate::win32::{to_wide, LaunchOptions};
 
 pub(crate) const TIMER_FILE_WATCH: usize = 1;
 pub(crate) const TIMER_CARET_SYNC: usize = 3;
@@ -159,6 +157,9 @@ pub(crate) struct AppState {
     pub(crate) closed_tabs: Vec<ClosedTab>,
     pub(crate) loader: AsyncLoadManager,
     pub(crate) focus: crate::win32::focus_ui::FocusModeState,
+    pub(crate) is_richedit: bool,
+    pub(crate) syntax_applied: bool,
+    pub(crate) bracket_pair_u16: Option<(i32, i32)>,
 }
 
 impl AppState {
@@ -171,35 +172,17 @@ impl AppState {
     }
 
     fn create_editor(&mut self) {
-        let style = WS_CHILD
-            | WS_VSCROLL
-            | (ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL) as u32
-            | if self.settings.word_wrap {
-                0
-            } else {
-                WS_HSCROLL | ES_AUTOHSCROLL as u32
-            };
-        let cls = to_wide("EDIT");
-        let empty = to_wide("");
-        unsafe {
-            let hwnd = CreateWindowExW(
-                0,
-                cls.as_ptr(),
-                empty.as_ptr(),
-                style,
-                0,
-                0,
-                100,
-                100,
-                self.hwnd,
-                IDC_EDITOR as HMENU,
-                self.hinst,
-                std::ptr::null(),
-            );
-            SendMessageW(hwnd, EM_SETLIMITTEXT, 0, 0);
-            SendMessageW(hwnd, WM_SETFONT, self.editor_font as WPARAM, 1);
-            self.editor = hwnd;
-        }
+        let (hwnd, is_rich) = crate::win32::source_highlight::create_win32_editor(
+            self.hwnd,
+            self.hinst,
+            self.settings.word_wrap,
+            self.editor_font,
+            &self.palette,
+        );
+        self.editor = hwnd;
+        self.is_richedit = is_rich;
+        self.syntax_applied = false;
+        self.bracket_pair_u16 = None;
         apply_control_theme(self.editor, self.palette.dark);
         self.apply_editor_margins();
     }
@@ -269,24 +252,27 @@ impl AppState {
         let hint_changed =
             crate::win32::secret_ui::update_selection_inspector(self, start_u16, end_u16);
         let (line, col) = self.editor_line_col(start_u16);
+        let is_rich = self.is_richedit;
         let tab = self.tab_mut();
         let moved = tab.cursor_line != line || tab.cursor_col != col;
         tab.cursor_line = line;
         tab.cursor_col = col;
         let mut changed = moved;
-        let byte_pos = resolve_caret_byte(
+        let byte_pos = resolve_caret_byte_mode(
             &tab.text,
             start_u16 as usize,
             line,
             col,
             moved,
             tab.cursor_byte,
+            is_rich,
         );
         if tab.cursor_byte != byte_pos {
             tab.cursor_byte = byte_pos;
             changed = true;
         }
         if changed {
+            crate::win32::source_highlight::update_win32_bracket_highlight(self);
             crate::win32::focus_ui::center_editor_typewriter(self);
             crate::win32::focus_ui::update_focus_overlays(self);
         }
@@ -311,21 +297,24 @@ impl AppState {
         self.last_sel_range = (start_u16, end_u16);
         let (line, col) = self.editor_line_col(start_u16);
         if !modified && !self.tab().editor_dirty {
+            let is_rich = self.is_richedit;
             let tab = self.tab_mut();
             tab.cursor_line = line;
             tab.cursor_col = col;
-            tab.cursor_byte = resolve_caret_byte(
+            tab.cursor_byte = resolve_caret_byte_mode(
                 &tab.text,
                 start_u16 as usize,
                 line,
                 col,
                 true,
                 tab.cursor_byte,
+                is_rich,
             );
             return;
         }
         let normalized_prefix = read_edit_text_lf(self.editor);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
+        let is_rich = self.is_richedit;
         let tab = self.tab_mut();
         let (normalized, hydrated_prefix_len) =
             merge_hydrated_prefix(normalized_prefix, &tab.text, tab.editor_hydrated_bytes);
@@ -344,7 +333,8 @@ impl AppState {
             tab.reparse(parse_now);
         }
         let (u16_pos, cur) = (start_u16 as usize, tab.cursor_byte);
-        tab.cursor_byte = resolve_caret_byte(&tab.text, u16_pos, line, col, true, cur);
+        tab.cursor_byte =
+            resolve_caret_byte_mode(&tab.text, u16_pos, line, col, true, cur, is_rich);
         if changed {
             mark_content_edited(self);
         }
@@ -390,11 +380,15 @@ impl AppState {
         self.suppress_change = false;
         self.last_sel_range = (0, 0);
         self.selection_hint = None;
-        let tab = self.tab_mut();
-        tab.editor_dirty = false;
-        tab.editor_hydrated_bytes = initial_end;
-        tab.cursor_line = 1;
-        tab.cursor_col = 1;
+        {
+            let tab = self.tab_mut();
+            tab.editor_dirty = false;
+            tab.editor_hydrated_bytes = initial_end;
+            tab.cursor_line = 1;
+            tab.cursor_col = 1;
+        }
+        self.bracket_pair_u16 = None;
+        crate::win32::source_highlight::apply_win32_live_syntax(self);
         self.update_window_title();
         self.refresh_menus();
         crate::win32::find_bar::refresh_badge(self);
@@ -538,6 +532,9 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         closed_tabs: Vec::new(),
         loader: AsyncLoadManager::new(),
         focus: crate::win32::focus_ui::FocusModeState::default(),
+        is_richedit: false,
+        syntax_applied: false,
+        bracket_pair_u16: None,
     });
     if opts.files.iter().any(|p| {
         std::fs::metadata(p)

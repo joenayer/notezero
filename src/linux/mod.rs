@@ -101,6 +101,7 @@ impl LinuxApp {
                 &text,
                 self.theme,
             );
+            source_highlight::update_bracket_match(&self.gtk, src_buf, self.theme);
         }
     }
 
@@ -199,6 +200,7 @@ impl LinuxApp {
             ),
             self_ptr,
         );
+        source_highlight::connect_editor_assist(&self.gtk, src_view, src_buf, self_ptr);
         reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
 
         self.tabs.push(LinuxTab {

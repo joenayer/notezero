@@ -306,12 +306,12 @@ fn large_file_caret_byte_tracks_utf8_and_exceeds_256kib() {
         after_rocket
     );
 
-    // resolve_caret_byte falls back to line_col_to_utf8_byte when over 256 KiB
-    let resolved = large_file::resolve_caret_byte(&big, 0, 10_001, 11, true, 0);
+    // resolve_caret_byte_mode falls back to line_col_to_utf8_byte when over 256 KiB
+    let resolved = large_file::resolve_caret_byte_mode(&big, 0, 10_001, 11, true, 0, false);
     assert_eq!(resolved, expected);
     // When moved == false, returns prev_byte without scanning
     assert_eq!(
-        large_file::resolve_caret_byte(&big, 0, 10_001, 11, false, 42),
+        large_file::resolve_caret_byte_mode(&big, 0, 10_001, 11, false, 42, true),
         42
     );
 }

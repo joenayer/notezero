@@ -314,23 +314,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             } else if wparam == TIMER_AUTO_SAVE {
                 on_auto_save_timer(state);
             } else if wparam == TIMER_CARET_SYNC {
-                let mut repaint_sb = state.poll_editor_caret();
-                if let Some(ref notice) = state.status_notice {
-                    let ttl_ms = if notice.warning { 6000 } else { 3500 };
-                    if notice.created_at.elapsed().as_millis() >= ttl_ms {
-                        state.status_notice = None;
-                        repaint_sb = true;
-                    }
-                }
-                if repaint_sb {
-                    crate::win32::find_bar::refresh_badge(state);
-                    for r in [state.status_bar_rect(), state.bookmark_gutter_rect()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        unsafe { InvalidateRect(hwnd, &r, 0) };
-                    }
-                }
+                crate::win32::source_highlight::on_caret_sync_timer(hwnd, state);
                 sync_editor_to_reader(state);
             } else if wparam == TIMER_LARGE_EDIT_SYNC {
                 unsafe {
@@ -364,6 +348,9 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_APP_FILE_LOADED => {
             state.handle_async_file_loaded(wparam);
             0
+        }
+        crate::win32::source_highlight::WM_APP_AUTO_INDENT => {
+            crate::win32::source_highlight::handle_auto_indent(state)
         }
         WM_ACTIVATEAPP => {
             if wparam != 0 {

@@ -300,6 +300,7 @@ impl AppState {
         self.session_dirty = true;
         if idx == self.active {
             self.update_window_title();
+            crate::win32::source_highlight::apply_win32_live_syntax(self);
         }
         self.invalidate();
         true
@@ -376,21 +377,6 @@ pub(crate) fn read_edit_text_lf(hwnd: HWND) -> String {
         }
     }
     out
-}
-
-pub(crate) fn utf16_offset_to_utf8_lf(crlf_text: &str, u16_pos: usize) -> usize {
-    let mut u16_seen = 0usize;
-    let mut lf_bytes = 0usize;
-    for ch in crlf_text.chars() {
-        if u16_seen >= u16_pos {
-            break;
-        }
-        u16_seen += ch.len_utf16();
-        if ch != '\r' {
-            lf_bytes += ch.len_utf8();
-        }
-    }
-    lf_bytes
 }
 
 pub(crate) fn utf8_lf_to_utf16_crlf(lf_text: &str, lf_byte: usize) -> usize {

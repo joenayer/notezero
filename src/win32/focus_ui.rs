@@ -16,7 +16,6 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETRECT, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINESCROLL,
-    EM_POSFROMCHAR,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
@@ -255,10 +254,22 @@ pub(crate) fn update_focus_overlays(app: &mut AppState) {
         if start_idx < 0 || end_idx < 0 {
             (0, total_h)
         } else {
-            let p_start = SendMessageW(app.editor, EM_POSFROMCHAR, start_idx as usize, 0);
-            let p_end = SendMessageW(app.editor, EM_POSFROMCHAR, end_idx as usize, 0);
-            let y1 = (((p_start >> 16) & 0xFFFF) as i16 as i32).clamp(0, total_h);
-            let y2 = ((((p_end >> 16) & 0xFFFF) as i16 as i32) + lh + 2).clamp(y1, total_h);
+            let y1 = crate::win32::source_highlight::editor_pos_from_char_y(
+                app.editor,
+                start_idx as usize,
+                app.is_richedit,
+            )
+            .unwrap_or(0)
+            .clamp(0, total_h);
+            let y2 = (crate::win32::source_highlight::editor_pos_from_char_y(
+                app.editor,
+                end_idx as usize,
+                app.is_richedit,
+            )
+            .unwrap_or(y1)
+                + lh
+                + 2)
+            .clamp(y1, total_h);
             (y1, y2)
         }
     };

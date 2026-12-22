@@ -749,6 +749,7 @@ def main() -> int:
     check_v084_regex_lazy_boundary_flags_guard(errors)
     check_v084_find_bar_parity_guard(errors)
     check_v084_line_numbers_and_live_syntax_guard(errors)
+    check_v084_code_assist_and_win32_syntax_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -758,7 +759,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (57/57): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (58/58): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1623,6 +1624,26 @@ def check_v084_line_numbers_and_live_syntax_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 57: {rel} must contain {token!r}")
+
+
+def check_v084_code_assist_and_win32_syntax_guard(errors: list[str]) -> None:
+    """Rule 58: Lock auto-indent, bracket matching, and Win32 RICHEDIT50W live syntax (#97 Slice 2)."""
+    required_tokens = [
+        ("src/core/code_assist.rs", "pub const MAX_BRACKET_SCAN_BYTES: usize"),
+        ("src/core/code_assist.rs", "pub fn compute_auto_indent("),
+        ("src/core/code_assist.rs", "pub fn find_matching_bracket("),
+        ("src/win32/source_highlight.rs", "RICHEDIT50W"),
+        ("src/win32/source_highlight.rs", "EM_PASTESPECIAL"),
+        ("src/win32/source_highlight.rs", "pub(crate) fn apply_win32_live_syntax("),
+        ("src/win32/source_highlight.rs", "pub(crate) fn update_win32_bracket_highlight("),
+        ("src/win32/source_highlight.rs", "pub(crate) fn handle_auto_indent("),
+        ("src/linux/source_highlight.rs", "pub(crate) unsafe fn connect_editor_assist("),
+        ("src/linux/source_highlight.rs", "pub(crate) unsafe fn update_bracket_match("),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 58: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

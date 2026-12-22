@@ -19,9 +19,9 @@ use notezero::core::text_ops::{
 };
 
 use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
-use crate::win32::commands::utf16_offset_to_utf8_lf;
 use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::dialogs::portable_data_dir;
+use crate::win32::large_file::utf16_offset_to_utf8_mode;
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::{
     to_wide, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB, IDM_FILE_COPY_PATH,
@@ -61,8 +61,8 @@ pub(crate) fn editor_selection_utf8(app: &mut AppState) -> (usize, usize) {
             (&mut end_u16 as *mut u32) as isize,
         );
     }
-    let s = utf16_offset_to_utf8_lf(&app.tab().text, start_u16 as usize);
-    let e = utf16_offset_to_utf8_lf(&app.tab().text, end_u16 as usize);
+    let s = utf16_offset_to_utf8_mode(&app.tab().text, start_u16 as usize, app.is_richedit);
+    let e = utf16_offset_to_utf8_mode(&app.tab().text, end_u16 as usize, app.is_richedit);
     (s.min(e), s.max(e))
 }
 

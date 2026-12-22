@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub(crate) mod cab_inflate;
 pub mod checkbox;
 pub mod cli;
+pub mod code_assist;
 pub mod command_palette;
 pub mod command_spec;
 pub mod design_tokens;

@@ -1,14 +1,21 @@
-//! Live source-editor syntax highlighting for Linux GTK 3 using `GtkTextTag`s (#97).
-//! Uses NoteZero's zero-dependency `core::syntax` tokenizer with a 256 KiB byte guard so
-//! large files stay instant without main-thread stutter.
+//! Live source-editor syntax highlighting, bracket matching, and auto-indent for Linux GTK 3 (#97).
+//! Uses NoteZero's zero-dependency `core::syntax` and `core::code_assist` modules with a 64 KiB
+//! byte guard so large files stay instant without main-thread stutter.
 
-use std::ffi::c_int;
+use std::ffi::{c_int, c_uint};
 
+use notezero::core::code_assist::{
+    compute_auto_indent, find_matching_bracket, utf8_byte_to_char_offset,
+};
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::settings::ThemeMode;
 use notezero::core::syntax::{detect_lang_from_path, tokenize_code_line, SyntaxTokenKind};
 
-use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer, GtkTextIter};
+use crate::linux::actions::char_to_byte;
+use crate::linux::gtk_ffi::{
+    cstr, GCallback, GPointer, GtkLib, GtkTextBuffer, GtkTextIter, GtkWidget, GDK_CONTROL_MASK,
+    GDK_MOD1_MASK,
+};
 
 /// Maximum buffer size (64 KiB) for synchronous live syntax highlighting.
 pub(crate) const MAX_LIVE_SYNTAX_BYTES: usize = 64 * 1024;
@@ -128,6 +135,7 @@ unsafe fn ensure_syntax_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode)
 }
 
 /// Applies live syntax highlighting tags to an editable GTK 3 source buffer.
+/// Removes only `syn_*` tags so active `bracket_match_*` highlights stay intact.
 pub(crate) unsafe fn apply_live_syntax(
     gtk: &GtkLib,
     buf: GtkTextBuffer,
@@ -139,7 +147,26 @@ pub(crate) unsafe fn apply_live_syntax(
     let mut end = GtkTextIter::zeroed();
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut start, 0);
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, -1);
-    (gtk.gtk_text_buffer_remove_all_tags)(buf, &start, &end);
+    let table = (gtk.gtk_text_buffer_get_tag_table)(buf);
+    if !table.is_null() {
+        for th in [ThemeMode::Dark, ThemeMode::Paper, ThemeMode::Light] {
+            for kind in [
+                SyntaxTokenKind::Keyword,
+                SyntaxTokenKind::StringLit,
+                SyntaxTokenKind::Comment,
+                SyntaxTokenKind::Number,
+                SyntaxTokenKind::TypeName,
+                SyntaxTokenKind::MacroOrAttr,
+            ] {
+                if let Some(name) = tag_name(kind, th) {
+                    let cname = cstr(name);
+                    if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+                        (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
+                    }
+                }
+            }
+        }
+    }
 
     let spans = collect_highlight_spans(path, text);
     if spans.is_empty() {
@@ -175,6 +202,208 @@ pub(crate) unsafe fn apply_live_syntax(
     }
 }
 
+fn bracket_tag_name(theme: ThemeMode) -> &'static str {
+    match theme_suffix(theme) {
+        "dark" => "bracket_match_dark",
+        "paper" => "bracket_match_paper",
+        _ => "bracket_match_light",
+    }
+}
+
+fn ensure_bracket_tag(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
+    unsafe {
+        let table = (gtk.gtk_text_buffer_get_tag_table)(buf);
+        if table.is_null() {
+            return;
+        }
+        let cname = cstr(bracket_tag_name(theme));
+        if (gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+            let p = match theme {
+                ThemeMode::Dark => SemanticPalette::dark_mica(),
+                ThemeMode::Paper => SemanticPalette::warm_paper(),
+                ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
+            };
+            let bg = cstr(&p.find_highlight_bg.to_css_hex());
+            let null: *const std::ffi::c_char = std::ptr::null();
+            (gtk.gtk_text_buffer_create_tag)(
+                buf,
+                cname.as_ptr(),
+                cstr("background").as_ptr(),
+                bg.as_ptr(),
+                null,
+            );
+        }
+    }
+}
+
+/// Maximum character radius read from GTK `GtkTextBuffer` on cursor movement (`mark-set`)
+/// so bracket matching never copies an entire multi-megabyte document on arrow-key presses.
+const BRACKET_WINDOW_CHARS: usize = 8192;
+
+/// Reads a bounded character window `[win_start, win_end)` from `buf` as an owned UTF-8 `String`.
+unsafe fn read_buffer_window(
+    gtk: &GtkLib,
+    buf: GtkTextBuffer,
+    win_start: usize,
+    win_end: usize,
+) -> String {
+    let mut s_it = GtkTextIter::zeroed();
+    let mut e_it = GtkTextIter::zeroed();
+    (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, win_start as c_int);
+    (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, win_end as c_int);
+    let ptr = (gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 0);
+    if ptr.is_null() {
+        return String::new();
+    }
+    let out = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+    (gtk.g_free)(ptr.cast());
+    out
+}
+
+/// Highlights the matching bracket pair around the active insert cursor in `buf` using a
+/// bounded window read (`<= 16K` chars) rather than copying the full buffer.
+pub(crate) unsafe fn update_bracket_match(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
+    ensure_bracket_tag(gtk, buf, theme);
+    let table = (gtk.gtk_text_buffer_get_tag_table)(buf);
+    if !table.is_null() {
+        let mut start = GtkTextIter::zeroed();
+        let mut end = GtkTextIter::zeroed();
+        (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut start, 0);
+        (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, -1);
+        for name in [
+            "bracket_match_dark",
+            "bracket_match_paper",
+            "bracket_match_light",
+        ] {
+            let cname = cstr(name);
+            if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+                (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
+            }
+        }
+    }
+    let char_count = (gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
+    if char_count == 0 {
+        return;
+    }
+    let mark = (gtk.gtk_text_buffer_get_insert)(buf);
+    let mut cur_it = GtkTextIter::zeroed();
+    (gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
+    let cur_char = (gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
+    let win_start = cur_char.saturating_sub(BRACKET_WINDOW_CHARS);
+    let win_end = cur_char
+        .saturating_add(BRACKET_WINDOW_CHARS)
+        .min(char_count);
+    let window = read_buffer_window(gtk, buf, win_start, win_end);
+    if window.len() > MAX_LIVE_SYNTAX_BYTES * 2 {
+        return;
+    }
+    let local_cur_byte = char_to_byte(&window, cur_char - win_start);
+    if let Some((a_b, b_b)) = find_matching_bracket(&window, local_cur_byte) {
+        let cname = cstr(bracket_tag_name(theme));
+        for ch_off in [
+            win_start + utf8_byte_to_char_offset(&window, a_b),
+            win_start + utf8_byte_to_char_offset(&window, b_b),
+        ] {
+            let mut s_it = GtkTextIter::zeroed();
+            let mut e_it = GtkTextIter::zeroed();
+            (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, ch_off as c_int);
+            (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, (ch_off + 1) as c_int);
+            (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cname.as_ptr(), &s_it, &e_it);
+        }
+    }
+}
+
+/// Connects Linux GTK 3 auto-indent (`key-press-event`) and live bracket matching (`mark-set`).
+pub(crate) unsafe fn connect_editor_assist(
+    gtk: &GtkLib,
+    src_view: GtkWidget,
+    src_buf: GtkTextBuffer,
+    app_ptr: GPointer,
+) {
+    gtk.connect(
+        src_view,
+        "key-press-event",
+        std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int, GCallback>(
+            on_src_key_press,
+        ),
+        app_ptr,
+    );
+    gtk.connect(
+        src_buf,
+        "mark-set",
+        std::mem::transmute::<
+            unsafe extern "C" fn(GPointer, *const GtkTextIter, GPointer, GPointer),
+            GCallback,
+        >(on_src_mark_set),
+        app_ptr,
+    );
+}
+
+unsafe extern "C" fn on_src_mark_set(
+    buf: GPointer,
+    _iter: *const GtkTextIter,
+    mark: GPointer,
+    data: GPointer,
+) {
+    let app = &*(data as *const crate::linux::LinuxApp);
+    if app.suppress_change {
+        return;
+    }
+    if mark != (app.gtk.gtk_text_buffer_get_insert)(buf) {
+        return;
+    }
+    update_bracket_match(&app.gtk, buf, app.theme);
+}
+
+unsafe extern "C" fn on_src_key_press(src_view: GPointer, ev: GPointer, data: GPointer) -> c_int {
+    const GDK_KEY_RETURN: c_uint = 0xff0d;
+    const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
+    let (buf, mut cur_it, ins, insert_fn) = {
+        let app = &*(data as *const crate::linux::LinuxApp);
+        let mut keyval: c_uint = 0;
+        let mut state: c_uint = 0;
+        (app.gtk.gdk_event_get_keyval)(ev, &mut keyval);
+        (app.gtk.gdk_event_get_state)(ev, &mut state);
+        if (keyval != GDK_KEY_RETURN && keyval != GDK_KEY_KP_ENTER)
+            || (state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) != 0
+        {
+            return 0;
+        }
+        if let Some(tab) = app.tabs.iter().find(|t| t.src_view == src_view) {
+            if tab.read_only {
+                return 0;
+            }
+        }
+        let buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        if (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0 {
+            return 0;
+        }
+        let mark = (app.gtk.gtk_text_buffer_get_insert)(buf);
+        let mut cur_it = GtkTextIter::zeroed();
+        (app.gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
+        let cur_char = (app.gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
+        let win_start = cur_char.saturating_sub(2048);
+        let line_ctx = read_buffer_window(&app.gtk, buf, win_start, cur_char);
+        let line_start = line_ctx.rfind('\n').map_or(0, |i| i + 1);
+        let use_tabs = line_ctx[line_start..].starts_with('\t');
+        let indent = compute_auto_indent(&line_ctx, line_ctx.len(), use_tabs, 4);
+        if indent.is_empty() {
+            return 0;
+        }
+        (
+            buf,
+            cur_it,
+            format!("\n{indent}"),
+            app.gtk.gtk_text_buffer_insert,
+        )
+    };
+    // `&LinuxApp` is dropped before `gtk_text_buffer_insert` synchronously fires `"changed"`.
+    insert_fn(buf, &mut cur_it, ins.as_ptr().cast(), ins.len() as c_int);
+    1
+}
+
 /// Refreshes live syntax highlighting for `app.tabs[idx]` after suppressed buffer writes or Save As.
 pub(crate) unsafe fn refresh_tab_syntax(app: &crate::linux::LinuxApp, idx: usize) {
     let Some(tab) = app.tabs.get(idx) else {
@@ -183,6 +412,7 @@ pub(crate) unsafe fn refresh_tab_syntax(app: &crate::linux::LinuxApp, idx: usize
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
     let text = app.gtk.read_buffer(src_buf);
     apply_live_syntax(&app.gtk, src_buf, tab.path.as_deref(), &text, app.theme);
+    update_bracket_match(&app.gtk, src_buf, app.theme);
 }
 
 #[cfg(test)]
