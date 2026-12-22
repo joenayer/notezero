@@ -14,8 +14,8 @@ use notezero::core::code_assist::{
     clamp_char_boundary, compute_auto_indent, utf8_lf_to_utf16_single_nl,
 };
 use notezero::core::md_live::{
-    collect_markdown_live_spans, compute_markdown_enter, is_markdown_path, MdEnterAction,
-    MdLiveKind, MAX_LIVE_MD_BYTES,
+    active_lines_byte_range, collect_markdown_live_spans_focused, compute_markdown_enter,
+    is_markdown_path, MdEnterAction, MdLiveKind, MAX_LIVE_MD_BYTES,
 };
 use notezero::core::md_table_edit::{
     format_markdown_table, insert_markdown_table, table_cycle_col_align, table_smart_enter,
@@ -36,6 +36,8 @@ const CFE_BOLD: u32 = 0x0001;
 const CFE_ITALIC: u32 = 0x0002;
 const CFE_UNDERLINE: u32 = 0x0004;
 const CFE_STRIKEOUT: u32 = 0x0008;
+const CFM_HIDDEN: u32 = 0x0100;
+const CFE_HIDDEN: u32 = 0x0100;
 
 /// A UTF-16 span in `RICHEDIT50W` 1-char-per-newline coordinates for live Markdown styling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +65,67 @@ pub(crate) fn utf16_single_nl_len(s: &str) -> usize {
     total
 }
 
+/// Converts a `RICHEDIT50W` UTF-16 offset (1 unit per `\r\n`) back into a UTF-8 byte offset.
+pub(crate) fn utf16_single_nl_to_utf8(s: &str, target_u16: usize) -> usize {
+    let bytes = s.as_bytes();
+    let mut u16_pos = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() && u16_pos < target_u16 {
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            u16_pos += 1;
+            i += 2;
+        } else {
+            let ch = s[i..].chars().next().unwrap_or('\0');
+            u16_pos += ch.len_utf16();
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+/// Converts an `EM_GETSEL` UTF-16 selection `(sel_s, sel_e)` to a UTF-8 byte range.
+pub(crate) fn win32_sel_to_focus_range(text: &str, sel_s: u32, sel_e: u32) -> (usize, usize) {
+    let a = utf16_single_nl_to_utf8(text, sel_s as usize);
+    let b = if sel_s == sel_e {
+        a
+    } else {
+        utf16_single_nl_to_utf8(text, sel_e as usize)
+    };
+    (a, b)
+}
+
+/// Returns `true` when the Win32 editor caret/selection moved to a different line range than
+/// `app.md_live_focus`, meaning concealed Markdown markers should be refreshed.
+pub(crate) fn should_refresh_win32_md_focus(app: &AppState) -> bool {
+    let Some(prev) = app.md_live_focus else {
+        return false;
+    };
+    if app.editor.is_null() || !is_markdown_path(app.tab().path.as_deref()) {
+        return false;
+    }
+    let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
+    unsafe {
+        SendMessageW(
+            app.editor,
+            EM_GETSEL,
+            (&mut sel_s as *mut u32) as WPARAM,
+            (&mut sel_e as *mut u32) as LPARAM,
+        );
+    }
+    let (fs, fe) = win32_sel_to_focus_range(&app.tab().text, sel_s, sel_e);
+    active_lines_byte_range(&app.tab().text, fs, fe) != prev
+}
+
 /// Collects UTF-16 live Markdown spans for `text` when `path` is a Markdown file.
-pub(crate) fn collect_win32_md_spans(path: Option<&str>, text: &str) -> Vec<Utf16MdSpan> {
+pub(crate) fn collect_win32_md_spans(
+    path: Option<&str>,
+    text: &str,
+    focus: Option<(usize, usize)>,
+) -> Vec<Utf16MdSpan> {
     if !is_markdown_path(path) || text.is_empty() || text.len() > MAX_LIVE_MD_BYTES {
         return Vec::new();
     }
-    let raw = collect_markdown_live_spans(text);
+    let raw = collect_markdown_live_spans_focused(text, focus);
     if raw.is_empty() {
         return Vec::new();
     }
@@ -112,7 +169,13 @@ pub(crate) unsafe fn reset_richedit_base_format(
     reset_size: bool,
 ) {
     let mut cf = CharFormat2W::zeroed();
-    cf.dw_mask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT;
+    cf.dw_mask = CFM_COLOR
+        | CFM_BACKCOLOR
+        | CFM_BOLD
+        | CFM_ITALIC
+        | CFM_UNDERLINE
+        | CFM_STRIKEOUT
+        | CFM_HIDDEN;
     cf.cr_text_color = palette.text_primary;
     cf.cr_back_color = palette.window_bg;
     if reset_size {
@@ -190,6 +253,11 @@ pub(crate) unsafe fn apply_win32_md_spans(
             }
             MdLiveKind::Marker => {
                 cf.dw_mask = CFM_COLOR;
+                cf.cr_text_color = palette.text_muted;
+            }
+            MdLiveKind::HiddenMarker => {
+                cf.dw_mask = CFM_HIDDEN | CFM_COLOR;
+                cf.dw_effects = CFE_HIDDEN;
                 cf.cr_text_color = palette.text_muted;
             }
         }
@@ -420,7 +488,7 @@ mod tests {
     #[test]
     fn issue_98_win32_md_spans_handle_surrogates_and_size_cap() {
         let src = "# 😀 Hi\n**bold**";
-        let spans = collect_win32_md_spans(Some("notes.md"), src);
+        let spans = collect_win32_md_spans(Some("notes.md"), src, None);
         // "# " = 2 u16, "😀 Hi" = 2 + 1 + 2 = 5 u16 -> [2, 7)
         let h1 = spans.iter().find(|s| s.kind == MdLiveKind::Heading1);
         assert!(h1.is_some());
@@ -433,18 +501,26 @@ mod tests {
             // "# 😀 Hi\n**" = 2 + 5 + 1 + 2 = 10, "bold" = 4 -> [10, 14)
             assert_eq!((b.start_u16, b.end_u16), (10, 14));
         }
-        assert!(collect_win32_md_spans(Some("code.rs"), src).is_empty());
+        assert!(collect_win32_md_spans(Some("code.rs"), src, None).is_empty());
         let huge = "# H\n".repeat((MAX_LIVE_MD_BYTES / 4) + 10);
-        assert!(collect_win32_md_spans(Some("huge.md"), &huge).is_empty());
+        assert!(collect_win32_md_spans(Some("huge.md"), &huge, None).is_empty());
         // CRLF single-newline alignment + nested blockquote spans + custom base font size
         let crlf = "# A\r\n> *hi*\r\n**ok**";
-        let crlf_spans = collect_win32_md_spans(Some("crlf.md"), crlf);
+        let crlf_spans = collect_win32_md_spans(Some("crlf.md"), crlf, Some((0, 0)));
         let ok = crlf_spans.iter().find(|s| s.kind == MdLiveKind::Bold);
         assert!(ok.is_some());
         if let Some(b) = ok {
             // "# A\n> *hi*\n**" = 4 + 7 + 2 = 13, "ok" = 2 -> [13, 15)
             assert_eq!((b.start_u16, b.end_u16), (13, 15));
         }
+        // Inactive "**" markers on line 3 are concealed when caret is on line 1
+        assert!(crlf_spans
+            .iter()
+            .any(|s| s.kind == MdLiveKind::HiddenMarker && (s.start_u16, s.end_u16) == (11, 13)));
+        assert_eq!(
+            utf16_single_nl_to_utf8(src, 10),
+            src.find("bold").unwrap_or(0)
+        );
         assert_eq!(base_twips_for_font(14, 100), 280);
         assert_eq!(base_twips_for_font(11, 105), 231);
     }

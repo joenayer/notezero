@@ -159,7 +159,7 @@ pub(crate) struct AppState {
     pub(crate) focus: crate::win32::focus_ui::FocusModeState,
     pub(crate) is_richedit: bool,
     pub(crate) syntax_applied: bool,
-    pub(crate) md_live_applied: bool,
+    pub(crate) md_live_focus: Option<(usize, usize)>,
     pub(crate) bracket_pair_u16: Option<(i32, i32)>,
 }
 
@@ -183,7 +183,7 @@ impl AppState {
         self.editor = hwnd;
         self.is_richedit = is_rich;
         self.syntax_applied = false;
-        self.md_live_applied = false;
+        self.md_live_focus = None;
         self.bracket_pair_u16 = None;
         apply_control_theme(self.editor, self.palette.dark);
         self.apply_editor_margins();
@@ -536,7 +536,7 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         focus: crate::win32::focus_ui::FocusModeState::default(),
         is_richedit: false,
         syntax_applied: false,
-        md_live_applied: false,
+        md_live_focus: None,
         bracket_pair_u16: None,
     });
     if opts.files.iter().any(|p| {

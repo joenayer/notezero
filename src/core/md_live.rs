@@ -24,6 +24,8 @@ pub enum MdLiveKind {
     CodeFence,
     TaskDone,
     Marker,
+    /// Concealed syntax marker on inactive lines (Typora live preview).
+    HiddenMarker,
 }
 
 /// Byte-offset span `[start, end)` in UTF-8 LF-normalized Markdown text.
@@ -103,11 +105,42 @@ fn is_horizontal_rule(trimmed: &str) -> bool {
     count >= 3
 }
 
+/// Computes the inclusive byte span `[line_start, line_end]` covering every line
+/// intersecting `[sel_start, sel_end]` in `text` (safe for reversed or out-of-bounds indices).
+pub fn active_lines_byte_range(text: &str, sel_start: usize, sel_end: usize) -> (usize, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let (lo, hi) = if sel_start <= sel_end {
+        (sel_start, sel_end)
+    } else {
+        (sel_end, sel_start)
+    };
+    let a = clamp_char_boundary(text, lo);
+    let b = clamp_char_boundary(text, hi);
+    let line_start = text[..a].rfind('\n').map_or(0, |p| p + 1);
+    let line_end = text[b..].find('\n').map_or(text.len(), |rel| b + rel);
+    (line_start, line_end)
+}
+
 /// Collects live inline Markdown spans for `text` (returns empty if `text.len() > MAX_LIVE_MD_BYTES`).
 pub fn collect_markdown_live_spans(text: &str) -> Vec<MdLiveSpan> {
+    collect_markdown_live_spans_focused(text, None)
+}
+
+/// Collects live inline Markdown spans with Typora-style focus-aware syntax hiding.
+/// When `focus` is `Some((sel_start, sel_end))`, hideable markers (ATX `# `, inline `` ` ``,
+/// `**`, `__`, `~~`, `*`, `_`, `[`, `![`, `](url)`) on lines outside the active selection
+/// emit `MdLiveKind::HiddenMarker`, while structural block prefixes (`---`, `> `, `- `, `1. `)
+/// and all markers on active lines remain visible (`MdLiveKind::Marker`).
+pub fn collect_markdown_live_spans_focused(
+    text: &str,
+    focus: Option<(usize, usize)>,
+) -> Vec<MdLiveSpan> {
     if text.is_empty() || text.len() > MAX_LIVE_MD_BYTES {
         return Vec::new();
     }
+    let active = focus.map(|(s, e)| active_lines_byte_range(text, s, e));
     let mut spans = Vec::new();
     let mut in_fence: Option<(u8, usize)> = None;
     let mut offset = 0usize;
@@ -118,13 +151,7 @@ pub fn collect_markdown_live_spans(text: &str) -> Vec<MdLiveSpan> {
         let trimmed = line.trim_start_matches([' ', '\t']);
 
         if let Some((f_ch, f_len)) = in_fence {
-            if line_len > 0 {
-                spans.push(MdLiveSpan {
-                    start: offset,
-                    end: offset + line_len,
-                    kind: MdLiveKind::CodeFence,
-                });
-            }
+            push_span(&mut spans, offset, offset + line_len, MdLiveKind::CodeFence);
             if let Some((c, n)) = parse_fence(trimmed) {
                 if c == f_ch && n >= f_len && trimmed[n..].trim().is_empty() {
                     in_fence = None;
@@ -136,26 +163,26 @@ pub fn collect_markdown_live_spans(text: &str) -> Vec<MdLiveSpan> {
 
         if let Some(fence) = parse_fence(trimmed) {
             in_fence = Some(fence);
-            if line_len > 0 {
-                spans.push(MdLiveSpan {
-                    start: offset,
-                    end: offset + line_len,
-                    kind: MdLiveKind::CodeFence,
-                });
-            }
+            push_span(&mut spans, offset, offset + line_len, MdLiveKind::CodeFence);
             offset += raw_line.len();
             continue;
         }
 
         if line_len > 0 {
-            scan_line_spans(line, offset, &mut spans);
+            let conceal = match active {
+                Some((as_, ae)) if !(offset <= ae && offset + line_len >= as_) => {
+                    MdLiveKind::HiddenMarker
+                }
+                _ => MdLiveKind::Marker,
+            };
+            scan_line_spans(line, offset, conceal, &mut spans);
         }
         offset += raw_line.len();
     }
     spans
 }
 
-fn scan_line_spans(line: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
+fn scan_line_spans(line: &str, base: usize, conceal: MdLiveKind, out: &mut Vec<MdLiveSpan>) {
     let indent = line
         .bytes()
         .take_while(|&b| b == b' ' || b == b'\t')
@@ -170,38 +197,24 @@ fn scan_line_spans(line: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
     let hashes = rest.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&hashes) && rest.as_bytes().get(hashes) == Some(&b' ') {
         let marker_end = rest_base + hashes + 1;
-        out.push(MdLiveSpan {
-            start: rest_base,
-            end: marker_end,
-            kind: MdLiveKind::Marker,
-        });
-        if marker_end < base + line.len() {
-            let kind = match hashes {
-                1 => MdLiveKind::Heading1,
-                2 => MdLiveKind::Heading2,
-                3 => MdLiveKind::Heading3,
-                _ => MdLiveKind::Heading4,
-            };
-            out.push(MdLiveSpan {
-                start: marker_end,
-                end: base + line.len(),
-                kind,
-            });
-        }
+        push_span(out, rest_base, marker_end, conceal);
+        let kind = match hashes {
+            1 => MdLiveKind::Heading1,
+            2 => MdLiveKind::Heading2,
+            3 => MdLiveKind::Heading3,
+            _ => MdLiveKind::Heading4,
+        };
+        push_span(out, marker_end, base + line.len(), kind);
         return;
     }
 
-    // 2. Horizontal rule (---, ***, ___)
+    // 2. Horizontal rule (---, ***, ___) — structural, stays visible
     if is_horizontal_rule(rest) {
-        out.push(MdLiveSpan {
-            start: rest_base,
-            end: base + line.len(),
-            kind: MdLiveKind::Marker,
-        });
+        push_span(out, rest_base, base + line.len(), MdLiveKind::Marker);
         return;
     }
 
-    // 3. Blockquote (> ...)
+    // 3. Blockquote (> ...) — structural prefix stays visible, inline markers conceal
     if rest.starts_with('>') {
         let mut q = 0usize;
         let rb = rest.as_bytes();
@@ -211,38 +224,27 @@ fn scan_line_spans(line: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                 break;
             }
         }
-        out.push(MdLiveSpan {
-            start: rest_base,
-            end: rest_base + q,
-            kind: MdLiveKind::Marker,
-        });
+        push_span(out, rest_base, rest_base + q, MdLiveKind::Marker);
         if q < rest.len() {
-            out.push(MdLiveSpan {
-                start: rest_base + q,
-                end: base + line.len(),
-                kind: MdLiveKind::Quote,
-            });
-            scan_inline_spans(&rest[q..], rest_base + q, out);
+            push_span(out, rest_base + q, base + line.len(), MdLiveKind::Quote);
+            scan_inline_spans(&rest[q..], rest_base + q, conceal, out);
         }
         return;
     }
 
     // 4. Unordered / Task list (- [ ] , - [x] , - , * , + )
     if let Some((prefix_len, is_done)) = match_unordered_or_task(rest) {
-        out.push(MdLiveSpan {
-            start: rest_base,
-            end: rest_base + prefix_len,
-            kind: MdLiveKind::Marker,
-        });
+        push_span(out, rest_base, rest_base + prefix_len, MdLiveKind::Marker);
         if prefix_len < rest.len() {
             if is_done {
-                out.push(MdLiveSpan {
-                    start: rest_base + prefix_len,
-                    end: base + line.len(),
-                    kind: MdLiveKind::TaskDone,
-                });
+                push_span(
+                    out,
+                    rest_base + prefix_len,
+                    base + line.len(),
+                    MdLiveKind::TaskDone,
+                );
             } else {
-                scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, out);
+                scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, conceal, out);
             }
         }
         return;
@@ -250,19 +252,15 @@ fn scan_line_spans(line: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
 
     // 5. Ordered list (1. , 12) )
     if let Some((prefix_len, _, _)) = match_ordered_list(rest) {
-        out.push(MdLiveSpan {
-            start: rest_base,
-            end: rest_base + prefix_len,
-            kind: MdLiveKind::Marker,
-        });
+        push_span(out, rest_base, rest_base + prefix_len, MdLiveKind::Marker);
         if prefix_len < rest.len() {
-            scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, out);
+            scan_inline_spans(&rest[prefix_len..], rest_base + prefix_len, conceal, out);
         }
         return;
     }
 
     // 6. Plain paragraph line — scan inline formatting
-    scan_inline_spans(rest, rest_base, out);
+    scan_inline_spans(rest, rest_base, conceal, out);
 }
 
 fn match_unordered_or_task(rest: &str) -> Option<(usize, bool)> {
@@ -314,7 +312,7 @@ fn bounded_slice(s: &str, start: usize) -> &str {
     &s[start..end]
 }
 
-fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
+fn scan_inline_spans(s: &str, base: usize, conceal: MdLiveKind, out: &mut Vec<MdLiveSpan>) {
     let b = s.as_bytes();
     let len = b.len();
     let mut i = 0usize;
@@ -325,9 +323,9 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
             if let Some(rel_end) = bounded_slice(s, i + 1).find('`') {
                 if rel_end > 0 {
                     let close = i + 1 + rel_end;
-                    push_span(out, base + i, base + i + 1, MdLiveKind::Marker);
+                    push_span(out, base + i, base + i + 1, conceal);
                     push_span(out, base + i + 1, base + close, MdLiveKind::InlineCode);
-                    push_span(out, base + close, base + close + 1, MdLiveKind::Marker);
+                    push_span(out, base + close, base + close + 1, conceal);
                     i = close + 1;
                     continue;
                 }
@@ -342,9 +340,9 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                 if rb + 1 < len && b[rb + 1] == b'(' {
                     if let Some(rel_rp) = bounded_slice(s, rb + 2).find(')') {
                         let rp = rb + 2 + rel_rp;
-                        push_span(out, base + i, base + open_br + 1, MdLiveKind::Marker);
+                        push_span(out, base + i, base + open_br + 1, conceal);
                         push_span(out, base + open_br + 1, base + rb, MdLiveKind::LinkText);
-                        push_span(out, base + rb, base + rp + 1, MdLiveKind::Marker);
+                        push_span(out, base + rb, base + rp + 1, conceal);
                         i = rp + 1;
                         continue;
                     }
@@ -368,9 +366,9 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                     } else {
                         MdLiveKind::Bold
                     };
-                    push_span(out, base + i, base + i + 2, MdLiveKind::Marker);
+                    push_span(out, base + i, base + i + 2, conceal);
                     push_span(out, base + i + 2, base + close, kind);
-                    push_span(out, base + close, base + close + 2, MdLiveKind::Marker);
+                    push_span(out, base + close, base + close + 2, conceal);
                     i = close + 2;
                     continue;
                 }
@@ -389,9 +387,9 @@ fn scan_inline_spans(s: &str, base: usize, out: &mut Vec<MdLiveSpan>) {
                 let close = i + 1 + rel_end;
                 let boundary_ok = b[i] != b'_' || close + 1 >= len || !is_word_byte(b[close + 1]);
                 if rel_end > 0 && b[close - 1] != b' ' && boundary_ok {
-                    push_span(out, base + i, base + i + 1, MdLiveKind::Marker);
+                    push_span(out, base + i, base + i + 1, conceal);
                     push_span(out, base + i + 1, base + close, MdLiveKind::Italic);
-                    push_span(out, base + close, base + close + 1, MdLiveKind::Marker);
+                    push_span(out, base + close, base + close + 1, conceal);
                     i = close + 1;
                     continue;
                 }

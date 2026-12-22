@@ -6,7 +6,7 @@ use std::ffi::{c_int, c_uint};
 use notezero::core::code_assist::clamp_char_boundary;
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::md_live::{
-    collect_markdown_live_spans, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
+    collect_markdown_live_spans_focused, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
 };
 use notezero::core::md_table_edit::{
     format_markdown_table, insert_markdown_table, table_cycle_col_align, table_smart_enter,
@@ -31,12 +31,16 @@ pub(crate) struct GtkMdSpan {
     pub(crate) kind: MdLiveKind,
 }
 
-/// Converts UTF-8 byte spans from `collect_markdown_live_spans` into GTK char-offset spans.
-pub(crate) fn collect_gtk_md_spans(path: Option<&str>, text: &str) -> Vec<GtkMdSpan> {
+/// Converts UTF-8 byte spans from `collect_markdown_live_spans_focused` into GTK char-offset spans.
+pub(crate) fn collect_gtk_md_spans(
+    path: Option<&str>,
+    text: &str,
+    focus: Option<(usize, usize)>,
+) -> Vec<GtkMdSpan> {
     if !is_markdown_path(path) || text.is_empty() || text.len() > MAX_LIVE_MD_BYTES {
         return Vec::new();
     }
-    let raw = collect_markdown_live_spans(text);
+    let raw = collect_markdown_live_spans_focused(text, focus);
     if raw.is_empty() {
         return Vec::new();
     }
@@ -102,10 +106,11 @@ fn md_tag_name(kind: MdLiveKind, theme: ThemeMode) -> &'static str {
         (MdLiveKind::Marker, true, _) => "md_mark_dark",
         (MdLiveKind::Marker, false, true) => "md_mark_paper",
         (MdLiveKind::Marker, false, false) => "md_mark_light",
+        (MdLiveKind::HiddenMarker, _, _) => "md_mark_hidden",
     }
 }
 
-const ALL_MD_KINDS: [MdLiveKind; 13] = [
+const ALL_MD_KINDS: [MdLiveKind; 14] = [
     MdLiveKind::Heading1,
     MdLiveKind::Heading2,
     MdLiveKind::Heading3,
@@ -119,6 +124,7 @@ const ALL_MD_KINDS: [MdLiveKind; 13] = [
     MdLiveKind::CodeFence,
     MdLiveKind::TaskDone,
     MdLiveKind::Marker,
+    MdLiveKind::HiddenMarker,
 ];
 
 /// Removes all `md_*` live Markdown tags from `buf` without disturbing `bracket_match_*` tags.
@@ -274,9 +280,35 @@ unsafe fn ensure_md_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme: ThemeMode) {
             null,
         );
     }
+    if missing("md_mark_hidden") {
+        (gtk.gtk_text_buffer_create_tag)(
+            buf,
+            cstr("md_mark_hidden").as_ptr(),
+            cstr("invisible").as_ptr(),
+            1 as c_int,
+            null,
+        );
+    }
 }
 
-/// Applies Typora-style live Markdown tags to `buf`. Returns `true` if Markdown spans were applied.
+unsafe fn read_gtk_focus_bytes(gtk: &GtkLib, buf: GtkTextBuffer, text: &str) -> (usize, usize) {
+    let mut s_it = GtkTextIter::zeroed();
+    let mut e_it = GtkTextIter::zeroed();
+    if (gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0 {
+        let sc = (gtk.gtk_text_iter_get_offset)(&s_it).max(0) as usize;
+        let ec = (gtk.gtk_text_iter_get_offset)(&e_it).max(0) as usize;
+        (gtk_char_to_byte(text, sc), gtk_char_to_byte(text, ec))
+    } else {
+        let mark = (gtk.gtk_text_buffer_get_insert)(buf);
+        let mut cur_it = GtkTextIter::zeroed();
+        (gtk.gtk_text_buffer_get_iter_at_mark)(buf, &mut cur_it, mark);
+        let c = (gtk.gtk_text_iter_get_offset)(&cur_it).max(0) as usize;
+        let b = gtk_char_to_byte(text, c);
+        (b, b)
+    }
+}
+
+/// Applies Typora-style live Markdown tags (with focus-aware syntax hiding) to `buf`.
 pub(crate) unsafe fn apply_gtk_live_markdown(
     gtk: &GtkLib,
     buf: GtkTextBuffer,
@@ -285,7 +317,8 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
     theme: ThemeMode,
 ) -> bool {
     remove_md_tags(gtk, buf);
-    let spans = collect_gtk_md_spans(path, text);
+    let focus = read_gtk_focus_bytes(gtk, buf, text);
+    let spans = collect_gtk_md_spans(path, text, Some(focus));
     if spans.is_empty() {
         return false;
     }
@@ -309,6 +342,7 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
             MdLiveKind::CodeFence => 10,
             MdLiveKind::TaskDone => 11,
             MdLiveKind::Marker => 12,
+            MdLiveKind::HiddenMarker => 13,
         };
         let mut s_it = GtkTextIter::zeroed();
         let mut e_it = GtkTextIter::zeroed();
@@ -317,6 +351,27 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
         (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cached[slot].as_ptr(), &s_it, &e_it);
     }
     true
+}
+
+/// Refreshes focus-aware Markdown syntax hiding on cursor movement (`mark-set`) for Markdown tabs.
+pub(crate) unsafe fn refresh_gtk_md_focus(
+    gtk: &GtkLib,
+    buf: GtkTextBuffer,
+    path: Option<&str>,
+    theme: ThemeMode,
+) {
+    if !is_markdown_path(path) {
+        return;
+    }
+    let char_count = (gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
+    if char_count == 0 || char_count > MAX_LIVE_MD_BYTES {
+        return;
+    }
+    let text = gtk.read_buffer(buf);
+    if text.len() > MAX_LIVE_MD_BYTES {
+        return;
+    }
+    apply_gtk_live_markdown(gtk, buf, path, &text, theme);
 }
 
 fn gtk_byte_to_char(s: &str, byte_idx: usize) -> c_int {
@@ -499,12 +554,13 @@ mod tests {
     #[test]
     fn issue_98_gtk_md_spans_handle_utf8_and_non_markdown() {
         let src = "# Café\n**bold**";
-        let spans = collect_gtk_md_spans(Some("doc.md"), src);
+        let spans = collect_gtk_md_spans(Some("doc.md"), src, Some((0, 0)));
         let h1 = spans.iter().find(|s| s.kind == MdLiveKind::Heading1);
         assert!(h1.is_some());
         if let Some(h) = h1 {
             assert_eq!((h.start_char, h.end_char), (2, 6));
         }
-        assert!(collect_gtk_md_spans(Some("main.rs"), src).is_empty());
+        assert!(spans.iter().any(|s| s.kind == MdLiveKind::HiddenMarker));
+        assert!(collect_gtk_md_spans(Some("main.rs"), src, Some((0, 0))).is_empty());
     }
 }
