@@ -10,8 +10,11 @@ use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::{compute_stats, encode_bytes};
+use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
 use notezero::core::reader::detect_format;
-use notezero::core::search::{replace_all_mode, replace_first_mode, SearchMode, SearchOptions};
+use notezero::core::search::{
+    replace_all_mode_bounded, replace_first_mode, SearchMode, SearchOptions,
+};
 use notezero::core::security::is_safe_link;
 use notezero::core::undo::UndoStack;
 use notezero::core::wikilinks::{heading_matches_anchor, resolve_wikilink, WIKILINK_SCHEME};
@@ -252,6 +255,7 @@ pub(crate) fn guarded_replace_first(
     replacement: &str,
     from_byte: usize,
     opts: SearchOptions,
+    mode: SearchMode,
 ) -> Result<Option<(String, usize)>, &'static str> {
     if read_only {
         return Err(READ_ONLY_NOTICE);
@@ -262,7 +266,7 @@ pub(crate) fn guarded_replace_first(
         replacement,
         from_byte,
         opts,
-        SearchMode::Normal,
+        mode,
     ))
 }
 
@@ -273,17 +277,12 @@ pub(crate) fn guarded_replace_all(
     query: &str,
     replacement: &str,
     opts: SearchOptions,
-) -> Result<(String, usize), &'static str> {
+    mode: SearchMode,
+) -> Result<(String, usize), String> {
     if read_only {
-        return Err(READ_ONLY_NOTICE);
+        return Err(READ_ONLY_NOTICE.to_owned());
     }
-    Ok(replace_all_mode(
-        text,
-        query,
-        replacement,
-        opts,
-        SearchMode::Normal,
-    ))
+    replace_all_mode_bounded(text, query, replacement, opts, mode, MAX_MACRO_OUTPUT_BYTES)
 }
 
 pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
@@ -570,22 +569,23 @@ mod tests {
         };
         let src = "# Read Only Note\n\n- [ ] Cannot toggle this\n";
         assert_eq!(
-            guarded_replace_first(true, src, "Cannot", "MUTATED", 0, opts),
+            guarded_replace_first(true, src, "Cannot", "MUTATED", 0, opts, SearchMode::Normal),
             Err(READ_ONLY_NOTICE)
         );
         assert_eq!(
-            guarded_replace_all(true, src, "Cannot", "MUTATED", opts),
-            Err(READ_ONLY_NOTICE)
+            guarded_replace_all(true, src, "Cannot", "MUTATED", opts, SearchMode::Normal),
+            Err(READ_ONLY_NOTICE.to_owned())
         );
 
         let Ok(Some((first_out, _))) =
-            guarded_replace_first(false, src, "Cannot", "Allowed", 0, opts)
+            guarded_replace_first(false, src, "Cannot", "Allowed", 0, opts, SearchMode::Normal)
         else {
             panic!("expected writable single replace to succeed");
         };
         assert!(first_out.contains("Allowed toggle this"));
 
-        let Ok((all_out, count)) = guarded_replace_all(false, src, "Cannot", "Allowed", opts)
+        let Ok((all_out, count)) =
+            guarded_replace_all(false, src, "Cannot", "Allowed", opts, SearchMode::Normal)
         else {
             panic!("expected writable replace all to succeed");
         };

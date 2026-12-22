@@ -374,9 +374,11 @@ impl AppState {
             IDM_EDIT_FIND_PREV | IDC_FIND_PREV => self.run_find(false),
             IDC_REPLACE_NEXT => self.run_replace_next(),
             IDC_REPLACE_ALL => self.run_replace_all(),
-            IDC_MATCH_CASE | IDC_WRAP_AROUND | IDC_FIND_REGEX | IDC_FIND_EXTENDED => {
-                self.run_find(true)
-            }
+            IDC_MATCH_CASE
+            | IDC_WHOLE_WORD
+            | IDC_WRAP_AROUND
+            | IDC_FIND_REGEX
+            | IDC_FIND_EXTENDED => self.run_find(true),
             IDC_FIND_CLOSE => {
                 self.find_bar.close();
                 self.layout_children();

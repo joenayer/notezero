@@ -22,7 +22,7 @@ use crate::win32::theme::{apply_control_theme, Palette, UiFonts};
 use crate::win32::{
     from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
     IDC_FIND_NEXT, IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL,
-    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WRAP_AROUND,
+    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WHOLE_WORD, IDC_WRAP_AROUND,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::search::{
@@ -53,6 +53,7 @@ pub struct FindBar {
     pub btn_replace: HWND,
     pub btn_replace_all: HWND,
     pub chk_case: HWND,
+    pub chk_whole_word: HWND,
     pub chk_wrap: HWND,
     pub chk_regex: HWND,
     pub chk_extended: HWND,
@@ -99,72 +100,21 @@ impl FindBar {
             h
         };
 
-        let find_edit = make(
-            &edit_cls,
-            "",
-            WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            IDC_FIND_INPUT,
-        );
-        let replace_edit = make(
-            &edit_cls,
-            "",
-            WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            IDC_REPLACE_INPUT,
-        );
-        let btn_next = make(
-            &btn_cls,
-            "Next",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_NEXT,
-        );
-        let btn_prev = make(
-            &btn_cls,
-            "Prev",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_PREV,
-        );
-        let btn_replace = make(
-            &btn_cls,
-            "Replace",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_REPLACE_NEXT,
-        );
-        let btn_replace_all = make(
-            &btn_cls,
-            "All",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_REPLACE_ALL,
-        );
-        let chk_case = make(
-            &btn_cls,
-            "Aa",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_MATCH_CASE,
-        );
-        let chk_wrap = make(
-            &btn_cls,
-            "Wrap",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_WRAP_AROUND,
-        );
-        let chk_regex = make(
-            &btn_cls,
-            ".*",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_FIND_REGEX,
-        );
-        let chk_extended = make(
-            &btn_cls,
-            "\\n",
-            WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-            IDC_FIND_EXTENDED,
-        );
-        let btn_close = make(
-            &btn_cls,
-            "×",
-            WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            IDC_FIND_CLOSE,
-        );
+        let s_edit = WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
+        let s_btn = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32;
+        let s_chk = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+        let find_edit = make(&edit_cls, "", s_edit, IDC_FIND_INPUT);
+        let replace_edit = make(&edit_cls, "", s_edit, IDC_REPLACE_INPUT);
+        let btn_next = make(&btn_cls, "Next", s_btn, IDC_FIND_NEXT);
+        let btn_prev = make(&btn_cls, "Prev", s_btn, IDC_FIND_PREV);
+        let btn_replace = make(&btn_cls, "Replace", s_btn, IDC_REPLACE_NEXT);
+        let btn_replace_all = make(&btn_cls, "All", s_btn, IDC_REPLACE_ALL);
+        let chk_case = make(&btn_cls, "Aa", s_chk, IDC_MATCH_CASE);
+        let chk_whole_word = make(&btn_cls, "Word", s_chk, IDC_WHOLE_WORD);
+        let chk_wrap = make(&btn_cls, "Wrap", s_chk, IDC_WRAP_AROUND);
+        let chk_regex = make(&btn_cls, ".*", s_chk, IDC_FIND_REGEX);
+        let chk_extended = make(&btn_cls, "\\n", s_chk, IDC_FIND_EXTENDED);
+        let btn_close = make(&btn_cls, "×", s_btn, IDC_FIND_CLOSE);
         let lbl_count = make(&static_cls, "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
 
         let find_cue = to_wide("Find");
@@ -185,6 +135,7 @@ impl FindBar {
             btn_replace,
             btn_replace_all,
             chk_case,
+            chk_whole_word,
             chk_wrap,
             chk_regex,
             chk_extended,
@@ -202,7 +153,7 @@ impl FindBar {
         }
     }
 
-    fn all_controls(&self) -> [HWND; 12] {
+    fn all_controls(&self) -> [HWND; 13] {
         [
             self.find_edit,
             self.replace_edit,
@@ -211,6 +162,7 @@ impl FindBar {
             self.btn_replace,
             self.btn_replace_all,
             self.chk_case,
+            self.chk_whole_word,
             self.chk_wrap,
             self.chk_regex,
             self.chk_extended,
@@ -275,6 +227,7 @@ impl FindBar {
                 self.btn_next,
                 self.btn_prev,
                 self.chk_case,
+                self.chk_whole_word,
                 self.chk_wrap,
                 self.chk_regex,
                 self.chk_extended,
@@ -296,32 +249,11 @@ impl FindBar {
         }
         let dpi = metrics.dpi;
         let w = (area.right - area.left).max(scale_dp(320, dpi));
-        let pad_x = scale_dp(12, dpi);
-        let gap = scale_dp(6, dpi);
         let h = scale_dp(28, dpi);
         let y1 = area.top + ((metrics.find_bar_h - h) / 2).max(scale_dp(4, dpi));
-
-        let badge_w = if w >= scale_dp(680, dpi) {
-            scale_dp(92, dpi)
-        } else {
-            scale_dp(72, dpi)
-        };
-        let next_w = scale_dp(52, dpi);
-        let prev_w = scale_dp(52, dpi);
-        let case_w = scale_dp(44, dpi);
-        let wrap_w = scale_dp(56, dpi);
-        let mode_w = scale_dp(42, dpi);
         let close_w = metrics.min_hit_target;
-        let fixed_w = pad_x * 2
-            + gap * 8
-            + badge_w
-            + next_w
-            + prev_w
-            + case_w
-            + wrap_w
-            + mode_w * 2
-            + close_w;
-        let input_w = (w - fixed_w).clamp(scale_dp(100, dpi), scale_dp(260, dpi));
+        let [pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w] =
+            compute_row1_widths(w, dpi, close_w);
 
         let mut x = area.left + pad_x;
         unsafe {
@@ -340,6 +272,8 @@ impl FindBar {
             x += prev_w + gap;
             MoveWindow(self.chk_case, x, y1, case_w, h, 1);
             x += case_w + gap;
+            MoveWindow(self.chk_whole_word, x, y1, word_w, h, 1);
+            x += word_w + gap;
             MoveWindow(self.chk_wrap, x, y1, wrap_w, h, 1);
             x += wrap_w + gap;
             MoveWindow(self.chk_regex, x, y1, mode_w, h, 1);
@@ -375,12 +309,14 @@ impl FindBar {
     pub fn options(&self) -> SearchOptions {
         let case_sensitive =
             unsafe { SendMessageW(self.chk_case, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
+        let whole_word =
+            unsafe { SendMessageW(self.chk_whole_word, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
         let wrap_around =
             unsafe { SendMessageW(self.chk_wrap, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
         SearchOptions {
             case_sensitive,
             wrap_around,
-            whole_word: false,
+            whole_word,
         }
     }
 
@@ -459,6 +395,7 @@ impl FindBar {
         }
         order.extend([
             self.chk_case,
+            self.chk_whole_word,
             self.chk_wrap,
             self.chk_regex,
             self.chk_extended,
@@ -591,4 +528,49 @@ fn read_hwnd_text(hwnd: HWND) -> String {
         GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
     }
     from_wide(&buf)
+}
+
+/// Returns `[pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w]`.
+fn compute_row1_widths(w: i32, dpi: u32, close_w: i32) -> [i32; 10] {
+    let s = |dp: i32| scale_dp(dp, dpi);
+    let (px, g, bw, nw, pw, cw, ww, rw, mw, min_in) = if w < s(620) {
+        (8, 4, 54, 40, 40, 32, 42, 42, 32, 72)
+    } else {
+        let bw = if w >= s(680) { 92 } else { 72 };
+        (12, 6, bw, 52, 52, 44, 52, 54, 42, 100)
+    };
+    let (pad_x, gap, badge_w, next_w, prev_w) = (s(px), s(g), s(bw), s(nw), s(pw));
+    let (case_w, word_w, wrap_w, mode_w) = (s(cw), s(ww), s(rw), s(mw));
+    let fixed = pad_x * 2
+        + gap * 9
+        + badge_w
+        + next_w
+        + prev_w
+        + case_w
+        + word_w
+        + wrap_w
+        + mode_w * 2
+        + close_w;
+    let input_w = (w - fixed).clamp(s(min_in), s(260));
+    [
+        pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_99_win32_find_bar_unclipped_at_480dp() {
+        for dpi in [96u32, 144u32] {
+            let close_w = scale_dp(32, dpi);
+            for dp_w in [480, 540, 619, 620, 680, 960] {
+                let w = scale_dp(dp_w, dpi);
+                let [px, g, iw, bw, nw, pw, cw, ww, rw, mw] = compute_row1_widths(w, dpi, close_w);
+                let used = px * 2 + g * 9 + iw + bw + nw + pw + cw + ww + rw + mw * 2 + close_w;
+                assert!(used <= w, "clipped at {dp_w}dp @{dpi}dpi: {used} > {w}");
+            }
+        }
+    }
 }
