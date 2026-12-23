@@ -1,41 +1,39 @@
-//! Native Fluent 2 Win32 Find in Files modal dialog (`Ctrl+Shift+F`).
-//!
-//! Supports recursive folder search, comma/semicolon glob include/exclude filters,
-//! Case / Whole Word / Regex / Extended toggles, open-tab buffer priority, and
-//! click/Enter-to-open `file:line:col` directly in a NoteZero tab.
+//! Native Fluent 2 Win32 Find & Replace in Files modal dialog (`Ctrl+Shift+F`).
+//! Supports recursive search, async dry-run/confirm Replace in Files, globs, and open-tab priority.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, UpdateWindow, HBRUSH};
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
-use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    GetWindowLongPtrW, IsDialogMessageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL,
     GWLP_USERDATA, LBN_DBLCLK, LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, MSG, SW_SHOW, WM_CLOSE,
     WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WS_BORDER, WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VSCROLL,
 };
 
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::find_in_files::{FileMatch, FindInFilesOptions};
-use notezero::core::search::SearchMode;
+use notezero::core::replace_in_files::ReplaceInFilesOptions;
 
 use crate::win32::app::AppState;
 use crate::win32::find_in_files_worker::{
-    drain_stale_fif_messages, format_fif_status, is_ctrl_checked, populate_fif_listbox,
-    read_ctrl_text, register_fif_window_class, set_ctrl_text, spawn_fif_search, FifWorkerResult,
-    WM_APP_FIF_DONE,
+    build_fif_search_opts, collect_fif_launch_context, compute_fif_window_rect,
+    confirm_rif_preview, drain_stale_fif_messages, format_fif_status, format_rif_status,
+    make_fif_themed, populate_fif_listbox, populate_rif_listbox, read_ctrl_text,
+    register_fif_window_class, reload_clean_tabs_after_replace, set_ctrl_text, spawn_fif_search,
+    spawn_rif_worker, FifWorkerResult, RifWorkerResult, WM_APP_FIF_DONE, WM_APP_RIF_DONE,
 };
-use crate::win32::theme::{apply_control_theme, apply_dark_titlebar, Palette};
+use crate::win32::theme::{apply_dark_titlebar, Palette};
 use crate::win32::to_wide;
 
 const IDC_FIF_QUERY: usize = 6401;
@@ -51,12 +49,15 @@ const IDC_FIF_OPEN: usize = 6410;
 const IDC_FIF_CLOSE: usize = 6411;
 const IDC_FIF_SUMMARY: usize = 6412;
 const IDC_FIF_LIST: usize = 6413;
+const IDC_FIF_REPLACE: usize = 6414;
+const IDC_FIF_REPLACE_BTN: usize = 6415;
 
 static REGISTER_FIF_CLASS: Once = Once::new();
 
 struct FifDlgState {
     hwnd: HWND,
     query_hwnd: HWND,
+    replace_hwnd: HWND,
     dir_hwnd: HWND,
     include_hwnd: HWND,
     exclude_hwnd: HWND,
@@ -65,12 +66,15 @@ struct FifDlgState {
     regex_hwnd: HWND,
     extended_hwnd: HWND,
     search_btn_hwnd: HWND,
+    replace_btn_hwnd: HWND,
     summary_hwnd: HWND,
     list_hwnd: HWND,
     palette: Palette,
     bg_brush: HBRUSH,
     surface_brush: HBRUSH,
     open_buffers: Arc<[(PathBuf, String)]>,
+    dirty_open_paths: Vec<PathBuf>,
+    modified_paths: Vec<PathBuf>,
     results: Vec<FileMatch>,
     chosen: Option<FileMatch>,
     generation: u64,
@@ -85,6 +89,7 @@ impl FifDlgState {
         }
         self.generation = self.generation.wrapping_add(1);
         set_ctrl_text(self.search_btn_hwnd, "Search");
+        unsafe { EnableWindow(self.replace_btn_hwnd, 1) };
         if let Some(msg) = status {
             set_ctrl_text(self.summary_hwnd, msg);
         }
@@ -92,10 +97,23 @@ impl FifDlgState {
 
     fn on_search_button(&mut self) {
         if self.active_cancel.is_some() {
-            self.cancel_active_search(Some("Search cancelled."));
+            self.cancel_active_search(Some("Operation cancelled."));
         } else {
             self.start_search();
         }
+    }
+
+    fn build_search_opts(&self, query: &str) -> FindInFilesOptions {
+        build_fif_search_opts(
+            query,
+            [self.dir_hwnd, self.include_hwnd, self.exclude_hwnd],
+            [
+                self.case_hwnd,
+                self.word_hwnd,
+                self.regex_hwnd,
+                self.extended_hwnd,
+            ],
+        )
     }
 
     fn start_search(&mut self) {
@@ -103,26 +121,11 @@ impl FifDlgState {
         let query = read_ctrl_text(self.query_hwnd);
         if query.is_empty() {
             self.results.clear();
-            unsafe {
-                SendMessageW(self.list_hwnd, LB_RESETCONTENT, 0, 0);
-            }
+            unsafe { SendMessageW(self.list_hwnd, LB_RESETCONTENT, 0, 0) };
             set_ctrl_text(self.summary_hwnd, "Enter a search term and press Search.");
             return;
         }
-        let dir = read_ctrl_text(self.dir_hwnd);
-        let mut opts = FindInFilesOptions::new(PathBuf::from(dir.trim()), &query);
-        opts.include_globs = read_ctrl_text(self.include_hwnd);
-        opts.exclude_globs = read_ctrl_text(self.exclude_hwnd);
-        opts.search_opts.case_sensitive = is_ctrl_checked(self.case_hwnd);
-        opts.search_opts.whole_word = is_ctrl_checked(self.word_hwnd);
-        opts.mode = if is_ctrl_checked(self.regex_hwnd) {
-            SearchMode::Regex
-        } else if is_ctrl_checked(self.extended_hwnd) {
-            SearchMode::Extended
-        } else {
-            SearchMode::Normal
-        };
-
+        let opts = self.build_search_opts(&query);
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Some(Arc::clone(&cancel));
         set_ctrl_text(self.search_btn_hwnd, "Cancel");
@@ -139,6 +142,75 @@ impl FifDlgState {
         );
     }
 
+    fn start_replace_worker(&mut self, opts: ReplaceInFilesOptions, status: &str) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_cancel = Some(Arc::clone(&cancel));
+        unsafe { EnableWindow(self.replace_btn_hwnd, 0) };
+        set_ctrl_text(self.search_btn_hwnd, "Cancel");
+        set_ctrl_text(self.summary_hwnd, status);
+        spawn_rif_worker(self.hwnd, self.generation, opts, cancel);
+    }
+
+    fn on_replace_button(&mut self) {
+        self.cancel_active_search(None);
+        let query = read_ctrl_text(self.query_hwnd);
+        if query.is_empty() {
+            set_ctrl_text(self.summary_hwnd, "Enter a search term before replacing.");
+            return;
+        }
+        let opts = self.build_search_opts(&query);
+        let replacement = read_ctrl_text(self.replace_hwnd);
+        let mut dry = ReplaceInFilesOptions::new(opts, &replacement);
+        dry.dry_run = true;
+        dry.skip_dirty_open_paths = self.dirty_open_paths.clone();
+        self.start_replace_worker(dry, "Scanning files for replacement… (Cancel or Esc)");
+    }
+
+    fn finish_replace(&mut self, res: RifWorkerResult) {
+        if self.closed || res.generation != self.generation {
+            return;
+        }
+        self.active_cancel = None;
+        set_ctrl_text(self.search_btn_hwnd, "Search");
+        unsafe { EnableWindow(self.replace_btn_hwnd, 1) };
+        match res.result {
+            Err(err) => {
+                let mut msg = String::with_capacity(15 + err.len());
+                msg.push_str("Replace error: ");
+                msg.push_str(&err);
+                set_ctrl_text(self.summary_hwnd, &msg);
+            }
+            Ok(summary) if summary.cancelled => {
+                set_ctrl_text(self.summary_hwnd, "Replace in Files cancelled.");
+            }
+            Ok(summary) if res.dry_run => {
+                if summary.total_replacements == 0 {
+                    self.results.clear();
+                    unsafe { populate_rif_listbox(self.list_hwnd, &summary) };
+                    set_ctrl_text(self.summary_hwnd, "No matches to replace (0 files).");
+                } else if unsafe { confirm_rif_preview(self.hwnd, &res.opts.search.root, &summary) }
+                {
+                    self.generation = self.generation.wrapping_add(1);
+                    let mut live = res.opts;
+                    live.dry_run = false;
+                    self.start_replace_worker(live, "Replacing across files… (Cancel or Esc)");
+                } else {
+                    set_ctrl_text(self.summary_hwnd, "Replace in Files cancelled.");
+                }
+            }
+            Ok(summary) => {
+                self.results.clear();
+                for o in &summary.outcomes {
+                    if o.written && !self.modified_paths.contains(&o.path) {
+                        self.modified_paths.push(o.path.clone());
+                    }
+                }
+                unsafe { populate_rif_listbox(self.list_hwnd, &summary) };
+                set_ctrl_text(self.summary_hwnd, &format_rif_status(&summary));
+            }
+        }
+    }
+
     fn finish_search(&mut self, res: FifWorkerResult) {
         if self.closed || res.generation != self.generation || res.summary.cancelled {
             return;
@@ -147,9 +219,7 @@ impl FifDlgState {
         set_ctrl_text(self.search_btn_hwnd, "Search");
         let status = format_fif_status(&res.summary);
         self.results = res.summary.matches;
-        unsafe {
-            populate_fif_listbox(self.list_hwnd, &self.results);
-        }
+        unsafe { populate_fif_listbox(self.list_hwnd, &self.results) };
         set_ctrl_text(self.summary_hwnd, &status);
     }
 
@@ -158,9 +228,7 @@ impl FifDlgState {
         if sel >= 0 {
             if let Some(m) = self.results.get(sel as usize) {
                 self.chosen = Some(m.clone());
-                unsafe {
-                    DestroyWindow(self.hwnd);
-                }
+                unsafe { DestroyWindow(self.hwnd) };
             }
         }
     }
@@ -169,77 +237,39 @@ impl FifDlgState {
 /// Opens the Find in Files dialog (`Ctrl+Shift+F`) and opens the chosen `file:line:col` in a tab.
 pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     app.sync_from_editor();
-    let default_dir = app
-        .tab()
-        .path
-        .as_deref()
-        .and_then(|p| Path::new(p).parent())
-        .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
-
-    let open_buffers: Vec<(PathBuf, String)> = app
-        .tabs
-        .iter()
-        .filter_map(|t| t.path.as_ref().map(|p| (PathBuf::from(p), t.text.clone())))
-        .collect();
-
-    let hinst = app.hinst;
-    let owner = app.hwnd;
-    let dpi = app.window_dpi();
+    let (default_dir, open_buffers, dirty_open_paths) = collect_fif_launch_context(app);
+    let (hinst, owner, dpi) = (app.hinst, app.hwnd, app.window_dpi());
     let cls = to_wide("NoteZeroFindInFiles");
-
     REGISTER_FIF_CLASS.call_once(|| unsafe {
         register_fif_window_class(hinst, &cls, Some(fif_wnd_proc));
     });
 
-    let cw = scale_dp(680, dpi);
-    let ch = scale_dp(470, dpi);
+    let (cw, ch) = (scale_dp(680, dpi), scale_dp(506, dpi));
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-    let mut wr = RECT {
-        left: 0,
-        top: 0,
-        right: cw,
-        bottom: ch,
-    };
-    unsafe {
-        AdjustWindowRectExForDpi(&mut wr, style, 0, 0, dpi);
-    }
-    let ww = wr.right - wr.left;
-    let wh = wr.bottom - wr.top;
-    let mut or = RECT {
-        left: 0,
-        top: 0,
-        right: 800,
-        bottom: 600,
-    };
-    unsafe {
-        GetWindowRect(owner, &mut or);
-    }
-    let wx = or.left + ((or.right - or.left) - ww) / 2;
-    let wy = or.top + ((or.bottom - or.top) - wh) / 2;
+    let (wx, wy, ww, wh) = unsafe { compute_fif_window_rect(owner, cw, ch, style, dpi) };
+    let null = std::ptr::null_mut();
 
     let mut dlg = Box::new(FifDlgState {
-        hwnd: std::ptr::null_mut(),
-        query_hwnd: std::ptr::null_mut(),
-        dir_hwnd: std::ptr::null_mut(),
-        include_hwnd: std::ptr::null_mut(),
-        exclude_hwnd: std::ptr::null_mut(),
-        case_hwnd: std::ptr::null_mut(),
-        word_hwnd: std::ptr::null_mut(),
-        regex_hwnd: std::ptr::null_mut(),
-        extended_hwnd: std::ptr::null_mut(),
-        search_btn_hwnd: std::ptr::null_mut(),
-        summary_hwnd: std::ptr::null_mut(),
-        list_hwnd: std::ptr::null_mut(),
+        hwnd: null,
+        query_hwnd: null,
+        replace_hwnd: null,
+        dir_hwnd: null,
+        include_hwnd: null,
+        exclude_hwnd: null,
+        case_hwnd: null,
+        word_hwnd: null,
+        regex_hwnd: null,
+        extended_hwnd: null,
+        search_btn_hwnd: null,
+        replace_btn_hwnd: null,
+        summary_hwnd: null,
+        list_hwnd: null,
         palette: app.palette,
         bg_brush: unsafe { CreateSolidBrush(app.palette.window_bg) },
         surface_brush: unsafe { CreateSolidBrush(app.palette.surface_bg) },
-        open_buffers: Arc::from(open_buffers),
+        open_buffers,
+        dirty_open_paths,
+        modified_paths: Vec::new(),
         results: Vec::new(),
         chosen: None,
         generation: 0,
@@ -259,7 +289,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
             ww,
             wh,
             owner,
-            std::ptr::null_mut(),
+            null,
             hinst,
             std::ptr::null(),
         )
@@ -274,207 +304,126 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     dlg.hwnd = hwnd;
     apply_dark_titlebar(hwnd, app.palette.dark);
 
-    let font = app.ui_fonts.ui;
-    let pad = scale_dp(12, dpi);
-    let lbl_w = scale_dp(76, dpi);
-    let edit_h = scale_dp(24, dpi);
-    let row_gap = scale_dp(30, dpi);
-    let full_edit_w = cw - pad * 2 - lbl_w;
+    let (font, pad, lbl_w) = (app.ui_fonts.ui, scale_dp(12, dpi), scale_dp(76, dpi));
+    let (edit_h, row_gap) = (scale_dp(24, dpi), scale_dp(30, dpi));
+    let (lbl_dy, btn_dy) = (scale_dp(3, dpi), scale_dp(2, dpi));
+    let full_w = cw - pad * 2 - lbl_w;
+    let dark = app.palette.dark;
+    let mk = |c: &str, t: &str, st: u32, r: [i32; 4], id: usize| unsafe {
+        make_fif_themed(c, t, st, r, (hwnd, id, hinst, font, dark))
+    };
+    let edit_st = WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
+    let row_edit = |x: i32, y: i32, w: i32, lbl: &str, val: &str, id: usize| {
+        mk("STATIC", lbl, 0, [x, y + lbl_dy, lbl_w, edit_h], 0);
+        mk("EDIT", val, edit_st, [x + lbl_w, y, w, edit_h], id)
+    };
 
-    #[inline(never)]
-    unsafe fn make_themed(
-        class: &str,
-        text: &str,
-        st: u32,
-        xywh: [i32; 4],
-        ctx: (
-            HWND,
-            usize,
-            windows_sys::Win32::Foundation::HINSTANCE,
-            windows_sys::Win32::Graphics::Gdi::HFONT,
-            bool,
-        ),
-    ) -> HWND {
-        let child = crate::win32::fluent_draw::create_child_control(
-            (class, text),
-            WS_CHILD | WS_VISIBLE | st,
-            xywh,
-            ctx.0,
-            ctx.1,
-            ctx.2,
-            ctx.3,
-        );
-        apply_control_theme(child, ctx.4);
-        child
-    }
-
-    let make_ctrl =
-        |class: &str, text: &str, st: u32, x: i32, y: i32, w: i32, h: i32, id: usize| unsafe {
-            make_themed(
-                class,
-                text,
-                st,
-                [x, y, w, h],
-                (hwnd, id, hinst, font, app.palette.dark),
-            )
-        };
-
-    let y0 = pad;
-    make_ctrl("STATIC", "Find what:", 0, pad, y0 + 3, lbl_w, edit_h, 0);
-    dlg.query_hwnd = make_ctrl(
-        "EDIT",
-        "",
-        WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        pad + lbl_w,
-        y0,
-        full_edit_w,
-        edit_h,
-        IDC_FIF_QUERY,
-    );
-
-    let y1 = y0 + row_gap;
-    make_ctrl("STATIC", "Folder:", 0, pad, y1 + 3, lbl_w, edit_h, 0);
-    dlg.dir_hwnd = make_ctrl(
-        "EDIT",
+    dlg.query_hwnd = row_edit(pad, pad, full_w, "Find what:", "", IDC_FIF_QUERY);
+    dlg.replace_hwnd = row_edit(pad, pad + row_gap, full_w, "Replace:", "", IDC_FIF_REPLACE);
+    dlg.dir_hwnd = row_edit(
+        pad,
+        pad + row_gap * 2,
+        full_w,
+        "Folder:",
         &default_dir,
-        WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        pad + lbl_w,
-        y1,
-        full_edit_w,
-        edit_h,
         IDC_FIF_DIR,
     );
-
-    let y2 = y1 + row_gap;
-    let half_w = (full_edit_w - lbl_w - pad) / 2;
-    make_ctrl("STATIC", "Include:", 0, pad, y2 + 3, lbl_w, edit_h, 0);
-    dlg.include_hwnd = make_ctrl(
-        "EDIT",
-        "*.rs, *.md, *.txt",
-        WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        pad + lbl_w,
+    let y2 = pad + row_gap * 3;
+    let half_w = (full_w - lbl_w - pad) / 2;
+    dlg.include_hwnd = row_edit(
+        pad,
         y2,
         half_w,
-        edit_h,
+        "Include:",
+        "*.rs, *.md, *.txt",
         IDC_FIF_INCLUDE,
     );
     let x_exc = pad + lbl_w + half_w + pad;
-    make_ctrl("STATIC", "Exclude:", 0, x_exc, y2 + 3, lbl_w, edit_h, 0);
-    dlg.exclude_hwnd = make_ctrl(
-        "EDIT",
-        "",
-        WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        x_exc + lbl_w,
-        y2,
-        cw - pad - (x_exc + lbl_w),
-        edit_h,
-        IDC_FIF_EXCLUDE,
-    );
+    let exc_w = cw - pad - (x_exc + lbl_w);
+    dlg.exclude_hwnd = row_edit(x_exc, y2, exc_w, "Exclude:", "", IDC_FIF_EXCLUDE);
 
     let y3 = y2 + row_gap;
-    let chk_w = scale_dp(102, dpi);
-    let chk_st = WS_TABSTOP | BS_AUTOCHECKBOX as u32;
-    dlg.case_hwnd = make_ctrl(
+    let (cw4, chk_st) = (scale_dp(102, dpi), WS_TABSTOP | BS_AUTOCHECKBOX as u32);
+    dlg.case_hwnd = mk(
         "BUTTON",
         "Match case",
         chk_st,
-        pad,
-        y3,
-        chk_w,
-        edit_h,
+        [pad, y3, cw4, edit_h],
         IDC_FIF_CASE,
     );
-    dlg.word_hwnd = make_ctrl(
+    dlg.word_hwnd = mk(
         "BUTTON",
         "Whole word",
         chk_st,
-        pad + chk_w,
-        y3,
-        chk_w,
-        edit_h,
+        [pad + cw4, y3, cw4, edit_h],
         IDC_FIF_WORD,
     );
-    dlg.regex_hwnd = make_ctrl(
+    dlg.regex_hwnd = mk(
         "BUTTON",
         "Regex (.*)",
         chk_st,
-        pad + chk_w * 2,
-        y3,
-        chk_w,
-        edit_h,
+        [pad + cw4 * 2, y3, cw4, edit_h],
         IDC_FIF_REGEX,
     );
-    dlg.extended_hwnd = make_ctrl(
-        "BUTTON",
-        "Extended (\\n)",
-        chk_st,
-        pad + chk_w * 3,
-        y3,
-        chk_w + scale_dp(12, dpi),
-        edit_h,
-        IDC_FIF_EXTENDED,
-    );
+    let ext_r = [pad + cw4 * 3, y3, cw4 + scale_dp(12, dpi), edit_h];
+    dlg.extended_hwnd = mk("BUTTON", "Extended (\\n)", chk_st, ext_r, IDC_FIF_EXTENDED);
     let btn_w = scale_dp(96, dpi);
-    dlg.search_btn_hwnd = make_ctrl(
+    let srch_r = [cw - pad - btn_w, y3 - btn_dy, btn_w, edit_h + btn_dy];
+    dlg.search_btn_hwnd = mk(
         "BUTTON",
         "Search",
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        cw - pad - btn_w,
-        y3 - 2,
-        btn_w,
-        edit_h + 2,
+        srch_r,
         IDC_FIF_SEARCH,
     );
 
     let y4 = y3 + row_gap;
-    dlg.summary_hwnd = make_ctrl(
+    let sum_r = [pad, y4, cw - pad * 2, scale_dp(20, dpi)];
+    dlg.summary_hwnd = mk(
         "STATIC",
         "Enter a search term and press Search (or Enter).",
         0,
-        pad,
-        y4,
-        cw - pad * 2,
-        scale_dp(20, dpi),
+        sum_r,
         IDC_FIF_SUMMARY,
     );
 
-    let y5 = y4 + scale_dp(24, dpi);
-    let btn_h = scale_dp(28, dpi);
+    let (y5, btn_h) = (y4 + scale_dp(24, dpi), scale_dp(28, dpi));
     let list_h = (ch - y5 - btn_h - pad * 2).max(scale_dp(120, dpi));
-    dlg.list_hwnd = make_ctrl(
+    let lst_st = WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY as u32;
+    dlg.list_hwnd = mk(
         "LISTBOX",
         "",
-        WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY as u32,
-        pad,
-        y5,
-        cw - pad * 2,
-        list_h,
+        lst_st,
+        [pad, y5, cw - pad * 2, list_h],
         IDC_FIF_LIST,
     );
 
-    let y_btn = ch - pad - btn_h;
-    make_ctrl(
-        "BUTTON",
-        "Open Selected",
-        WS_TABSTOP | BS_PUSHBUTTON as u32,
+    let (y_btn, push_st) = (ch - pad - btn_h, WS_TABSTOP | BS_PUSHBUTTON as u32);
+    let rep_r = [pad, y_btn, scale_dp(124, dpi), btn_h];
+    let opn_r = [
         cw - pad - btn_w * 2 - pad,
         y_btn,
         btn_w + scale_dp(10, dpi),
         btn_h,
-        IDC_FIF_OPEN,
+    ];
+    dlg.replace_btn_hwnd = mk(
+        "BUTTON",
+        "Replace in Files",
+        push_st,
+        rep_r,
+        IDC_FIF_REPLACE_BTN,
     );
-    make_ctrl(
+    mk("BUTTON", "Open Selected", push_st, opn_r, IDC_FIF_OPEN);
+    mk(
         "BUTTON",
         "Close",
-        WS_TABSTOP | BS_PUSHBUTTON as u32,
-        cw - pad - btn_w,
-        y_btn,
-        btn_w,
-        btn_h,
+        push_st,
+        [cw - pad - btn_w, y_btn, btn_w, btn_h],
         IDC_FIF_CLOSE,
     );
 
     let dlg_ptr = Box::into_raw(dlg);
+    app.parity.modal_open = true;
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, dlg_ptr as isize);
         EnableWindow(owner, 0);
@@ -484,7 +433,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         SendMessageW((*dlg_ptr).query_hwnd, EM_SETSEL, 0, -1);
 
         let mut msg: MSG = std::mem::zeroed();
-        while !(*dlg_ptr).closed && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+        while !(*dlg_ptr).closed && GetMessageW(&mut msg, null, 0, 0) > 0 {
             if msg.message == WM_KEYDOWN {
                 if msg.wParam == VK_ESCAPE as WPARAM {
                     DestroyWindow(hwnd);
@@ -499,8 +448,10 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
                     continue;
                 }
             }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            if IsDialogMessageW(hwnd, &msg) == 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
 
         drain_stale_fif_messages();
@@ -509,7 +460,9 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         let final_dlg = Box::from_raw(dlg_ptr);
         DeleteObject(final_dlg.bg_brush);
         DeleteObject(final_dlg.surface_brush);
+        app.parity.modal_open = false;
 
+        reload_clean_tabs_after_replace(app, &final_dlg.modified_paths);
         if let Some(m) = final_dlg.chosen {
             let path_str = m.path.to_string_lossy().into_owned();
             app.open_file(&path_str, None);
@@ -527,8 +480,12 @@ unsafe extern "system" fn fif_wnd_proc(
 ) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FifDlgState;
     if ptr.is_null() {
-        if msg == WM_APP_FIF_DONE && lparam != 0 {
+        if lparam != 0 && msg == WM_APP_FIF_DONE {
             drop(Box::from_raw(lparam as *mut FifWorkerResult));
+            return 0;
+        }
+        if lparam != 0 && msg == WM_APP_RIF_DONE {
+            drop(Box::from_raw(lparam as *mut RifWorkerResult));
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -550,25 +507,28 @@ unsafe extern "system" fn fif_wnd_proc(
             state.surface_brush,
         ),
         WM_COMMAND => {
-            let id = wparam & 0xFFFF;
-            let notify = ((wparam >> 16) & 0xFFFF) as u16;
+            let (id, notify) = (wparam & 0xFFFF, ((wparam >> 16) & 0xFFFF) as u16);
             match id {
                 IDC_FIF_SEARCH => state.on_search_button(),
+                IDC_FIF_REPLACE_BTN => state.on_replace_button(),
                 IDC_FIF_OPEN => state.accept_selected(),
                 IDC_FIF_CLOSE => {
                     DestroyWindow(hwnd);
                 }
-                IDC_FIF_LIST if notify == LBN_DBLCLK as u16 => {
-                    state.accept_selected();
-                }
+                IDC_FIF_LIST if notify == LBN_DBLCLK as u16 => state.accept_selected(),
                 _ => {}
             }
             0
         }
         WM_APP_FIF_DONE => {
             if lparam != 0 {
-                let res = Box::from_raw(lparam as *mut FifWorkerResult);
-                state.finish_search(*res);
+                state.finish_search(*Box::from_raw(lparam as *mut FifWorkerResult));
+            }
+            0
+        }
+        WM_APP_RIF_DONE => {
+            if lparam != 0 {
+                state.finish_replace(*Box::from_raw(lparam as *mut RifWorkerResult));
             }
             0
         }

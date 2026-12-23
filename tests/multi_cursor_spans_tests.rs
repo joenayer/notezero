@@ -245,3 +245,122 @@ fn multi_cursor_spans_status_summary_anchor_seeding_wrap_and_edge_cases() {
     assert!(mc_emoji.spans().is_empty());
     assert_eq!(mc_emoji.status_summary().as_deref(), Some("1x1 col"));
 }
+
+#[test]
+fn replace_caret_spans_tracks_multiline_replacement_lines_and_cols() {
+    let text = "foo + foo\nfoo";
+    let mut mc = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(mc.select_all_occurrences(text, "foo"), 3);
+
+    // Replace every "foo" with a 2-line string "X\nYZ"
+    let after = mc.apply_replace_or_insert(text, "X\nYZ");
+    assert_eq!(after, "X\nYZ + X\nYZ\nX\nYZ");
+    // Resulting lines:
+    // 0: "X"
+    // 1: "YZ + X"     -> caret 0 at (1, 2)
+    // 2: "YZ"         -> caret 1 at (2, 2)
+    // 3: "X"
+    // 4: "YZ"         -> caret 2 at (4, 2)
+    assert_eq!(
+        mc.carets(),
+        &[
+            Caret { line: 1, col: 2 },
+            Caret { line: 2, col: 2 },
+            Caret { line: 4, col: 2 },
+        ]
+    );
+    let after2 = mc.apply_replace_or_insert(&after, "!");
+    assert_eq!(after2, "X\nYZ! + X\nYZ!\nX\nYZ!");
+}
+
+#[test]
+fn issue_131_multiline_caret_replacements_and_enter_insert() {
+    // Issue #131 Case 1: "\n" replacement across two lines
+    let mut mc1 = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(mc1.select_all_occurrences("foo a\nfoo b", "foo"), 2);
+    let out1 = mc1.apply_replace_or_insert("foo a\nfoo b", "\n");
+    assert_eq!(out1, "\n a\n\n b");
+    assert_eq!(
+        mc1.carets(),
+        &[Caret { line: 1, col: 0 }, Caret { line: 3, col: 0 }]
+    );
+    assert_eq!(mc1.apply_replace_or_insert(&out1, "X"), "\nX a\n\nX b");
+
+    // Issue #131 Case 2: "\n" replacement with two spans on the same line
+    let mut mc2 = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(mc2.select_all_occurrences("foo + foo", "foo"), 2);
+    let out2 = mc2.apply_replace_or_insert("foo + foo", "\n");
+    assert_eq!(out2, "\n + \n");
+    assert_eq!(
+        mc2.carets(),
+        &[Caret { line: 1, col: 0 }, Caret { line: 2, col: 0 }]
+    );
+    assert_eq!(mc2.apply_replace_or_insert(&out2, "X"), "\nX + \nX");
+
+    // Issue #131 Case 3: "A\nB" multi-line replacement across two lines
+    let mut mc3 = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(mc3.select_all_occurrences("foo 1\nfoo 2", "foo"), 2);
+    let out3 = mc3.apply_replace_or_insert("foo 1\nfoo 2", "A\nB");
+    assert_eq!(out3, "A\nB 1\nA\nB 2");
+    assert_eq!(
+        mc3.carets(),
+        &[Caret { line: 1, col: 1 }, Caret { line: 3, col: 1 }]
+    );
+    assert_eq!(mc3.apply_replace_or_insert(&out3, "!"), "A\nB! 1\nA\nB! 2");
+
+    // CRLF and bare CR normalization + non-zero start col with trailing newline
+    let mut mc_crlf = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(
+        mc_crlf.select_all_occurrences("ab foo cd\nef foo", "foo"),
+        2
+    );
+    let out_crlf = mc_crlf.apply_replace_or_insert("ab foo cd\nef foo", "P\r\n");
+    assert_eq!(out_crlf, "ab P\n cd\nef P\n");
+    assert_eq!(
+        mc_crlf.carets(),
+        &[Caret { line: 1, col: 0 }, Caret { line: 3, col: 0 }]
+    );
+    assert_eq!(
+        mc_crlf.apply_replace_or_insert(&out_crlf, ">"),
+        "ab P\n> cd\nef P\n>"
+    );
+
+    // Empty replacement "" collapses spans cleanly
+    let mut mc_empty = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
+    assert_eq!(mc_empty.select_all_occurrences("a foo b foo c", "foo"), 2);
+    let out_empty = mc_empty.apply_replace_or_insert("a foo b foo c", "");
+    assert_eq!(out_empty, "a  b  c");
+    assert_eq!(
+        mc_empty.carets(),
+        &[Caret { line: 0, col: 2 }, Caret { line: 0, col: 5 }]
+    );
+
+    // Multi-caret Enter ("\n") insert WITHOUT active spans (apply_insert_carets)
+    let mut mc_enter = MultiCursorState::from_caret(Caret { line: 0, col: 2 });
+    mc_enter.toggle_caret(Caret { line: 0, col: 6 });
+    mc_enter.toggle_caret(Caret { line: 1, col: 2 });
+    let enter_out = mc_enter.apply_replace_or_insert("ab cd ef\ngh ij", "\n");
+    assert_eq!(enter_out, "ab\n cd \nef\ngh\n ij");
+    assert_eq!(
+        mc_enter.carets(),
+        &[
+            Caret { line: 1, col: 0 },
+            Caret { line: 2, col: 0 },
+            Caret { line: 4, col: 0 },
+        ]
+    );
+    assert_eq!(
+        mc_enter.apply_replace_or_insert(&enter_out, "*"),
+        "ab\n* cd \n*ef\ngh\n* ij"
+    );
+
+    // paste_column_block with two carets on the same line shifts the later caret
+    let mut mc_paste = MultiCursorState::from_caret(Caret { line: 0, col: 1 });
+    mc_paste.toggle_caret(Caret { line: 0, col: 4 });
+    let pasted = mc_paste.paste_column_block("abcd ef", "XX\nYY");
+    assert_eq!(pasted, "aXXbcdYY ef");
+    assert_eq!(
+        mc_paste.carets(),
+        &[Caret { line: 0, col: 3 }, Caret { line: 0, col: 8 }]
+    );
+}

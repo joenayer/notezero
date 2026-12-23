@@ -20,27 +20,30 @@ use crate::linux::gtk_ffi::{
 use crate::linux::LinuxApp;
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
-const MAX_DISPLAY_RESULTS: usize = 500;
+pub(crate) const MAX_DISPLAY_RESULTS: usize = 500;
 
 struct WorkerResult {
     generation: u64,
     summary: FindInFilesSummary,
 }
 
-struct FindFilesState {
-    app: *mut LinuxApp,
+pub(crate) struct FindFilesState {
+    pub(crate) app: *mut LinuxApp,
     window: GtkWidget,
-    query_entry: GtkWidget,
-    folder_entry: GtkWidget,
-    include_entry: GtkWidget,
-    exclude_entry: GtkWidget,
-    chk_case: GtkWidget,
-    chk_word: GtkWidget,
-    chk_regex: GtkWidget,
+    pub(crate) query_entry: GtkWidget,
+    pub(crate) replace_entry: GtkWidget,
+    pub(crate) folder_entry: GtkWidget,
+    pub(crate) include_entry: GtkWidget,
+    pub(crate) exclude_entry: GtkWidget,
+    pub(crate) chk_case: GtkWidget,
+    pub(crate) chk_word: GtkWidget,
+    pub(crate) chk_regex: GtkWidget,
     search_btn: GtkWidget,
-    status_lbl: GtkWidget,
-    list_box: GtkWidget,
+    pub(crate) replace_btn: GtkWidget,
+    pub(crate) status_lbl: GtkWidget,
+    pub(crate) list_box: GtkWidget,
     results: Vec<FileMatch>,
+    pub(crate) armed_replace_sig: Option<String>,
     generation: u64,
     active_cancel: Option<Arc<AtomicBool>>,
     receiver: Option<Receiver<WorkerResult>>,
@@ -76,6 +79,15 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
     (gtk.gtk_box_pack_start)(row1, query_entry, 1, 1, 8);
     (gtk.gtk_box_pack_start)(row1, search_btn, 0, 0, 8);
     (gtk.gtk_box_pack_start)(root, row1, 0, 0, 4);
+
+    let row_rep = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
+    let replace_entry = (gtk.gtk_entry_new)();
+    gtk.set_accessible_name(replace_entry, "Replace With");
+    (gtk.gtk_entry_set_placeholder_text)(replace_entry, cstr("Replace with…").as_ptr());
+    let replace_btn = (gtk.gtk_button_new_with_label)(cstr("Replace in Files").as_ptr());
+    (gtk.gtk_box_pack_start)(row_rep, replace_entry, 1, 1, 8);
+    (gtk.gtk_box_pack_start)(row_rep, replace_btn, 0, 0, 8);
+    (gtk.gtk_box_pack_start)(root, row_rep, 0, 0, 2);
 
     let row2 = (gtk.gtk_box_new)(GTK_ORIENTATION_HORIZONTAL, 6);
     let folder_entry = (gtk.gtk_entry_new)();
@@ -136,6 +148,7 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
         app: app_ptr,
         window,
         query_entry,
+        replace_entry,
         folder_entry,
         include_entry,
         exclude_entry,
@@ -143,9 +156,11 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
         chk_word,
         chk_regex,
         search_btn,
+        replace_btn,
         status_lbl,
         list_box,
         results: Vec::new(),
+        armed_replace_sig: None,
         generation: 0,
         active_cancel: None,
         receiver: None,
@@ -167,6 +182,12 @@ pub(crate) unsafe fn open_dialog(app: &mut LinuxApp) {
         state_ptr,
     );
     gtk.connect(search_btn, "clicked", cb2(on_search_or_cancel), state_ptr);
+    gtk.connect(
+        replace_btn,
+        "clicked",
+        cb2(crate::linux::replace_in_files_gtk::on_replace_in_files),
+        state_ptr,
+    );
     gtk.connect(query_entry, "activate", cb2(on_search_activate), state_ptr);
     gtk.connect(folder_entry, "activate", cb2(on_search_activate), state_ptr);
     gtk.connect(browse_btn, "clicked", cb2(on_browse_folder), state_ptr);
@@ -201,7 +222,7 @@ unsafe fn default_search_folder(app: &LinuxApp) -> String {
         .unwrap_or_else(|| ".".to_owned())
 }
 
-unsafe fn read_entry(app: &LinuxApp, entry: GtkWidget) -> String {
+pub(crate) unsafe fn read_entry(app: &LinuxApp, entry: GtkWidget) -> String {
     let raw = (app.gtk.gtk_entry_get_text)(entry);
     if raw.is_null() {
         String::new()
@@ -215,7 +236,7 @@ unsafe extern "C" fn destroy_child_widget(child: GtkWidget, gtk_ptr: GPointer) {
     (gtk.gtk_widget_destroy)(child);
 }
 
-unsafe fn clear_list_box(state: &mut FindFilesState) {
+pub(crate) unsafe fn clear_list_box(state: &mut FindFilesState) {
     let app = &*state.app;
     let gtk_ptr: GPointer = (&app.gtk as *const crate::linux::gtk_ffi::GtkLib)
         .cast_mut()
@@ -224,7 +245,7 @@ unsafe fn clear_list_box(state: &mut FindFilesState) {
     state.results.clear();
 }
 
-unsafe fn cancel_active_search(state: &mut FindFilesState) {
+pub(crate) unsafe fn cancel_active_search(state: &mut FindFilesState) {
     if let Some(flag) = state.active_cancel.take() {
         flag.store(true, Ordering::Relaxed);
     }
@@ -262,6 +283,8 @@ unsafe fn start_search(state: &mut FindFilesState, state_ptr: GPointer) {
     }
 
     cancel_active_search(state);
+    state.armed_replace_sig = None;
+    (app.gtk.gtk_button_set_label)(state.replace_btn, cstr("Replace in Files").as_ptr());
     clear_list_box(state);
 
     let mut opts = FindInFilesOptions::new(root, &query);
