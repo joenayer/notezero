@@ -11,6 +11,7 @@ mod multicursor_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
+mod replace_in_files_gtk;
 mod session_io;
 mod single_instance;
 mod source_highlight;

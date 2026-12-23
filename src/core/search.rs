@@ -431,7 +431,7 @@ pub fn replace_all_mode_bounded(
         ),
         SearchMode::Regex => {
             let Some(re) = CompiledRegex::compile(needle, opts.case_sensitive) else {
-                return Ok((haystack.to_owned(), 0));
+                return Err("Invalid regular expression".to_owned());
             };
             let matches: Vec<_> = re
                 .find_all(haystack)

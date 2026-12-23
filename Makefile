@@ -13,7 +13,7 @@ fmt-check:
 	cargo fmt --all -- --check
 
 build-win:
-	cargo build --release --target x86_64-pc-windows-gnu
+	cargo build-win64-release
 
 guardrails:
 	python3 scripts/verify_guardrails.py

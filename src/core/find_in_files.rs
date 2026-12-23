@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::core::encoding::decode_bytes;
 use crate::core::search::{find_all_mode, SearchMode, SearchOptions};
 
-const DEFAULT_SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".hg", ".svn"];
+pub(crate) const DEFAULT_SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".hg", ".svn"];
 const DEFAULT_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_MAX_MATCHES_PER_FILE: usize = 200;
 const DEFAULT_MAX_TOTAL_MATCHES: usize = 5_000;
@@ -216,8 +216,14 @@ fn glob_match_chars(pat: &[char], txt: &[char]) -> bool {
     dp[m][n]
 }
 
-fn canonical_key(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/");
+/// Normalizes a filesystem path into a canonical comparison key (resolving symlinks and
+/// relative segments where possible, stripping Windows `\\?\` verbatim prefixes, normalizing
+/// separators to `/`, and ASCII-lowercasing on Windows).
+pub fn canonical_key(p: &Path) -> String {
+    let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let s = stripped.replace('\\', "/");
     if cfg!(windows) {
         s.to_ascii_lowercase()
     } else {
@@ -251,35 +257,24 @@ pub fn search_directory(
     search_directory_cancellable(opts, open_buffers, &never_cancel)
 }
 
-/// Cancellable variant of [`search_directory`] for off-UI-thread background workers.
-/// Checks `cancel` at directory, file, and per-match boundaries so large trees stop promptly.
-pub fn search_directory_cancellable(
+/// Walks `opts.root` in deterministic sorted DFS order applying default VCS/build directory
+/// pruning, symlink refusal, hidden-file filtering, and include/exclude glob filters.
+/// Returns `true` if cancelled; stops early when `on_file` returns `false`.
+pub(crate) fn walk_filtered_files(
     opts: &FindInFilesOptions,
-    open_buffers: &[(PathBuf, String)],
     cancel: &AtomicBool,
-) -> FindInFilesSummary {
-    let mut summary = FindInFilesSummary::default();
-    if cancel.load(Ordering::Relaxed) {
-        summary.cancelled = true;
-        return summary;
-    }
-    if opts.query.is_empty() || !opts.root.exists() {
-        return summary;
-    }
+    skipped_symlinks: &mut usize,
+    on_file: &mut dyn FnMut(PathBuf, String, &fs::Metadata) -> bool,
+) -> bool {
     let (includes, excludes) = parse_glob_filters(&opts.include_globs, &opts.exclude_globs);
     let case_insensitive_glob = cfg!(windows);
-    let open_keys: Vec<(String, &str)> = open_buffers
-        .iter()
-        .map(|(p, text)| (canonical_key(p), text.as_str()))
-        .collect();
-
     let mut stack = vec![opts.root.clone()];
+    let mut stopped = false;
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
-            summary.cancelled = true;
-            break;
+            return true;
         }
-        if summary.truncated {
+        if stopped {
             break;
         }
         let Ok(read_dir) = fs::read_dir(&dir) else {
@@ -292,16 +287,13 @@ pub fn search_directory_cancellable(
         let mut subdirs = Vec::new();
         for path in entries {
             if cancel.load(Ordering::Relaxed) {
-                summary.cancelled = true;
-                break;
-            }
-            if summary.truncated {
-                break;
+                return true;
             }
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
             if meta.file_type().is_symlink() {
+                *skipped_symlinks += 1;
                 continue;
             }
             let name = path
@@ -324,12 +316,9 @@ pub fn search_directory_cancellable(
                 {
                     continue;
                 }
-                let dir_probe = {
-                    let mut s = String::with_capacity(rel.len() + 2);
-                    s.push_str(&rel);
-                    s.push_str("/x");
-                    s
-                };
+                let mut dir_probe = String::with_capacity(rel.len() + 2);
+                dir_probe.push_str(&rel);
+                dir_probe.push_str("/x");
                 if excludes.iter().any(|g| {
                     glob_match(g, &rel, case_insensitive_glob)
                         || glob_match(g, &dir_probe, case_insensitive_glob)
@@ -357,6 +346,43 @@ pub fn search_directory_cancellable(
                 continue;
             }
 
+            if !on_file(path, rel, &meta) {
+                stopped = true;
+                break;
+            }
+        }
+        for sd in subdirs.into_iter().rev() {
+            stack.push(sd);
+        }
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
+/// Cancellable variant of [`search_directory`] for off-UI-thread background workers.
+/// Checks `cancel` at directory, file, and per-match boundaries so large trees stop promptly.
+pub fn search_directory_cancellable(
+    opts: &FindInFilesOptions,
+    open_buffers: &[(PathBuf, String)],
+    cancel: &AtomicBool,
+) -> FindInFilesSummary {
+    let mut summary = FindInFilesSummary::default();
+    if cancel.load(Ordering::Relaxed) {
+        summary.cancelled = true;
+        return summary;
+    }
+    if opts.query.is_empty() || !opts.root.exists() {
+        return summary;
+    }
+    let open_keys: Vec<(String, &str)> = open_buffers
+        .iter()
+        .map(|(p, text)| (canonical_key(p), text.as_str()))
+        .collect();
+    let mut skipped_symlinks = 0usize;
+    let cancelled = walk_filtered_files(
+        opts,
+        cancel,
+        &mut skipped_symlinks,
+        &mut |path, rel, meta| {
             let key = canonical_key(&path);
             let open_text = open_keys.iter().find(|(k, _)| *k == key).map(|(_, t)| *t);
 
@@ -364,16 +390,16 @@ pub fn search_directory_cancellable(
             let content = if let Some(t) = open_text {
                 t
             } else {
-                if meta.len() as usize > opts.max_file_bytes {
+                if meta.len() > opts.max_file_bytes as u64 {
                     summary.files_skipped_large += 1;
-                    continue;
+                    return true;
                 }
                 let Ok(bytes) = fs::read(&path) else {
-                    continue;
+                    return true;
                 };
                 if is_likely_binary(&bytes) {
                     summary.files_skipped_binary += 1;
-                    continue;
+                    return true;
                 }
                 owned_text = decode_bytes(&bytes).text;
                 owned_text.as_str()
@@ -381,13 +407,11 @@ pub fn search_directory_cancellable(
 
             summary.files_searched += 1;
             collect_file_matches(&path, &rel, content, opts, cancel, &mut summary);
-        }
-        if summary.cancelled {
-            break;
-        }
-        for sd in subdirs.into_iter().rev() {
-            stack.push(sd);
-        }
+            !summary.truncated && !summary.cancelled
+        },
+    );
+    if cancelled {
+        summary.cancelled = true;
     }
     summary
 }

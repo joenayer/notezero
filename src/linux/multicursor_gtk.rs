@@ -312,12 +312,7 @@ pub(crate) unsafe fn handle_key_press(
     if ctrl
         || matches!(
             keyval,
-            GDK_KEY_RETURN
-                | GDK_KEY_KP_ENTER
-                | GDK_KEY_UP
-                | GDK_KEY_DOWN
-                | GDK_KEY_HOME
-                | GDK_KEY_END
+            GDK_KEY_UP | GDK_KEY_DOWN | GDK_KEY_HOME | GDK_KEY_END
         )
     {
         app.tabs[idx].multi_cursor.clear();
@@ -326,6 +321,16 @@ pub(crate) unsafe fn handle_key_press(
     }
     if !ctrl && !alt {
         match keyval {
+            GDK_KEY_RETURN | GDK_KEY_KP_ENTER => {
+                if !app.tabs[idx].read_only {
+                    let src = app.tabs[idx].full_text.clone();
+                    let updated = app.tabs[idx]
+                        .multi_cursor
+                        .apply_replace_or_insert(&src, "\n");
+                    apply_mc_text(app, idx, updated, None);
+                }
+                return true;
+            }
             GDK_KEY_BACKSPACE => {
                 if !app.tabs[idx].read_only {
                     let src = app.tabs[idx].full_text.clone();

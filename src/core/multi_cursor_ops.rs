@@ -138,8 +138,19 @@ pub(crate) fn replace_caret_spans(
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let inserted_chars = replacement.chars().count();
+    let norm_rep = if replacement.contains('\r') {
+        std::borrow::Cow::Owned(replacement.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(replacement)
+    };
+    let rep_newlines = norm_rep.bytes().filter(|&b| b == b'\n').count();
+    let inserted_chars = norm_rep.chars().count();
+    let last_line_chars = norm_rep
+        .rsplit('\n')
+        .next()
+        .map_or(0, |tail| tail.chars().count());
     let mut carets = vec![Caret::default(); clean.len()];
+    let mut edited = vec![false; clean.len()];
     for idx in (0..clean.len()).rev() {
         let sp = clean[idx];
         if let Some(line_str) = lines.get_mut(sp.line) {
@@ -148,27 +159,44 @@ pub(crate) fn replace_caret_spans(
             let e = sp.end_col.min(len_chars).max(s);
             let sb = char_to_byte(line_str, s);
             let eb = char_to_byte(line_str, e);
-            line_str.replace_range(sb..eb, replacement);
+            line_str.replace_range(sb..eb, &norm_rep);
+            edited[idx] = true;
             let removed = e - s;
-            carets[idx] = Caret {
-                line: sp.line,
-                col: s.saturating_add(inserted_chars),
-            };
-            for later in &mut carets[(idx + 1)..] {
-                if later.line == sp.line {
-                    later.col = later
-                        .col
-                        .saturating_add(inserted_chars)
-                        .saturating_sub(removed);
-                } else {
-                    break;
+            if rep_newlines == 0 {
+                carets[idx] = Caret {
+                    line: sp.line,
+                    col: s.saturating_add(inserted_chars),
+                };
+                for later in &mut carets[(idx + 1)..] {
+                    if later.line == sp.line {
+                        later.col = later
+                            .col
+                            .saturating_add(inserted_chars)
+                            .saturating_sub(removed);
+                    } else {
+                        break;
+                    }
                 }
+            } else {
+                carets[idx] = Caret {
+                    line: sp.line,
+                    col: last_line_chars,
+                };
             }
         } else {
             carets[idx] = Caret {
                 line: sp.line,
                 col: sp.start_col,
             };
+        }
+    }
+    if rep_newlines > 0 {
+        let mut line_delta = 0usize;
+        for idx in 0..carets.len() {
+            if edited[idx] {
+                line_delta = line_delta.saturating_add(rep_newlines);
+            }
+            carets[idx].line = carets[idx].line.saturating_add(line_delta);
         }
     }
     carets.dedup();
@@ -180,6 +208,11 @@ pub(crate) fn replace_column_rect(text: &str, rect: ColumnRect, replacement: &st
         .into_iter()
         .map(str::to_owned)
         .collect();
+    let norm_rep = if replacement.contains('\r') {
+        std::borrow::Cow::Owned(replacement.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(replacement)
+    };
     for line_idx in rect.top_line..=rect.bottom_line {
         if let Some(line_str) = lines.get_mut(line_idx) {
             let len_chars = line_str.chars().count();
@@ -187,7 +220,7 @@ pub(crate) fn replace_column_rect(text: &str, rect: ColumnRect, replacement: &st
             let r_col = rect.right_col.min(len_chars).max(l_col);
             let sb = char_to_byte(line_str, l_col);
             let eb = char_to_byte(line_str, r_col);
-            line_str.replace_range(sb..eb, replacement);
+            line_str.replace_range(sb..eb, &norm_rep);
         }
     }
     lines.join("\n")
@@ -201,28 +234,56 @@ pub(crate) fn apply_insert_carets(text: &str, carets: &mut Vec<Caret>, insert: &
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let insert_chars = insert.chars().count();
+    let norm_ins = if insert.contains('\r') {
+        std::borrow::Cow::Owned(insert.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(insert)
+    };
+    let ins_newlines = norm_ins.bytes().filter(|&b| b == b'\n').count();
+    let insert_chars = norm_ins.chars().count();
+    let last_line_chars = norm_ins
+        .rsplit('\n')
+        .next()
+        .map_or(0, |tail| tail.chars().count());
     crate::core::compact_sort_by(carets, |a, b| a.cmp(b));
     carets.dedup();
     let mut updated = carets.clone();
+    let mut edited = vec![false; updated.len()];
     for idx in (0..updated.len()).rev() {
         let c = updated[idx];
         if let Some(line_str) = lines.get_mut(c.line) {
             let char_len = line_str.chars().count();
             let col = c.col.min(char_len);
             let byte_idx = char_to_byte(line_str, col);
-            line_str.insert_str(byte_idx, insert);
-            updated[idx] = Caret {
-                line: c.line,
-                col: col.saturating_add(insert_chars),
-            };
-            for later in &mut updated[(idx + 1)..] {
-                if later.line == c.line {
-                    later.col = later.col.saturating_add(insert_chars);
-                } else {
-                    break;
+            line_str.insert_str(byte_idx, &norm_ins);
+            edited[idx] = true;
+            if ins_newlines == 0 {
+                updated[idx] = Caret {
+                    line: c.line,
+                    col: col.saturating_add(insert_chars),
+                };
+                for later in &mut updated[(idx + 1)..] {
+                    if later.line == c.line {
+                        later.col = later.col.saturating_add(insert_chars);
+                    } else {
+                        break;
+                    }
                 }
+            } else {
+                updated[idx] = Caret {
+                    line: c.line,
+                    col: last_line_chars,
+                };
             }
+        }
+    }
+    if ins_newlines > 0 {
+        let mut line_delta = 0usize;
+        for idx in 0..updated.len() {
+            if edited[idx] {
+                line_delta = line_delta.saturating_add(ins_newlines);
+            }
+            updated[idx].line = updated[idx].line.saturating_add(line_delta);
         }
     }
     *carets = updated;

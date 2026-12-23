@@ -764,6 +764,7 @@ def main() -> int:
     check_v084_cli_atomic_export_guard(errors)
     check_v084_interactive_fold_edit_guard(errors)
     check_v084_multicursor_and_linux_fold_gutter_guard(errors)
+    check_v084_replace_in_files_and_p2_cleanups_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -773,7 +774,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (72/72): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (73/73): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2052,6 +2053,41 @@ def check_v084_multicursor_and_linux_fold_gutter_guard(errors: list[str]) -> Non
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 72: {rel} must contain {token!r}")
+
+
+def check_v084_replace_in_files_and_p2_cleanups_guard(errors: list[str]) -> None:
+    """Rule 73: Lock Replace in Files (Core/Win32/GTK), Issue #131 multi-line carets, and Makefile build-win."""
+    required_tokens = [
+        ("src/core/find_in_files.rs", "pub fn canonical_key("),
+        ("src/core/find_in_files.rs", "pub(crate) fn walk_filtered_files("),
+        ("src/core/replace_in_files.rs", "pub fn replace_in_directory("),
+        ("src/core/replace_in_files.rs", "walk_filtered_files("),
+        ("src/core/replace_in_files.rs", "atomic_write_export_file("),
+        ("src/core/replace_in_files.rs", "skip_dirty_open_paths"),
+        ("src/core/replace_in_files.rs", "decoded.lossy_ansi"),
+        ("src/core/find_in_files.rs", "is_symlink()"),
+        ("src/win32/find_in_files_worker.rs", "WM_APP_RIF_DONE"),
+        ("src/win32/find_in_files_worker.rs", "pub(crate) fn spawn_rif_worker("),
+        ("src/win32/find_in_files_worker.rs", "pub(crate) unsafe fn confirm_rif_preview("),
+        ("src/win32/find_in_files_worker.rs", "pub(crate) fn reload_clean_tabs_after_replace("),
+        ("src/win32/find_in_files_dialog.rs", "IDC_FIF_REPLACE_BTN"),
+        ("src/win32/find_in_files_dialog.rs", "IsDialogMessageW("),
+        ("src/win32/find_in_files_dialog.rs", "app.parity.modal_open = true;"),
+        ("src/linux/replace_in_files_gtk.rs", "pub(crate) unsafe extern \"C\" fn on_replace_in_files("),
+        ("src/linux/replace_in_files_gtk.rs", "armed_replace_sig"),
+        ("src/linux/multicursor_gtk.rs", "GDK_KEY_RETURN"),
+        ("Makefile", "cargo build-win64-release"),
+        (".github/PULL_REQUEST_TEMPLATE.md", "cargo build-win64-release"),
+        ("tests/replace_in_files_tests.rs", "replace_in_directory_dry_run_then_writes_and_preserves_crlf_and_bom"),
+        ("tests/replace_in_files_tests.rs", "replace_in_directory_preserves_utf16_and_refuses_lossy_ansi"),
+        ("tests/replace_in_files_tests.rs", "replace_in_directory_rejects_invalid_regex_and_honors_output_cap"),
+        ("tests/multi_cursor_spans_tests.rs", "replace_caret_spans_tracks_multiline_replacement_lines_and_cols"),
+        ("tests/multi_cursor_spans_tests.rs", "issue_131_multiline_caret_replacements_and_enter_insert"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 73: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
