@@ -6,6 +6,7 @@
 //! regions) with fast prefix/suffix trimming and a bounded fallback window.
 
 use crate::core::reader::{DiffLineKind, DocBlock, DocFormat, Document};
+use std::fmt::Write as _;
 
 /// Maximum line count per side before switching to the bounded-window fallback.
 pub const LARGE_FILE_LINE_LIMIT: usize = 10_000;
@@ -245,9 +246,10 @@ fn build_bounded_fallback_diff(
 
     let mut out = String::with_capacity(1024);
     out.push_str("--- Local (Unsaved)\n+++ On Disk\n");
-    out.push_str(&format!(
-        "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
-    ));
+    let _ = writeln!(
+        out,
+        "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+    );
     for line in ctx_before {
         out.push(' ');
         out.push_str(line);
@@ -259,10 +261,11 @@ fn build_bounded_fallback_diff(
         out.push('\n');
     }
     if removed > shown_local {
-        out.push_str(&format!(
-            "-... ({} more removed lines omitted)\n",
+        let _ = writeln!(
+            out,
+            "-... ({} more removed lines omitted)",
             removed - shown_local
-        ));
+        );
     }
     for line in &mid_disk[..shown_disk] {
         out.push('+');
@@ -270,10 +273,11 @@ fn build_bounded_fallback_diff(
         out.push('\n');
     }
     if added > shown_disk {
-        out.push_str(&format!(
-            "+... ({} more added lines omitted)\n",
+        let _ = writeln!(
+            out,
+            "+... ({} more added lines omitted)",
             added - shown_disk
-        ));
+        );
     }
     for line in ctx_after {
         out.push(' ');
@@ -357,9 +361,10 @@ fn format_unified_hunks(ops: &[EditOp<'_>], context_lines: usize) -> String {
         } else {
             new_pos[start]
         };
-        out.push_str(&format!(
-            "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
-        ));
+        let _ = writeln!(
+            out,
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+        );
         for op in &ops[start..end] {
             match op {
                 EditOp::Equal(line) => {

@@ -4,8 +4,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Graphics::Gdi::{
-    SetBrushOrgEx, SetStretchBltMode, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HALFTONE, SRCCOPY,
+    CreatePen, DeleteObject, LineTo, MoveToEx, SelectObject, SetBrushOrgEx, SetStretchBltMode,
+    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, PS_DASH,
+    PS_SOLID, SRCCOPY,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
@@ -16,7 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::md_live::is_markdown_path;
-use notezero::core::reader::DocFormat;
+use notezero::core::mermaid_svg::{arrow_head_points, parse_mermaid_alert_scene};
+use notezero::core::reader::{DocBlock, DocFormat};
 use notezero::core::reader_image::{
     dib_to_rgba, fit_image_box, load_local_image, resolve_local_image_path, save_pasted_png,
     DecodedImage, MAX_DIB_BYTES,
@@ -169,9 +171,8 @@ pub(crate) fn render_standalone_image(
             bmp.bgra.as_ptr(),
         )
     };
-
     let pad = scale_dp(4, dpi);
-    if !ctx.dry_run {
+    if !ctx.dry_run && !bgra_ptr.is_null() {
         let sy = y - ctx.scroll_y;
         if sy + draw_h + pad * 2 >= 0 && sy <= ctx.view_h {
             ctx.draw_round_card(
@@ -232,6 +233,161 @@ pub(crate) fn render_standalone_image(
         next_y += cap_h + scale_dp(4, dpi);
     }
     Some(next_y + scale_dp(8, dpi))
+}
+
+#[inline(always)]
+unsafe fn gdi_seg(dc: windows_sys::Win32::Graphics::Gdi::HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
+    MoveToEx(dc, x1, y1, std::ptr::null_mut());
+    LineTo(dc, x2, y2);
+}
+
+struct SceneScale {
+    l: i32,
+    t: i32,
+    w: i32,
+    h: i32,
+    dw: i32,
+    dh: i32,
+}
+
+impl SceneScale {
+    #[inline(always)]
+    fn pt(&self, vx: i32, vy: i32) -> (i32, i32) {
+        (
+            self.l + (vx * self.w) / self.dw,
+            self.t + (vy * self.h) / self.dh,
+        )
+    }
+}
+
+#[inline(never)]
+fn draw_mermaid_text(
+    ctx: &PaintCtx<'_>,
+    x: i32,
+    y: i32,
+    text: &str,
+    max_px: i32,
+    center: bool,
+    color: u32,
+) {
+    let fit = ctx.clip_with_ellipsis(text, ctx.fonts.small, max_px.max(1));
+    let dx = if center {
+        let (lw, _) = ctx.measure(&fit, ctx.fonts.small);
+        x - lw / 2
+    } else {
+        x
+    };
+    ctx.draw_text_at(dx, y, &fit, ctx.fonts.small, color);
+}
+
+/// Renders a Mermaid diagram `DocBlock::Alert` natively with ClearType GDI vectors & text
+/// in Win32 Reader View. Skips painting during `ctx.dry_run` layout measurement.
+#[inline(never)]
+pub(crate) fn try_render_mermaid_block(
+    ctx: &mut PaintCtx<'_>,
+    blocks: &[DocBlock],
+    left: i32,
+    y: i32,
+    max_w: i32,
+) -> Option<i32> {
+    let scene = parse_mermaid_alert_scene(blocks)?;
+    let dpi = ctx.dpi;
+    let pad6 = scale_dp(6, dpi);
+    let raw_w = scale_dp(scene.width as i32, dpi).max(1);
+    let raw_h = scale_dp(scene.height as i32, dpi).max(1);
+    let sw = raw_w.min(max_w.max(1));
+    let sh = (raw_h.saturating_mul(sw) / raw_w).max(1);
+    let sc = SceneScale {
+        l: left,
+        t: y,
+        w: sw,
+        h: sh,
+        dw: (scene.width as i32).max(1),
+        dh: (scene.height as i32).max(1),
+    };
+
+    if !ctx.dry_run && y - ctx.scroll_y + sh >= 0 && y - ctx.scroll_y <= ctx.view_h {
+        ctx.draw_round_card(
+            left,
+            y,
+            left + sw,
+            y + sh,
+            ctx.palette.code_bg,
+            ctx.palette.border,
+        );
+        draw_mermaid_text(
+            ctx,
+            left + pad6 * 2,
+            y + pad6,
+            &scene.title,
+            sw - pad6 * 4,
+            false,
+            ctx.palette.text_muted,
+        );
+        unsafe {
+            let dash_pen = CreatePen(PS_DASH, 1, ctx.palette.border);
+            let solid_pen = CreatePen(PS_SOLID, 1, ctx.palette.accent);
+            let old = SelectObject(ctx.dc, solid_pen);
+            for ar in &scene.arrows {
+                SelectObject(ctx.dc, if ar.dashed { dash_pen } else { solid_pen });
+                let (x1, y1) = sc.pt(ar.x1, ar.y1);
+                let (x2, y2) = sc.pt(ar.x2, ar.y2);
+                gdi_seg(ctx.dc, x1, y1 - ctx.scroll_y, x2, y2 - ctx.scroll_y);
+                if !ar.dashed {
+                    let [_, p1, p2] = arrow_head_points(ar.x1, ar.y1, ar.x2, ar.y2);
+                    for p in [p1, p2] {
+                        let (px, py) = sc.pt(p.0, p.1);
+                        gdi_seg(ctx.dc, x2, y2 - ctx.scroll_y, px, py - ctx.scroll_y);
+                    }
+                    if let Some(lbl) = &ar.label {
+                        let lo = left + pad6;
+                        let hi = (left + sw - pad6).max(lo);
+                        let mx = ((x1 + x2) / 2).clamp(lo, hi);
+                        draw_mermaid_text(
+                            ctx,
+                            mx,
+                            (y1 + y2) / 2 - pad6 * 2,
+                            lbl,
+                            (x2 - x1).abs().max(sw / 3).min((sw - pad6 * 2).max(1)),
+                            true,
+                            ctx.palette.text_muted,
+                        );
+                    }
+                }
+            }
+            SelectObject(ctx.dc, old);
+            DeleteObject(dash_pen);
+            DeleteObject(solid_pen);
+        }
+        for bx in &scene.boxes {
+            let (fill, stroke, tfg) = if bx.accent {
+                (
+                    ctx.palette.accent,
+                    ctx.palette.accent,
+                    ctx.palette.accent_fg,
+                )
+            } else {
+                (
+                    ctx.palette.pane_bg,
+                    ctx.palette.border,
+                    ctx.palette.text_primary,
+                )
+            };
+            let (x1, y1) = sc.pt(bx.x, bx.y);
+            let (x2, y2) = sc.pt(bx.x + bx.w, bx.y + bx.h);
+            ctx.draw_round_card(x1, y1, x2, y2, fill, stroke);
+            draw_mermaid_text(
+                ctx,
+                x1 + pad6,
+                y1 + pad6,
+                &bx.label,
+                x2 - x1 - pad6 * 2,
+                false,
+                tfg,
+            );
+        }
+    }
+    Some(y + sh + pad6 * 2)
 }
 
 /// If the active tab is a writable Markdown file and the Win32 clipboard holds a `CF_DIB`

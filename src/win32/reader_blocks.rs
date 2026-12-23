@@ -305,6 +305,12 @@ impl<'a> PaintCtx<'a> {
                     blocks: inner,
                     ..
                 } => {
+                    if let Some(ny) = crate::win32::reader_image::try_render_mermaid_block(
+                        self, inner, left, y, max_w,
+                    ) {
+                        y = ny;
+                        continue;
+                    }
                     let accent = match kind {
                         AlertKind::Note => self.palette.alert_note,
                         AlertKind::Tip => self.palette.alert_tip,

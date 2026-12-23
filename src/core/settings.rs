@@ -2,6 +2,7 @@
 //! ThemeMode (System/Light/Dark/Paper), AccentMode (System/Preset), and ReaderMode (Reader/Split/Source).
 
 use crate::core::encoding::{Encoding, LineEnding};
+use std::fmt::Write as _;
 
 const MAX_RECENT_FILES: usize = 10;
 
@@ -235,55 +236,60 @@ impl Settings {
     /// Serializes `Settings` into a clean INI string.
     pub fn to_ini(&self) -> String {
         let mut out = String::with_capacity(512);
-        out.push_str("[general]\n");
-        out.push_str(&format!(
-            "font_name={}\n",
-            self.font_name.replace(['\r', '\n'], "")
-        ));
-        out.push_str(&format!("font_size={}\n", self.font_size.clamp(8, 72)));
-        out.push_str(&format!(
-            "zoom_percent={}\n",
-            self.zoom_percent.clamp(25, 500)
-        ));
-        out.push_str(&format!("word_wrap={}\n", self.word_wrap));
-        out.push_str(&format!("status_bar={}\n", self.status_bar));
-        out.push_str(&format!("show_line_numbers={}\n", self.show_line_numbers));
-        out.push_str(&format!("show_outline={}\n", self.show_outline));
-        out.push_str(&format!("auto_save={}\n", self.auto_save));
-        out.push_str(&format!(
-            "auto_save_delay_ms={}\n",
-            self.auto_save_delay_ms.clamp(250, 60_000)
-        ));
-        out.push_str(&format!("sync_scroll={}\n", self.sync_scroll));
-        out.push_str(&format!(
-            "zero_prompt_session={}\n",
-            self.zero_prompt_session
-        ));
-        out.push_str(&format!("spellcheck_enabled={}\n", self.spellcheck_enabled));
-        out.push_str(&format!("mask_secrets={}\n", self.mask_secrets));
-        out.push_str(&format!(
-            "scratchpad_recovery_ms={}\n",
-            self.scratchpad_recovery_ms.clamp(100, 30_000)
-        ));
-        out.push_str(&format!("theme={}\n", self.theme.to_config()));
-        out.push_str(&format!("accent_mode={}\n", self.accent_mode.to_config()));
-        out.push_str(&format!("reader_mode={}\n", self.reader_mode.to_config()));
-        out.push_str(&format!(
-            "default_encoding={}\n",
-            self.default_encoding.to_config()
-        ));
-        out.push_str(&format!(
-            "default_line_ending={}\n",
-            self.default_line_ending.to_config()
-        ));
-        out.push_str(&format!("window_x={}\n", self.window_x.clamp(-3200, 7680)));
-        out.push_str(&format!("window_y={}\n", self.window_y.clamp(-3200, 4320)));
-        out.push_str(&format!("window_w={}\n", self.window_w.clamp(320, 7680)));
-        out.push_str(&format!("window_h={}\n", self.window_h.clamp(240, 4320)));
-        out.push_str("\n[recent]\n");
+        let _ = write!(
+            out,
+            "[general]\n\
+font_name={}\n\
+font_size={}\n\
+zoom_percent={}\n\
+word_wrap={}\n\
+status_bar={}\n\
+show_line_numbers={}\n\
+show_outline={}\n\
+auto_save={}\n\
+auto_save_delay_ms={}\n\
+sync_scroll={}\n\
+zero_prompt_session={}\n\
+spellcheck_enabled={}\n\
+mask_secrets={}\n\
+scratchpad_recovery_ms={}\n\
+theme={}\n\
+accent_mode={}\n\
+reader_mode={}\n\
+default_encoding={}\n\
+default_line_ending={}\n\
+window_x={}\n\
+window_y={}\n\
+window_w={}\n\
+window_h={}\n\
+\n[recent]\n",
+            self.font_name.replace(['\r', '\n'], ""),
+            self.font_size.clamp(8, 72),
+            self.zoom_percent.clamp(25, 500),
+            self.word_wrap,
+            self.status_bar,
+            self.show_line_numbers,
+            self.show_outline,
+            self.auto_save,
+            self.auto_save_delay_ms.clamp(250, 60_000),
+            self.sync_scroll,
+            self.zero_prompt_session,
+            self.spellcheck_enabled,
+            self.mask_secrets,
+            self.scratchpad_recovery_ms.clamp(100, 30_000),
+            self.theme.to_config(),
+            self.accent_mode.to_config(),
+            self.reader_mode.to_config(),
+            self.default_encoding.to_config(),
+            self.default_line_ending.to_config(),
+            self.window_x.clamp(-3200, 7680),
+            self.window_y.clamp(-3200, 4320),
+            self.window_w.clamp(320, 7680),
+            self.window_h.clamp(240, 4320),
+        );
         for (idx, path) in self.recent_files.iter().take(MAX_RECENT_FILES).enumerate() {
             let clean = path.replace(['\r', '\n'], "");
-            out.push_str(&format!("file{idx}={clean}\n"));
+            let _ = writeln!(out, "file{idx}={clean}");
         }
         out
     }

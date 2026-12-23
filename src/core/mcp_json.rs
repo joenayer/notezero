@@ -1,6 +1,7 @@
 //! Zero-dependency, 100% safe Rust JSON parser and serializer for NoteZero's MCP server.
 //! Avoids float formatting (`core::fmt::float`) to keep the Win64 binary strictly under 1 MiB.
 
+use std::fmt::Write as _;
 use std::ops::Index;
 
 const MAX_JSON_DEPTH: usize = 64;
@@ -122,7 +123,7 @@ pub fn write_escaped_str(s: &str, out: &mut String) {
             '\u{0C}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => {
                 let code = c as u32;
-                out.push_str(&format!("\\u{code:04x}"));
+                let _ = write!(out, "\\u{code:04x}");
             }
             c => out.push(c),
         }

@@ -25,6 +25,8 @@ pub(crate) mod mcp_schema;
 pub mod mcp_server;
 pub mod md_live;
 pub mod md_table_edit;
+pub mod mermaid_raster;
+pub mod mermaid_svg;
 pub mod multi_cursor;
 pub mod onenote;
 pub(crate) mod onenote_store;
