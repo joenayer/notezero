@@ -189,7 +189,7 @@ pub(crate) fn session_file_path() -> Option<PathBuf> {
 
 /// Atomically writes `bytes` to `path` via an exclusively created (`O_CREAT|O_EXCL`)
 /// sibling temp file, `sync_all`, and `rename`, cleaning up on error.
-fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let existing_perms = notezero::core::mcp_jail::ensure_writable_target(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let pid = std::process::id();
@@ -197,7 +197,7 @@ fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     for attempt in 0u32..32 {
-        let tmp = parent.join(format!("session.nzs1.tmp.{pid}.{nanos}.{attempt}"));
+        let tmp = parent.join(format!(".notezero.tmp.{pid}.{nanos}.{attempt}"));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

@@ -258,6 +258,20 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             redo_active_tab(app);
             1
         }
+        Some('e') if alt && !shift => {
+            crate::linux::export_ui::export_active_tab(
+                app,
+                crate::linux::export_ui::ExportKind::Pdf,
+            );
+            1
+        }
+        Some('e') if !alt && !shift => {
+            crate::linux::export_ui::export_active_tab(
+                app,
+                crate::linux::export_ui::ExportKind::Html,
+            );
+            1
+        }
         Some('s') => {
             app.save_active(shift);
             1

@@ -186,6 +186,14 @@ pub struct GtkLib {
     ) -> GtkWidget,
     pub gtk_dialog_run: unsafe extern "C" fn(GtkWidget) -> c_int,
     pub gtk_file_chooser_get_filename: unsafe extern "C" fn(GtkWidget) -> *mut c_char,
+    pub gtk_file_chooser_set_current_name: unsafe extern "C" fn(GtkWidget, *const c_char),
+    pub gtk_file_chooser_set_current_folder:
+        unsafe extern "C" fn(GtkWidget, *const c_char) -> c_int,
+    pub gtk_file_chooser_set_do_overwrite_confirmation: unsafe extern "C" fn(GtkWidget, c_int),
+    pub gtk_file_filter_new: unsafe extern "C" fn() -> GPointer,
+    pub gtk_file_filter_set_name: unsafe extern "C" fn(GPointer, *const c_char),
+    pub gtk_file_filter_add_pattern: unsafe extern "C" fn(GPointer, *const c_char),
+    pub gtk_file_chooser_add_filter: unsafe extern "C" fn(GtkWidget, GPointer),
     pub gtk_css_provider_new: unsafe extern "C" fn() -> GPointer,
     pub gtk_css_provider_load_from_data:
         unsafe extern "C" fn(GPointer, *const c_char, isize, *mut GPointer) -> c_int,
@@ -457,6 +465,29 @@ impl GtkLib {
                 gtk_dialog_run: load_sym(handle, b"gtk_dialog_run\0").ok_or("gtk_dialog_run")?,
                 gtk_file_chooser_get_filename: load_sym(handle, b"gtk_file_chooser_get_filename\0")
                     .ok_or("gtk_file_chooser_get_filename")?,
+                gtk_file_chooser_set_current_name: load_sym(
+                    handle,
+                    b"gtk_file_chooser_set_current_name\0",
+                )
+                .ok_or("gtk_file_chooser_set_current_name")?,
+                gtk_file_chooser_set_current_folder: load_sym(
+                    handle,
+                    b"gtk_file_chooser_set_current_folder\0",
+                )
+                .ok_or("gtk_file_chooser_set_current_folder")?,
+                gtk_file_chooser_set_do_overwrite_confirmation: load_sym(
+                    handle,
+                    b"gtk_file_chooser_set_do_overwrite_confirmation\0",
+                )
+                .ok_or("gtk_file_chooser_set_do_overwrite_confirmation")?,
+                gtk_file_filter_new: load_sym(handle, b"gtk_file_filter_new\0")
+                    .ok_or("gtk_file_filter_new")?,
+                gtk_file_filter_set_name: load_sym(handle, b"gtk_file_filter_set_name\0")
+                    .ok_or("gtk_file_filter_set_name")?,
+                gtk_file_filter_add_pattern: load_sym(handle, b"gtk_file_filter_add_pattern\0")
+                    .ok_or("gtk_file_filter_add_pattern")?,
+                gtk_file_chooser_add_filter: load_sym(handle, b"gtk_file_chooser_add_filter\0")
+                    .ok_or("gtk_file_chooser_add_filter")?,
                 gtk_css_provider_new: load_sym(handle, b"gtk_css_provider_new\0")
                     .ok_or("gtk_css_provider_new")?,
                 gtk_css_provider_load_from_data: load_sym(
