@@ -223,6 +223,7 @@ impl AppState {
 
         if let Some(sb_r) = self.status_bar_rect() {
             let tab = self.tab();
+            let mc_summary = self.parity.multi_cursor.status_summary();
             let notice = if let Some(ref lbl) = loading_label {
                 Some((lbl.as_str(), StatusNoticeKind::Loading))
             } else if let Some(ref n) = self.status_notice {
@@ -232,6 +233,8 @@ impl AppState {
                     StatusNoticeKind::Info
                 };
                 Some((n.text.as_str(), kind))
+            } else if let Some(ref mc) = mc_summary {
+                Some((mc.as_str(), StatusNoticeKind::Info))
             } else {
                 self.selection_hint
                     .as_deref()

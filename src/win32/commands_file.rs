@@ -133,6 +133,8 @@ impl AppState {
             self.tabs.push(new_tab);
             self.active = self.tabs.len() - 1;
         }
+        self.parity.multi_cursor.clear();
+        crate::win32::multicursor_ui::sync_editor_mc_prop(self);
         self.settings.reader_mode = target_mode;
         self.settings.add_recent(&path);
         self.parity.sync_guard.reset();
@@ -259,6 +261,8 @@ impl AppState {
                 self.active = self.tabs.len() - 1;
             }
         }
+        self.parity.multi_cursor.clear();
+        crate::win32::multicursor_ui::sync_editor_mc_prop(self);
         self.session_dirty = true;
         self.load_active_tab_into_editor();
         self.layout_children();

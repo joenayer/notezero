@@ -4,8 +4,10 @@ mod actions;
 mod export_ui;
 mod find_bar;
 mod find_in_files_dialog;
+mod fold_gutter_gtk;
 mod gtk_ffi;
 mod md_live_gtk;
+mod multicursor_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
@@ -13,7 +15,7 @@ mod session_io;
 mod single_instance;
 mod source_highlight;
 
-use std::ffi::{c_int, CStr};
+use std::ffi::c_int;
 use std::path::Path;
 
 use notezero::core::cli::GuiLaunchArgs;
@@ -24,9 +26,9 @@ use notezero::core::settings::{ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
 
 use gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE,
-    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL,
-    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
+    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
+    GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
+    GTK_WRAP_WORD,
 };
 use single_instance::{try_forward_to_existing, IpcServer};
 
@@ -43,12 +45,16 @@ struct LinuxTab {
     revealed_secrets: Vec<usize>,
     page_root: GtkWidget,
     paned: GtkWidget,
-    src_scroll: GtkWidget,
+    src_wrap: GtkWidget,
+    gutter_area: GtkWidget,
     rdr_scroll: GtkWidget,
     src_view: GtkWidget,
     rdr_view: GtkWidget,
     ast_cache: IncrementalReaderCache,
     pub(crate) undo: UndoStack,
+    pub(crate) fold: notezero::core::code_fold::FoldState,
+    pub(crate) full_text: String,
+    pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
 }
 
 struct LinuxApp {
@@ -77,6 +83,7 @@ struct LinuxApp {
     pub(crate) pending_scroll: Option<(usize, usize, usize)>,
     pub(crate) status_notice: Option<String>,
     pub(crate) recovery: session_io::LinuxRecoveryState,
+    pub(crate) gutter_ffi: Option<fold_gutter_gtk::GutterFfi>,
 }
 
 impl LinuxApp {
@@ -133,15 +140,15 @@ impl LinuxApp {
         for tab in &self.tabs {
             match self.mode {
                 ReaderMode::Source => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_scroll, 1);
+                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 1);
                     (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 0);
                 }
                 ReaderMode::Reader => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_scroll, 0);
+                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 0);
                     (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 1);
                 }
                 ReaderMode::Split => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_scroll, 1);
+                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 1);
                     (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 1);
                     (self.gtk.gtk_paned_set_position)(tab.paned, 540);
                 }
@@ -181,7 +188,10 @@ impl LinuxApp {
         reader_interactive::configure_reader_view(&self.gtk, rdr_view);
         (self.gtk.gtk_container_add)(rdr_scroll, rdr_view);
 
-        (self.gtk.gtk_paned_pack1)(paned, src_scroll, 1, 0);
+        let self_ptr: GPointer = (self as *mut LinuxApp).cast();
+        let (src_wrap, gutter_area) =
+            fold_gutter_gtk::build_gutter_widget(self, src_scroll, self_ptr);
+        (self.gtk.gtk_paned_pack1)(paned, src_wrap, 1, 0);
         (self.gtk.gtk_paned_pack2)(paned, rdr_scroll, 1, 0);
 
         let tab_lbl = (self.gtk.gtk_label_new)(cstr(&title).as_ptr());
@@ -194,7 +204,6 @@ impl LinuxApp {
         source_highlight::apply_live_syntax(&self.gtk, src_buf, path.as_deref(), text, self.theme);
         self.suppress_change = false;
 
-        let self_ptr: GPointer = (self as *mut LinuxApp).cast();
         self.gtk.connect(
             src_buf,
             "changed",
@@ -219,12 +228,16 @@ impl LinuxApp {
             revealed_secrets: Vec::new(),
             page_root: paned,
             paned,
-            src_scroll,
+            src_wrap,
+            gutter_area,
             rdr_scroll,
             src_view,
             rdr_view,
             ast_cache: IncrementalReaderCache::new(),
             undo: reader_interactive::new_undo_stack(text),
+            fold: notezero::core::code_fold::FoldState::default(),
+            full_text: text.to_owned(),
+            multi_cursor: notezero::core::multi_cursor::MultiCursorState::default(),
         });
         self.last_find_char_offset = None;
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
@@ -300,38 +313,7 @@ impl LinuxApp {
     }
 
     unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
-        let t = cstr(title);
-        let cancel = cstr("Cancel");
-        let accept = cstr(if action == GTK_FILE_CHOOSER_ACTION_SAVE {
-            "Save"
-        } else {
-            "Open"
-        });
-        let dlg = (self.gtk.gtk_file_chooser_dialog_new)(
-            t.as_ptr(),
-            self.window,
-            action,
-            cancel.as_ptr(),
-            GTK_RESPONSE_CANCEL,
-            accept.as_ptr(),
-            GTK_RESPONSE_ACCEPT,
-            std::ptr::null(),
-        );
-        let resp = (self.gtk.gtk_dialog_run)(dlg);
-        let chosen = if resp == GTK_RESPONSE_ACCEPT {
-            let raw = (self.gtk.gtk_file_chooser_get_filename)(dlg);
-            if raw.is_null() {
-                None
-            } else {
-                let s = CStr::from_ptr(raw).to_string_lossy().into_owned();
-                (self.gtk.g_free)(raw.cast());
-                Some(s)
-            }
-        } else {
-            None
-        };
-        (self.gtk.gtk_widget_destroy)(dlg);
-        chosen
+        actions::choose_file(self, action, title)
     }
 }
 
@@ -352,18 +334,20 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         .position(|t| (app.gtk.gtk_text_view_get_buffer)(t.src_view) == buf)
         .or_else(|| app.active_index());
     if let Some(idx) = target_idx {
-        let text = app.gtk.read_buffer(buf);
-        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &text);
+        let visible = app.gtk.read_buffer(buf);
+        let full = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &visible);
+        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &full);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
         source_highlight::apply_live_syntax(
             &app.gtk,
             buf,
             app.tabs[idx].path.as_deref(),
-            &text,
+            &visible,
             app.theme,
         );
         app.status_notice = None;
         session_io::mark_session_dirty(app);
+        fold_gutter_gtk::queue_gutter_redraw(app, idx);
         if app.active_index() == Some(idx) {
             app.refresh_reader_and_status(idx);
         }
@@ -510,6 +494,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             pending_scroll: None,
             status_notice: None,
             recovery: session_io::LinuxRecoveryState::new(),
+            gutter_ffi: fold_gutter_gtk::GutterFfi::load(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 

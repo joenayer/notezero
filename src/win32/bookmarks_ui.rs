@@ -357,6 +357,22 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
             if y + line_h >= rect.top {
                 let is_bm = app.tab().bookmarks.contains(src_line0);
                 let is_cur = app.tab().cursor_line == cur_vis0 + 1;
+                let is_mc = app.parity.multi_cursor.is_multi()
+                    && app
+                        .parity
+                        .multi_cursor
+                        .carets()
+                        .binary_search_by_key(&src_line0, |c| c.line)
+                        .is_ok();
+                if is_mc {
+                    let bar = RECT {
+                        left: rect.left,
+                        top: y + 2,
+                        right: rect.left + scale_dp(3, app.dpi).max(2),
+                        bottom: y + line_h - 2,
+                    };
+                    fill_solid_rect(hdc, &bar, app.palette.accent);
+                }
                 if is_bm {
                     let cx = rect.left + pad_x + dot_d / 2;
                     let cy = y + line_h / 2;

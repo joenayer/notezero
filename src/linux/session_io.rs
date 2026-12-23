@@ -244,7 +244,7 @@ pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
         .iter()
         .map(|t| {
             let src_buf = (app.gtk.gtk_text_view_get_buffer)(t.src_view);
-            let text = app.gtk.read_buffer(src_buf);
+            let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t);
             let mark = (app.gtk.gtk_text_buffer_get_insert)(src_buf);
             let mut it = GtkTextIter::zeroed();
             (app.gtk.gtk_text_buffer_get_iter_at_mark)(src_buf, &mut it, mark);

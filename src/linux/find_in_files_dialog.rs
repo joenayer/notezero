@@ -283,8 +283,8 @@ unsafe fn start_search(state: &mut FindFilesState, state_ptr: GPointer) {
         .iter()
         .filter_map(|t| {
             let p = t.path.as_ref()?;
-            let buf = (app.gtk.gtk_text_view_get_buffer)(t.src_view);
-            Some((PathBuf::from(p), app.gtk.read_buffer(buf)))
+            let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t);
+            Some((PathBuf::from(p), text))
         })
         .collect();
 
@@ -393,9 +393,13 @@ unsafe fn jump_to_result(state: &FindFilesState, row_idx: usize) {
         }
     };
 
+    if !app.tabs[tab_idx].fold.collapsed_lines().is_empty() {
+        app.tabs[tab_idx].fold.unfold_all();
+        crate::linux::fold_gutter_gtk::reload_projected_buffer(app, tab_idx);
+    }
     let src_view = app.tabs[tab_idx].src_view;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[tab_idx]);
     let mut char_start = 0usize;
     let mut cur_line = 1usize;
     for ch in text.chars() {
