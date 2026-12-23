@@ -5,6 +5,7 @@ use crate::core::design_tokens::SemanticPalette;
 use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
 use crate::core::reader_html::align_css;
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
+use std::fmt::Write as _;
 
 fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
     match kind {
@@ -44,11 +45,12 @@ pub(crate) fn render_rich_blocks(
                 } else {
                     String::new()
                 };
-                out.push_str(&format!(
+                let _ = write!(
+                    out,
                     "<h{lvl} style=\"margin:16px 0 8px;line-height:1.3;{border_css}\">"
-                ));
+                );
                 render_rich_spans(spans, out, code_bg, border);
-                out.push_str(&format!("</h{lvl}>"));
+                let _ = write!(out, "</h{lvl}>");
             }
             DocBlock::Paragraph { spans, .. } => {
                 out.push_str("<p style=\"margin:0 0 10px;\">");
@@ -56,15 +58,15 @@ pub(crate) fn render_rich_blocks(
                 out.push_str("</p>");
             }
             DocBlock::CodeBlock { code, .. } => {
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<pre style=\"background:{code_bg};border:1px solid {border};border-radius:6px;padding:12px;font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;\"><code>{}</code></pre>",
                     escape_html(code)
-                ));
+                );
             }
             DocBlock::BlockQuote { blocks: inner, .. } => {
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<blockquote style=\"margin:10px 0;padding:4px 14px;border-left:4px solid {border};\">"
-                ));
+                );
                 render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
                 out.push_str("</blockquote>");
             }
@@ -74,10 +76,10 @@ pub(crate) fn render_rich_blocks(
                 ..
             } => {
                 let alert_hex = alert_color_hex(palette, *kind);
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<div style=\"margin:12px 0;padding:10px 14px;border-left:4px solid {alert_hex};background:{callout_bg};border-radius:6px;\"><div style=\"font-weight:700;color:{alert_hex};margin-bottom:4px;\">{}</div>",
                     kind.label()
-                ));
+                );
                 render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
                 out.push_str("</div>");
             }
@@ -95,10 +97,11 @@ pub(crate) fn render_rich_blocks(
                     if stack.last().is_none_or(|&(_, d)| d < item.depth) {
                         if item.ordered {
                             if item.index != 1 {
-                                out.push_str(&format!(
+                                let _ =
+                                    write!(out,
                                     "<ol start=\"{}\" style=\"margin:6px 0;padding-left:22px;\">",
                                     item.index
-                                ));
+                                );
                             } else {
                                 out.push_str("<ol style=\"margin:6px 0;padding-left:22px;\">");
                             }
@@ -131,9 +134,9 @@ pub(crate) fn render_rich_blocks(
                 );
                 for (i, cell) in headers.iter().enumerate() {
                     let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
-                    out.push_str(&format!(
+                    let _ = write!(out,
                         "<th style=\"border:1px solid {border};background:{card};padding:6px 10px;text-align:{align};font-weight:600;\">"
-                    ));
+                    );
                     render_rich_spans(cell, out, code_bg, border);
                     out.push_str("</th>");
                 }
@@ -142,9 +145,9 @@ pub(crate) fn render_rich_blocks(
                     out.push_str("<tr>");
                     for (i, cell) in row.iter().enumerate() {
                         let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
-                        out.push_str(&format!(
+                        let _ = write!(out,
                             "<td style=\"border:1px solid {border};padding:6px 10px;text-align:{align};\">"
-                        ));
+                        );
                         render_rich_spans(cell, out, code_bg, border);
                         out.push_str("</td>");
                     }
@@ -153,20 +156,21 @@ pub(crate) fn render_rich_blocks(
                 out.push_str("</tbody></table>");
             }
             DocBlock::ThematicBreak => {
-                out.push_str(&format!(
+                let _ = write!(
+                    out,
                     "<hr style=\"border:none;border-top:1px solid {border};margin:18px 0;\">"
-                ));
+                );
             }
             DocBlock::Frontmatter { entries } => {
                 out.push_str(
                     "<table style=\"border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;\"><tbody>",
                 );
                 for (k, v) in entries {
-                    out.push_str(&format!(
+                    let _ = write!(out,
                         "<tr><td style=\"border:1px solid {border};background:{card};padding:5px 10px;font-weight:600;\">{}</td><td style=\"border:1px solid {border};padding:5px 10px;\">{}</td></tr>",
                         escape_html(k),
                         escape_html(v)
-                    ));
+                    );
                 }
                 out.push_str("</tbody></table>");
             }
@@ -182,18 +186,18 @@ pub(crate) fn render_rich_blocks(
                         palette.pill_err_fg.to_css_hex(),
                     )
                 };
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<div style=\"display:inline-block;margin:6px 0 12px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;background:{pill_bg};color:{pill_fg};border:1px solid {border};\">{}: {}</div>",
                     escape_html(label),
                     escape_html(detail)
-                ));
+                );
             }
             DocBlock::LogLine { level, text, .. } => {
                 let color = log_level_color_hex(palette, level);
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;color:{color};\">{}</div>",
                     escape_html(text)
-                ));
+                );
             }
             DocBlock::DiffLine { kind, text, .. } => {
                 let extra = match kind {
@@ -218,10 +222,10 @@ pub(crate) fn render_rich_blocks(
                         format!("color:{};", palette.text_primary.to_css_hex())
                     }
                 };
-                out.push_str(&format!(
+                let _ = write!(out,
                     "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;{extra}\">{}</div>",
                     escape_html(text)
-                ));
+                );
             }
         }
     }
@@ -229,32 +233,47 @@ pub(crate) fn render_rich_blocks(
 
 fn render_rich_spans(spans: &[DocSpan], out: &mut String, code_bg: &str, border: &str) {
     for span in spans {
-        let mut content = if span.style.code {
-            format!(
-                "<code style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;background:{code_bg};border:1px solid {border};border-radius:4px;padding:1px 5px;\">{}</code>",
-                escape_html(&span.text)
-            )
-        } else {
-            escape_html(&span.text).replace('\n', "<br>")
-        };
-        if span.style.strike {
-            content = format!("<del>{content}</del>");
-        }
-        if span.style.italic {
-            content = format!("<em>{content}</em>");
+        let link = span
+            .style
+            .link
+            .as_deref()
+            .filter(|h| span.style.link_safe && is_safe_link(h));
+        if let Some(href) = link {
+            let _ = write!(
+                out,
+                "<a href=\"{}\" rel=\"noopener noreferrer\">",
+                escape_html_attr(href)
+            );
         }
         if span.style.bold {
-            content = format!("<strong>{content}</strong>");
+            out.push_str("<strong>");
         }
-        if let Some(ref href) = span.style.link {
-            if span.style.link_safe && is_safe_link(href) {
-                content = format!(
-                    "<a href=\"{}\" rel=\"noopener noreferrer\">{}</a>",
-                    escape_html_attr(href),
-                    content
-                );
-            }
+        if span.style.italic {
+            out.push_str("<em>");
         }
-        out.push_str(&content);
+        if span.style.strike {
+            out.push_str("<del>");
+        }
+        if span.style.code {
+            let _ = write!(
+                out,
+                "<code style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;background:{code_bg};border:1px solid {border};border-radius:4px;padding:1px 5px;\">{}</code>",
+                escape_html(&span.text)
+            );
+        } else {
+            out.push_str(&escape_html(&span.text).replace('\n', "<br>"));
+        }
+        if span.style.strike {
+            out.push_str("</del>");
+        }
+        if span.style.italic {
+            out.push_str("</em>");
+        }
+        if span.style.bold {
+            out.push_str("</strong>");
+        }
+        if link.is_some() {
+            out.push_str("</a>");
+        }
     }
 }

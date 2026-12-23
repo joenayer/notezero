@@ -1,6 +1,7 @@
 //! Zero-dependency XML / SVG / HTML / Plist / Csproj literal-text structured reader.
 
 use crate::core::reader::{Align, DocBlock, DocFormat, DocSpan, Document, SpanStyle};
+use std::fmt::Write as _;
 
 const MAX_XML_HEADINGS: usize = 40;
 
@@ -506,7 +507,7 @@ fn collapse_svg_geometry_raw(raw: &str) -> String {
                 if val.len() > 80 {
                     let head: String = val.chars().take(48).collect();
                     out.push_str(&head);
-                    out.push_str(&format!("… ({} chars)", val.len()));
+                    let _ = write!(out, "… ({} chars)", val.len());
                 } else {
                     out.push_str(val);
                 }

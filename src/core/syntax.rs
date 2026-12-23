@@ -52,263 +52,50 @@ fn classify_lang(lang: &str) -> LangFamily {
 }
 
 fn is_keyword(family: LangFamily, word: &str) -> bool {
-    match family {
-        LangFamily::Rust => matches!(
-            word,
-            "fn" | "let"
-                | "mut"
-                | "pub"
-                | "struct"
-                | "enum"
-                | "impl"
-                | "trait"
-                | "for"
-                | "in"
-                | "while"
-                | "loop"
-                | "if"
-                | "else"
-                | "match"
-                | "return"
-                | "use"
-                | "mod"
-                | "const"
-                | "static"
-                | "type"
-                | "where"
-                | "async"
-                | "await"
-                | "true"
-                | "false"
-                | "self"
-                | "Self"
-                | "crate"
-                | "super"
-                | "ref"
-                | "move"
-                | "unsafe"
-                | "extern"
-                | "as"
-                | "break"
-                | "continue"
+    let (list, ci) = match family {
+        LangFamily::Rust => (
+            "fn let mut pub struct enum impl trait for in while loop if else match return use mod const static type where async await true false self Self crate super ref move unsafe extern as break continue",
+            false,
         ),
-        LangFamily::Python => matches!(
-            word,
-            "def"
-                | "class"
-                | "return"
-                | "if"
-                | "elif"
-                | "else"
-                | "for"
-                | "in"
-                | "while"
-                | "import"
-                | "from"
-                | "as"
-                | "with"
-                | "try"
-                | "except"
-                | "finally"
-                | "raise"
-                | "pass"
-                | "break"
-                | "continue"
-                | "lambda"
-                | "yield"
-                | "async"
-                | "await"
-                | "and"
-                | "or"
-                | "not"
-                | "is"
-                | "None"
-                | "True"
-                | "False"
+        LangFamily::Python => (
+            "def class return if elif else for in while import from as with try except finally raise pass break continue lambda yield async await and or not is None True False",
+            false,
         ),
-        LangFamily::JsTs => matches!(
-            word,
-            "function"
-                | "const"
-                | "let"
-                | "var"
-                | "return"
-                | "if"
-                | "else"
-                | "for"
-                | "while"
-                | "switch"
-                | "case"
-                | "default"
-                | "break"
-                | "continue"
-                | "import"
-                | "export"
-                | "from"
-                | "class"
-                | "extends"
-                | "new"
-                | "async"
-                | "await"
-                | "try"
-                | "catch"
-                | "finally"
-                | "throw"
-                | "typeof"
-                | "interface"
-                | "type"
-                | "enum"
-                | "true"
-                | "false"
-                | "null"
-                | "undefined"
-                | "this"
+        LangFamily::JsTs => (
+            "function const let var return if else for while switch case default break continue import export from class extends new async await try catch finally throw typeof interface type enum true false null undefined this",
+            false,
         ),
-        LangFamily::Json => matches!(word, "true" | "false" | "null"),
-        LangFamily::Sql => matches!(
-            word.to_ascii_uppercase().as_str(),
-            "SELECT"
-                | "FROM"
-                | "WHERE"
-                | "INSERT"
-                | "INTO"
-                | "VALUES"
-                | "UPDATE"
-                | "SET"
-                | "DELETE"
-                | "CREATE"
-                | "TABLE"
-                | "ALTER"
-                | "DROP"
-                | "JOIN"
-                | "LEFT"
-                | "RIGHT"
-                | "INNER"
-                | "ON"
-                | "GROUP"
-                | "ORDER"
-                | "BY"
-                | "LIMIT"
-                | "AS"
-                | "AND"
-                | "OR"
-                | "NOT"
-                | "NULL"
-                | "TRUE"
-                | "FALSE"
-                | "DISTINCT"
-                | "HAVING"
+        LangFamily::Json => ("true false null", false),
+        LangFamily::Sql => (
+            "SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE ALTER DROP JOIN LEFT RIGHT INNER ON GROUP ORDER BY LIMIT AS AND OR NOT NULL TRUE FALSE DISTINCT HAVING",
+            true,
         ),
-        LangFamily::Shell => matches!(
-            word,
-            "if" | "then"
-                | "else"
-                | "elif"
-                | "fi"
-                | "for"
-                | "in"
-                | "do"
-                | "done"
-                | "while"
-                | "case"
-                | "esac"
-                | "function"
-                | "return"
-                | "export"
-                | "local"
-                | "set"
-                | "echo"
-                | "true"
-                | "false"
+        LangFamily::Shell => (
+            "if then else elif fi for in do done while case esac function return export local set echo true false",
+            false,
         ),
-        LangFamily::Go => matches!(
-            word,
-            "func"
-                | "package"
-                | "import"
-                | "var"
-                | "const"
-                | "type"
-                | "struct"
-                | "interface"
-                | "return"
-                | "if"
-                | "else"
-                | "for"
-                | "range"
-                | "switch"
-                | "case"
-                | "default"
-                | "go"
-                | "defer"
-                | "chan"
-                | "select"
-                | "map"
-                | "true"
-                | "false"
-                | "nil"
+        LangFamily::Go => (
+            "func package import var const type struct interface return if else for range switch case default go defer chan select map true false nil",
+            false,
         ),
-        LangFamily::CFamily => matches!(
-            word,
-            "int"
-                | "void"
-                | "char"
-                | "bool"
-                | "float"
-                | "double"
-                | "long"
-                | "short"
-                | "unsigned"
-                | "signed"
-                | "const"
-                | "static"
-                | "struct"
-                | "enum"
-                | "typedef"
-                | "return"
-                | "if"
-                | "else"
-                | "for"
-                | "while"
-                | "switch"
-                | "case"
-                | "break"
-                | "continue"
-                | "sizeof"
-                | "class"
-                | "public"
-                | "private"
-                | "namespace"
-                | "auto"
-                | "true"
-                | "false"
-                | "nullptr"
-                | "NULL"
+        LangFamily::CFamily => (
+            "int void char bool float double long short unsigned signed const static struct enum typedef return if else for while switch case break continue sizeof class public private namespace auto true false nullptr NULL",
+            false,
         ),
-        LangFamily::YamlToml => matches!(word, "true" | "false" | "null" | "yes" | "no"),
-        LangFamily::PowerShell => matches!(
-            word.to_ascii_lowercase().as_str(),
-            "function"
-                | "param"
-                | "if"
-                | "elseif"
-                | "else"
-                | "foreach"
-                | "for"
-                | "while"
-                | "return"
-                | "try"
-                | "catch"
-                | "finally"
-                | "throw"
-                | "switch"
-                | "filter"
-                | "begin"
-                | "process"
-                | "end"
+        LangFamily::YamlToml => ("true false null yes no", false),
+        LangFamily::PowerShell => (
+            "function param if elseif else foreach for while return try catch finally throw switch filter begin process end",
+            true,
         ),
-        LangFamily::Markup | LangFamily::Generic => false,
-    }
+        LangFamily::Markup | LangFamily::Generic => return false,
+    };
+    list.split(' ').any(|k| {
+        if ci {
+            k.eq_ignore_ascii_case(word)
+        } else {
+            k == word
+        }
+    })
 }
 
 fn is_type_name(family: LangFamily, word: &str) -> bool {

@@ -1,6 +1,8 @@
 //! Single zero-dependency `CommandSpec` registry driving CLI `--help`, shell completions
 //! (`--completions powershell|bash|zsh`), and MCP tool metadata without drift.
 
+use std::fmt::Write as _;
+
 /// Supported shells for `--completions <shell>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionShell {
@@ -273,15 +275,15 @@ pub fn generate_completions(shell: CompletionShell) -> String {
             out.push_str("    $flags = @(\n");
             for spec in CLI_FLAG_SPECS {
                 let desc = spec.summary.replace('\'', "''");
-                out.push_str(&format!(
-                    "        [System.Management.Automation.CompletionResult]::new('{}', '{}', 'ParameterValue', '{}')\n",
+                let _ = writeln!(out,
+                    "        [System.Management.Automation.CompletionResult]::new('{}', '{}', 'ParameterValue', '{}')",
                     spec.long, spec.long, desc
-                ));
+                );
                 if let Some(short) = spec.short {
-                    out.push_str(&format!(
-                        "        [System.Management.Automation.CompletionResult]::new('{}', '{}', 'ParameterValue', '{}')\n",
+                    let _ = writeln!(out,
+                        "        [System.Management.Automation.CompletionResult]::new('{}', '{}', 'ParameterValue', '{}')",
                         short, short, desc
-                    ));
+                    );
                 }
             }
             out.push_str("    )\n");
@@ -311,10 +313,10 @@ pub fn generate_completions(shell: CompletionShell) -> String {
                 "        COMPREPLY=( $(compgen -W \"powershell bash zsh\" -- \"$cur\") )\n",
             );
             out.push_str("        return\n    fi\n");
-            out.push_str(&format!(
+            let _ = write!(out,
                 "    if [[ \"$cur\" == -* ]]; then\n        COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\") )\n    else\n        COMPREPLY=( $(compgen -f -- \"$cur\") )\n    fi\n",
                 words.join(" ")
-            ));
+            );
             out.push_str("}\ncomplete -F _notezero_completions notezero\n");
         }
         CompletionShell::Zsh => {
@@ -330,12 +332,13 @@ pub fn generate_completions(shell: CompletionShell) -> String {
                     None => format!("[{desc}]"),
                 };
                 if let Some(short) = spec.short {
-                    out.push_str(&format!(
-                        "        '({short} {})'{{{short},{}}}'{suffix}' \\\n",
+                    let _ = writeln!(
+                        out,
+                        "        '({short} {})'{{{short},{}}}'{suffix}' \\",
                         spec.long, spec.long
-                    ));
+                    );
                 } else {
-                    out.push_str(&format!("        '{}{suffix}' \\\n", spec.long));
+                    let _ = writeln!(out, "        '{}{suffix}' \\", spec.long);
                 }
             }
             out.push_str("        '*:file:_files'\n}\ncompdef _notezero notezero\n");

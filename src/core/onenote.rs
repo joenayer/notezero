@@ -12,6 +12,7 @@ use crate::core::onenote_util::{
     child_oids, prop_bool, prop_extended_ascii, prop_string, prop_u32, prop_u8,
     sanitize_onenote_text,
 };
+use std::fmt::Write as _;
 
 // [MS-ONE] JCIDs
 const JCID_SECTION_NODE: u32 = 0x0006_0007;
@@ -125,17 +126,17 @@ fn extract_onepkg_markdown(bytes: &[u8], filename: Option<&str>) -> Result<Strin
     let mut out = String::new();
     out.push_str("---\n");
     out.push_str("format: onenote-package\n");
-    out.push_str(&format!("source: {}\n", yaml_safe(source)));
-    out.push_str(&format!("sections: {}\n", sections.len()));
+    let _ = writeln!(out, "source: {}", yaml_safe(source));
+    let _ = writeln!(out, "sections: {}", sections.len());
     out.push_str("---\n\n");
-    out.push_str(&format!("# {}\n\n", strip_ext(source)));
+    let _ = write!(out, "# {}\n\n", strip_ext(source));
 
     for (idx, (sec_name, sec_bytes)) in sections.iter().enumerate() {
         if idx > 0 {
             out.push_str("\n---\n\n");
         }
         let sec_label = strip_ext(base_filename(Some(sec_name)).unwrap_or(sec_name));
-        out.push_str(&format!("## Section: {sec_label}\n\n"));
+        let _ = write!(out, "## Section: {sec_label}\n\n");
         match parse_onestore(sec_bytes) {
             Ok(store) => {
                 let body = render_section_markdown(&store, Some(sec_name), true);
@@ -143,9 +144,7 @@ fn extract_onepkg_markdown(bytes: &[u8], filename: Option<&str>) -> Result<Strin
                 out.push('\n');
             }
             Err(err) => {
-                out.push_str(&format!(
-                    "> [!WARNING]\n> Could not parse `{sec_name}`: {err}\n"
-                ));
+                let _ = write!(out, "> [!WARNING]\n> Could not parse `{sec_name}`: {err}\n");
             }
         }
     }
@@ -162,22 +161,22 @@ fn render_section_markdown(store: &OneStore, filename: Option<&str>, embedded: b
         } else {
             "onenote"
         };
-        out.push_str(&format!("---\nformat: {fmt_label}\n"));
+        let _ = write!(out, "---\nformat: {fmt_label}\n");
         if let Some(src) = base_filename(filename) {
-            out.push_str(&format!("source: {}\n", yaml_safe(src)));
+            let _ = writeln!(out, "source: {}", yaml_safe(src));
         }
         if !meta.section_name.is_empty() {
-            out.push_str(&format!("section: {}\n", yaml_safe(&meta.section_name)));
+            let _ = writeln!(out, "section: {}", yaml_safe(&meta.section_name));
         }
-        out.push_str(&format!("pages: {}\n", pages.len()));
+        let _ = writeln!(out, "pages: {}", pages.len());
         if !meta.author.is_empty() {
-            out.push_str(&format!("author: {}\n", yaml_safe(&meta.author)));
+            let _ = writeln!(out, "author: {}", yaml_safe(&meta.author));
         }
         if let Some(ts) = meta.created {
-            out.push_str(&format!("created: {}\n", format_time32(ts)));
+            let _ = writeln!(out, "created: {}", format_time32(ts));
         }
         if let Some(ts) = meta.modified {
-            out.push_str(&format!("modified: {}\n", format_time32(ts)));
+            let _ = writeln!(out, "modified: {}", format_time32(ts));
         }
         out.push_str("---\n\n");
     }
@@ -189,7 +188,7 @@ fn render_section_markdown(store: &OneStore, filename: Option<&str>, embedded: b
             out.push_str("> [!NOTE]\n> This OneNote section contains no readable text nodes.\n");
         } else {
             if !embedded && !meta.section_name.is_empty() {
-                out.push_str(&format!("# {}\n\n", meta.section_name));
+                let _ = write!(out, "# {}\n\n", meta.section_name);
             }
             for line in fallback_lines {
                 out.push_str(&line);
@@ -208,9 +207,9 @@ fn render_section_markdown(store: &OneStore, filename: Option<&str>, embedded: b
         } else {
             page.title.clone()
         };
-        out.push_str(&format!("{heading_prefix} {title}\n\n"));
+        let _ = write!(out, "{heading_prefix} {title}\n\n");
         if let Some(ts) = page.created {
-            out.push_str(&format!("*Created: {}*\n\n", format_time32(ts)));
+            let _ = write!(out, "*Created: {}*\n\n", format_time32(ts));
         }
         out.push_str(&page.body);
         if !page.body.ends_with('\n') && !page.body.is_empty() {
@@ -411,7 +410,7 @@ fn render_block_node(
                     } else {
                         "-"
                     };
-                    out.push_str(&format!("{spaces}{marker} {text}\n"));
+                    let _ = writeln!(out, "{spaces}{marker} {text}");
                 } else {
                     out.push_str(&text);
                     out.push_str("\n\n");
@@ -487,7 +486,7 @@ fn render_table(store: &OneStore, table_obj: &StoreObject, out: &mut String) {
         out.push('|');
         for c_idx in 0..cols {
             let val = row.get(c_idx).map(String::as_str).unwrap_or("");
-            out.push_str(&format!(" {val} |"));
+            let _ = write!(out, " {val} |");
         }
         out.push('\n');
         if r_idx == 0 {
