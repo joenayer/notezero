@@ -43,6 +43,8 @@ fn assert_valid_pdf_xref(pdf: &[u8]) {
     let obj0 = lines.next().expect("xref entry 0");
     assert_eq!(obj0, "0000000000 65535 f ");
 
+    let mut obj_offsets = Vec::with_capacity(count);
+    obj_offsets.push(0usize);
     for obj_id in 1..count {
         let entry = lines.next().expect("xref entry");
         assert_eq!(
@@ -50,13 +52,63 @@ fn assert_valid_pdf_xref(pdf: &[u8]) {
             19,
             "xref entry (excluding LF) must be 19 bytes (20 bytes with LF): {entry:?}"
         );
+        assert_eq!(
+            &entry[10..],
+            " 00000 n ",
+            "xref entry for obj {obj_id} must be in-use generation 0: {entry:?}"
+        );
         let off: usize = entry[..10].parse().expect("10-digit xref offset");
         let expected = format!("{obj_id} 0 obj\n");
         assert!(
             pdf[off..].starts_with(expected.as_bytes()),
             "xref offset {off} for obj {obj_id} did not start with {expected:?}"
         );
+        obj_offsets.push(off);
     }
+
+    assert!(
+        xref_str.contains(&format!("/Size {count}")),
+        "trailer must declare /Size {count}"
+    );
+    assert!(xref_str.contains("/Root 1 0 R"));
+    assert!(xref_str.contains("/Info 7 0 R"));
+
+    // Verify every stream object's declared `/Length N` matches the exact byte span between
+    // `stream\n` and `endstream`.
+    let mut verified_streams = 0usize;
+    for obj_id in 1..count {
+        let start = obj_offsets[obj_id];
+        let end = obj_offsets.get(obj_id + 1).copied().unwrap_or(xref_offset);
+        let slice = &pdf[start..end];
+        let obj_text = String::from_utf8_lossy(slice);
+        if let Some(len_pos) = obj_text.find("/Length ") {
+            let digits: String = obj_text[len_pos + "/Length ".len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            let declared_len: usize = digits.parse().expect("numeric /Length");
+            let stream_marker = b"stream\n";
+            let stream_start = slice
+                .windows(stream_marker.len())
+                .position(|w| w == stream_marker)
+                .expect("stream\\n marker")
+                + stream_marker.len();
+            let endstream_marker = b"endstream";
+            let endstream_pos = slice[stream_start..]
+                .windows(endstream_marker.len())
+                .position(|w| w == endstream_marker)
+                .expect("endstream marker");
+            assert_eq!(
+                endstream_pos, declared_len,
+                "obj {obj_id} /Length {declared_len} must match exact stream byte length {endstream_pos}"
+            );
+            verified_streams += 1;
+        }
+    }
+    assert!(
+        verified_streams >= 1,
+        "PDF must contain at least one verified content stream"
+    );
 }
 
 #[test]
@@ -135,14 +187,56 @@ fn pdf_export_paginates_long_documents_across_multiple_pages() {
         s.contains("Page 2 / "),
         "long document must paginate to page 2+"
     );
-    assert!(!s.contains("/Count 1\n"), "page count must exceed 1");
+    let pages_dict_start = s.find("/Type /Pages").expect("must contain /Type /Pages");
+    let pages_dict_end = pages_dict_start
+        + s[pages_dict_start..]
+            .find(">>")
+            .expect("closing >> on /Pages dict");
+    let pages_dict = &s[pages_dict_start..pages_dict_end];
+    let count_pos = pages_dict.find("/Count ").expect("/Pages must have /Count");
+    let count_digits: String = pages_dict[count_pos + "/Count ".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let page_count: usize = count_digits.parse().expect("numeric /Pages /Count");
+    assert!(page_count > 1, "page count must exceed 1, got {page_count}");
+}
+
+#[test]
+fn pdf_export_near_bottom_code_block_does_not_create_single_line_orphan_page() {
+    // Fill page 1 close to the bottom margin so a 10-line code block crosses onto page 2.
+    // All 10 code lines must fit cleanly on page 2 rather than spawning a 1-line orphan page 2
+    // followed by page 3.
+    let mut md = String::from("# Near-Bottom Code Pagination\n\n");
+    for i in 1..=33 {
+        md.push_str(&format!("Filler paragraph {i}.\n\n"));
+    }
+    md.push_str("```rust\n");
+    for i in 1..=10 {
+        md.push_str(&format!("let line_{i} = {i};\n"));
+    }
+    md.push_str("```\n");
+
+    let doc = parse_markdown(&md);
+    let pdf = export_pdf(&doc, "Near-Bottom Code Pagination");
+    assert_valid_pdf_xref(&pdf);
+
+    let s = String::from_utf8_lossy(&pdf);
+    assert!(
+        s.contains("Page 2 / 2"),
+        "10-line code block near bottom of page 1 must fit cleanly on page 2 of 2 (no 3rd page)"
+    );
+    assert!(
+        !s.contains("Page 3 / "),
+        "must not split into a 1-line orphan page"
+    );
 }
 
 #[test]
 fn pdf_export_escapes_hostile_pdf_operators_and_unicode_safely() {
     let md = "# Title (with parens) \\backslash\n\n\
 Hostile ) Tj /F9 99 Tf (INJECTED\n\n\
-Unicode math: α + β ≤ γ — “quotes” • 🚀\n\n";
+Unicode math: α + β ≤ γ — “quotes” • 🚀\x07\n\n";
     let doc = parse_markdown(md);
     let pdf = export_pdf(&doc, "Hostile ) (Title\\");
     assert_valid_pdf_xref(&pdf);
@@ -156,6 +250,14 @@ Unicode math: α + β ≤ γ — “quotes” • 🚀\n\n";
     assert!(
         s.contains(r"/Title (Hostile \) \(Title\\)"),
         "title metadata must escape parens and backslashes"
+    );
+    assert!(
+        s.contains("<= ") && s.contains("-- ") && s.contains("\"quotes\"") && s.contains("* ?"),
+        "Unicode symbols must transliterate cleanly into 7-bit ASCII WinAnsi subset"
+    );
+    assert!(
+        !pdf.contains(&0x07),
+        "control bytes must be stripped from PDF output"
     );
 }
 

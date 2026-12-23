@@ -332,16 +332,16 @@ impl PdfBuilder {
             lines.push(String::new());
         }
         if !label.is_empty() {
-            self.ensure_space(leading + pad);
+            self.ensure_space(leading + pad * 2 + 11);
             self.push_text(x, self.y - 8, PdfFont::Bold, 8, "0.45", label);
             self.y -= 11;
         }
         let mut idx = 0;
         while idx < lines.len() {
+            self.ensure_space(leading + pad * 2);
             let avail = ((self.y - MARGIN - pad * 2) / leading).max(1) as usize;
             let take = (lines.len() - idx).min(avail);
             let box_h = (take as i32) * leading + pad * 2;
-            self.ensure_space(box_h);
             let bottom = self.y - box_h;
             self.push_rect(x, bottom, max_w, box_h, "0.95");
             self.push_line(x, self.y, x + max_w, self.y, "0.4", "0.85");
