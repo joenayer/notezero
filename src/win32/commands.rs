@@ -9,7 +9,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, LineEnding};
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, export_html_with_palette, export_pdf, extract_outline, Document,
+    clean_llm_paste, detect_format, export_html_with_palette, export_pdf_with_base,
+    extract_outline, Document,
 };
 use notezero::core::search::{find_next_mode, find_prev_mode};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
@@ -220,6 +221,11 @@ impl AppState {
             return;
         }
 
+        if let Some(act) = text_action_for_cmd(cmd_id) {
+            run_text_action(self, act);
+            return;
+        }
+
         match cmd_id {
             IDM_FILE_NEW_TAB => self.new_tab(),
             IDM_FILE_NEW_WINDOW => {
@@ -230,11 +236,8 @@ impl AppState {
                     self.open_file_async(&p, None);
                 }
             }
-            IDM_FILE_SAVE => {
-                self.save_tab(self.active, false);
-            }
-            IDM_FILE_SAVE_AS => {
-                self.save_tab(self.active, true);
+            IDM_FILE_SAVE | IDM_FILE_SAVE_AS => {
+                self.save_tab(self.active, cmd_id == IDM_FILE_SAVE_AS);
             }
             IDM_FILE_SAVE_ALL => {
                 for i in 0..self.tabs.len() {
@@ -247,33 +250,35 @@ impl AppState {
             IDM_FILE_COMPARE_DISK => compare_active_tab_with_disk(self),
             IDM_FILE_PRINT => print_active_tab(self),
             IDM_FILE_REOPEN_CLOSED => reopen_closed_tab(self),
-            IDM_FILE_EXPORT_HTML => {
+            IDM_FILE_EXPORT_HTML | IDM_FILE_EXPORT_PDF => {
                 self.sync_from_editor();
-                let default_name = format!("{}.html", self.tab().title);
-                if let Some(out_path) = save_file_dialog(self.hwnd, &default_name, true) {
-                    let semantic = self.palette.semantic;
-                    let title = self.tab().title.clone();
+                let is_pdf = cmd_id == IDM_FILE_EXPORT_PDF;
+                let ext = if is_pdf { "pdf" } else { "html" };
+                let default_name = format!("{}.{ext}", self.tab().title);
+                let picked = if is_pdf {
+                    super::dialogs::save_pdf_dialog(self.hwnd, &default_name)
+                } else {
+                    save_file_dialog(self.hwnd, &default_name, true)
+                };
+                if let Some(out_path) = picked {
+                    let (title, semantic, doc_path) = (
+                        self.tab().title.clone(),
+                        self.palette.semantic,
+                        self.tab().path.clone(),
+                    );
                     let doc = self.tab_mut().ensure_doc();
-                    let html = export_html_with_palette(doc, &title, &semantic);
-                    if let Err(err) = atomic_write_file(&out_path, html.as_bytes()) {
-                        show_info(self.hwnd, "Export Failed", &err);
-                    }
-                }
-            }
-            IDM_FILE_EXPORT_PDF => {
-                self.sync_from_editor();
-                let default_name = format!("{}.pdf", self.tab().title);
-                if let Some(out_path) = super::dialogs::save_pdf_dialog(self.hwnd, &default_name) {
-                    let title = self.tab().title.clone();
-                    let doc = self.tab_mut().ensure_doc();
-                    let pdf = export_pdf(doc, &title);
-                    if let Err(err) = atomic_write_file(&out_path, &pdf) {
+                    let bytes = if is_pdf {
+                        export_pdf_with_base(doc, &title, doc_path.as_deref())
+                    } else {
+                        export_html_with_palette(doc, &title, &semantic).into_bytes()
+                    };
+                    if let Err(err) = atomic_write_file(&out_path, &bytes) {
                         show_info(self.hwnd, "Export Failed", &err);
                     }
                 }
             }
             IDM_FILE_CLOSE_TAB => {
-                self.close_tab(self.active);
+                let _ = self.close_tab(self.active);
             }
             IDM_FILE_CLOSE_OTHERS => close_other_tabs(self, self.active),
             IDM_FILE_CLOSE_RIGHT => close_tabs_to_right(self, self.active),
@@ -288,13 +293,7 @@ impl AppState {
                     return;
                 }
                 if let Some(prev) = self.tab_mut().undo.undo().map(str::to_owned) {
-                    let parse_now = self.settings.reader_mode != ReaderMode::Source;
-                    let tab = self.tab_mut();
-                    tab.text = prev;
-                    tab.dirty = !tab.undo.is_at_saved();
-                    tab.reparse(parse_now);
-                    self.load_active_tab_into_editor();
-                    self.invalidate();
+                    self.apply_undo_snapshot(prev);
                 } else if self.tab().undo.is_budget_exceeded() {
                     self.status_notice =
                         Some(StatusNotice::warn("Undo unavailable for files over 16 MB"));
@@ -310,17 +309,12 @@ impl AppState {
                     return;
                 }
                 if let Some(next) = self.tab_mut().undo.redo().map(str::to_owned) {
-                    let parse_now = self.settings.reader_mode != ReaderMode::Source;
-                    let tab = self.tab_mut();
-                    tab.text = next;
-                    tab.dirty = !tab.undo.is_at_saved();
-                    tab.reparse(parse_now);
-                    self.load_active_tab_into_editor();
-                    self.invalidate();
+                    self.apply_undo_snapshot(next);
                 }
             }
-            IDM_EDIT_CUT => unsafe {
-                SendMessageW(self.editor, WM_CUT, 0, 0);
+            IDM_EDIT_CUT | IDM_EDIT_DELETE => unsafe {
+                let msg = if cmd_id == IDM_EDIT_CUT { WM_CUT } else { WM_CLEAR };
+                SendMessageW(self.editor, msg, 0, 0);
             },
             IDM_EDIT_COPY => {
                 if self.settings.reader_mode == ReaderMode::Reader {
@@ -350,20 +344,6 @@ impl AppState {
                 record_macro_step(self, notezero::core::macros::MacroStep::FormatJson);
             }
             IDM_EDIT_COMMAND_PALETTE => show_command_palette(self),
-            IDM_EDIT_DUPLICATE_LINE => run_text_action(self, TextAction::DuplicateLine),
-            IDM_EDIT_MOVE_LINE_UP => run_text_action(self, TextAction::MoveLineUp),
-            IDM_EDIT_MOVE_LINE_DOWN => run_text_action(self, TextAction::MoveLineDown),
-            IDM_EDIT_SORT_ASC => run_text_action(self, TextAction::SortAsc),
-            IDM_EDIT_SORT_DESC => run_text_action(self, TextAction::SortDesc),
-            IDM_EDIT_DEDUPE_LINES => run_text_action(self, TextAction::DedupeLines),
-            IDM_EDIT_TRIM_TRAILING => run_text_action(self, TextAction::TrimTrailing),
-            IDM_EDIT_REMOVE_EMPTY => run_text_action(self, TextAction::RemoveEmptyLines),
-            IDM_EDIT_CASE_UPPER => run_text_action(self, TextAction::CaseUpper),
-            IDM_EDIT_CASE_LOWER => run_text_action(self, TextAction::CaseLower),
-            IDM_EDIT_CASE_TITLE => run_text_action(self, TextAction::CaseTitle),
-            IDM_EDIT_MD_BOLD => run_text_action(self, TextAction::MdBold),
-            IDM_EDIT_MD_ITALIC => run_text_action(self, TextAction::MdItalic),
-            IDM_EDIT_MD_CODE => run_text_action(self, TextAction::MdCode),
             IDM_EDIT_MD_INSERT_TABLE | IDM_EDIT_MD_FORMAT_TABLE | IDM_EDIT_MD_TABLE_ALIGN => {
                 crate::win32::md_live_win32::run_win32_table_command(self, cmd_id);
             }
@@ -380,17 +360,8 @@ impl AppState {
                     }
                 }
             }
-            IDM_EDIT_DELETE => unsafe {
-                SendMessageW(self.editor, WM_CLEAR, 0, 0);
-            },
-            IDM_EDIT_FIND => {
-                self.find_bar.open(false);
-                self.layout_children();
-                crate::win32::find_bar::refresh_badge(self);
-                self.invalidate();
-            }
-            IDM_EDIT_REPLACE => {
-                self.find_bar.open(true);
+            IDM_EDIT_FIND | IDM_EDIT_REPLACE => {
+                self.find_bar.open(cmd_id == IDM_EDIT_REPLACE);
                 self.layout_children();
                 crate::win32::find_bar::refresh_badge(self);
                 self.invalidate();
@@ -448,29 +419,21 @@ impl AppState {
                 }
             }
             IDM_EDIT_SETTINGS => show_settings_dialog(self),
-            IDM_VIEW_ZOOM_IN => {
-                self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(500);
+            IDM_VIEW_ZOOM_IN | IDM_VIEW_ZOOM_OUT | IDM_VIEW_ZOOM_RESET => {
+                self.settings.zoom_percent = match cmd_id {
+                    IDM_VIEW_ZOOM_IN => (self.settings.zoom_percent + 10).min(500),
+                    IDM_VIEW_ZOOM_OUT => (self.settings.zoom_percent - 10).max(25),
+                    _ => 100,
+                };
                 self.rebuild_fonts_and_brushes();
                 self.invalidate();
             }
-            IDM_VIEW_ZOOM_OUT => {
-                self.settings.zoom_percent = (self.settings.zoom_percent - 10).max(25);
-                self.rebuild_fonts_and_brushes();
-                self.invalidate();
-            }
-            IDM_VIEW_ZOOM_RESET => {
-                self.settings.zoom_percent = 100;
-                self.rebuild_fonts_and_brushes();
-                self.invalidate();
-            }
-            IDM_VIEW_STATUS_BAR => {
-                self.settings.status_bar = !self.settings.status_bar;
-                self.refresh_menus();
-                self.layout_children();
-                self.invalidate();
-            }
-            IDM_VIEW_LINE_NUMBERS => {
-                self.settings.show_line_numbers = !self.settings.show_line_numbers;
+            IDM_VIEW_STATUS_BAR | IDM_VIEW_LINE_NUMBERS => {
+                if cmd_id == IDM_VIEW_STATUS_BAR {
+                    self.settings.status_bar = !self.settings.status_bar;
+                } else {
+                    self.settings.show_line_numbers = !self.settings.show_line_numbers;
+                }
                 self.refresh_menus();
                 self.layout_children();
                 self.invalidate();
@@ -488,19 +451,16 @@ impl AppState {
             IDM_BOOKMARK_INVERT => invert_bookmarks(self),
             IDM_BOOKMARK_COPY => copy_bookmarks(self),
             IDM_BOOKMARK_CUT => cut_bookmarks(self),
-            IDM_BOOKMARK_DELETE => {
-                delete_bookmarks(self, false);
-                record_macro_step(
-                    self,
-                    notezero::core::macros::MacroStep::DeleteBookmarkedLines,
-                );
-            }
-            IDM_BOOKMARK_DELETE_UNBOOKMARKED => {
-                delete_bookmarks(self, true);
-                record_macro_step(
-                    self,
-                    notezero::core::macros::MacroStep::DeleteUnbookmarkedLines,
-                );
+            IDM_BOOKMARK_DELETE | IDM_BOOKMARK_DELETE_UNBOOKMARKED => {
+                let unbm = cmd_id == IDM_BOOKMARK_DELETE_UNBOOKMARKED;
+                delete_bookmarks(self, unbm);
+                use notezero::core::macros::MacroStep;
+                let step = if unbm {
+                    MacroStep::DeleteUnbookmarkedLines
+                } else {
+                    MacroStep::DeleteBookmarkedLines
+                };
+                record_macro_step(self, step);
             }
             IDM_MACRO_TOGGLE_RECORD => toggle_macro_recording(self),
             IDM_MACRO_PLAYBACK => playback_macro(self),
@@ -525,37 +485,61 @@ impl AppState {
             IDM_VIEW_WORKSPACE_TREE => crate::win32::workspace_ui::toggle_workspace_tree(self),
             IDM_EDIT_SPELLCHECK => crate::win32::spellcheck_com::run_spellcheck_active_tab(self),
             IDM_EDIT_TOGGLE_SPELLCHECK => crate::win32::spellcheck_com::toggle_spellcheck(self),
-            IDM_VIEW_MODE_READER => self.set_reader_mode(ReaderMode::Reader),
-            IDM_VIEW_MODE_SPLIT => self.set_reader_mode(ReaderMode::Split),
-            IDM_VIEW_MODE_SOURCE => self.set_reader_mode(ReaderMode::Source),
-            IDM_VIEW_THEME_SYSTEM => self.apply_theme(ThemeMode::System),
-            IDM_VIEW_THEME_LIGHT => self.apply_theme(ThemeMode::Light),
-            IDM_VIEW_THEME_DARK => self.apply_theme(ThemeMode::Dark),
-            IDM_VIEW_THEME_PAPER => self.apply_theme(ThemeMode::Paper),
-            IDM_VIEW_ACCENT_SYSTEM => self.apply_accent_mode(AccentMode::System),
-            IDM_VIEW_ACCENT_PRESET => self.apply_accent_mode(AccentMode::Preset),
+            IDM_VIEW_MODE_READER | IDM_VIEW_MODE_SPLIT | IDM_VIEW_MODE_SOURCE => {
+                self.set_reader_mode(match cmd_id {
+                    IDM_VIEW_MODE_READER => ReaderMode::Reader,
+                    IDM_VIEW_MODE_SPLIT => ReaderMode::Split,
+                    _ => ReaderMode::Source,
+                });
+            }
+            IDM_VIEW_THEME_SYSTEM
+            | IDM_VIEW_THEME_LIGHT
+            | IDM_VIEW_THEME_DARK
+            | IDM_VIEW_THEME_PAPER => {
+                self.apply_theme(match cmd_id {
+                    IDM_VIEW_THEME_SYSTEM => ThemeMode::System,
+                    IDM_VIEW_THEME_LIGHT => ThemeMode::Light,
+                    IDM_VIEW_THEME_DARK => ThemeMode::Dark,
+                    _ => ThemeMode::Paper,
+                });
+            }
+            IDM_VIEW_ACCENT_SYSTEM | IDM_VIEW_ACCENT_PRESET => {
+                self.apply_accent_mode(if cmd_id == IDM_VIEW_ACCENT_SYSTEM {
+                    AccentMode::System
+                } else {
+                    AccentMode::Preset
+                });
+            }
             IDM_VIEW_OUTLINE => self.toggle_outline(),
             IDM_VIEW_MASK_SECRETS => crate::win32::secret_ui::toggle_mask_secrets(self),
-            IDM_VIEW_NEXT_TAB => {
-                let next = (self.active + 1) % self.tabs.len();
+            IDM_VIEW_NEXT_TAB | IDM_VIEW_PREV_TAB => {
+                let len = self.tabs.len();
+                let next = if cmd_id == IDM_VIEW_NEXT_TAB {
+                    (self.active + 1) % len
+                } else {
+                    (self.active + len - 1) % len
+                };
                 self.select_tab(next);
             }
-            IDM_VIEW_PREV_TAB => {
-                let prev = if self.active == 0 {
-                    self.tabs.len() - 1
-                } else {
-                    self.active - 1
+            IDM_ENC_UTF8 | IDM_ENC_UTF8_BOM | IDM_ENC_UTF16_LE | IDM_ENC_UTF16_BE
+            | IDM_ENC_ANSI => {
+                self.tab_mut().encoding = match cmd_id {
+                    IDM_ENC_UTF8 => Encoding::Utf8,
+                    IDM_ENC_UTF8_BOM => Encoding::Utf8Bom,
+                    IDM_ENC_UTF16_LE => Encoding::Utf16Le,
+                    IDM_ENC_UTF16_BE => Encoding::Utf16Be,
+                    _ => Encoding::Ansi,
                 };
-                self.select_tab(prev);
+                self.mark_tab_meta_dirty();
             }
-            IDM_ENC_UTF8 => self.set_encoding(Encoding::Utf8),
-            IDM_ENC_UTF8_BOM => self.set_encoding(Encoding::Utf8Bom),
-            IDM_ENC_UTF16_LE => self.set_encoding(Encoding::Utf16Le),
-            IDM_ENC_UTF16_BE => self.set_encoding(Encoding::Utf16Be),
-            IDM_ENC_ANSI => self.set_encoding(Encoding::Ansi),
-            IDM_EOL_CRLF => self.set_line_ending(LineEnding::Crlf),
-            IDM_EOL_LF => self.set_line_ending(LineEnding::Lf),
-            IDM_EOL_CR => self.set_line_ending(LineEnding::Cr),
+            IDM_EOL_CRLF | IDM_EOL_LF | IDM_EOL_CR => {
+                self.tab_mut().line_ending = match cmd_id {
+                    IDM_EOL_CRLF => LineEnding::Crlf,
+                    IDM_EOL_LF => LineEnding::Lf,
+                    _ => LineEnding::Cr,
+                };
+                self.mark_tab_meta_dirty();
+            }
             IDM_HELP_ABOUT => show_info(
                 self.hwnd,
                 "About NoteZero",
@@ -565,6 +549,16 @@ impl AppState {
         }
     }
 
+    fn apply_undo_snapshot(&mut self, text: String) {
+        let parse_now = self.settings.reader_mode != ReaderMode::Source;
+        let tab = self.tab_mut();
+        tab.text = text;
+        tab.dirty = !tab.undo.is_at_saved();
+        tab.reparse(parse_now);
+        self.load_active_tab_into_editor();
+        self.invalidate();
+    }
+
     pub(crate) fn toggle_outline(&mut self) {
         self.settings.show_outline = !self.settings.show_outline;
         self.refresh_menus();
@@ -572,19 +566,30 @@ impl AppState {
         self.invalidate();
     }
 
-    fn set_encoding(&mut self, enc: Encoding) {
-        self.tab_mut().encoding = enc;
+    fn mark_tab_meta_dirty(&mut self) {
         self.tab_mut().dirty = true;
         self.refresh_menus();
         self.update_window_title();
         self.invalidate();
     }
+}
 
-    fn set_line_ending(&mut self, eol: LineEnding) {
-        self.tab_mut().line_ending = eol;
-        self.tab_mut().dirty = true;
-        self.refresh_menus();
-        self.update_window_title();
-        self.invalidate();
-    }
+fn text_action_for_cmd(cmd_id: usize) -> Option<TextAction> {
+    Some(match cmd_id {
+        IDM_EDIT_DUPLICATE_LINE => TextAction::DuplicateLine,
+        IDM_EDIT_MOVE_LINE_UP => TextAction::MoveLineUp,
+        IDM_EDIT_MOVE_LINE_DOWN => TextAction::MoveLineDown,
+        IDM_EDIT_SORT_ASC => TextAction::SortAsc,
+        IDM_EDIT_SORT_DESC => TextAction::SortDesc,
+        IDM_EDIT_DEDUPE_LINES => TextAction::DedupeLines,
+        IDM_EDIT_TRIM_TRAILING => TextAction::TrimTrailing,
+        IDM_EDIT_REMOVE_EMPTY => TextAction::RemoveEmptyLines,
+        IDM_EDIT_CASE_UPPER => TextAction::CaseUpper,
+        IDM_EDIT_CASE_LOWER => TextAction::CaseLower,
+        IDM_EDIT_CASE_TITLE => TextAction::CaseTitle,
+        IDM_EDIT_MD_BOLD => TextAction::MdBold,
+        IDM_EDIT_MD_ITALIC => TextAction::MdItalic,
+        IDM_EDIT_MD_CODE => TextAction::MdCode,
+        _ => return None,
+    })
 }

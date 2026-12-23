@@ -2,12 +2,11 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
+    SelectObject, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
 };
 
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::theme::{Palette, ReaderFonts};
-use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::OutlineEntry;
 use notezero::core::reader_cache::IncrementalReaderCache;
@@ -312,12 +311,11 @@ pub(crate) unsafe fn paint_empty_reader_state(
             bottom: lbl_top + base_line_h,
         };
         let old_f = SelectObject(mem_dc, fonts.small);
-        SetTextColor(mem_dc, palette.text_muted);
-        let msg = to_wide(loading_text);
-        DrawTextW(
+        crate::win32::fluent_draw::draw_text_in(
             mem_dc,
-            msg.as_ptr(),
-            -1,
+            std::ptr::null_mut(),
+            palette.text_muted,
+            loading_text,
             &mut lbl_r,
             DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
@@ -330,12 +328,11 @@ pub(crate) unsafe fn paint_empty_reader_state(
             bottom: (h / 3).max(scale_dp(24, dpi)) + base_line_h * 2,
         };
         let old_f = SelectObject(mem_dc, fonts.body);
-        SetTextColor(mem_dc, palette.text_muted);
-        let msg = to_wide("Empty document — switch to Source or Split view to start writing");
-        DrawTextW(
+        crate::win32::fluent_draw::draw_text_in(
             mem_dc,
-            msg.as_ptr(),
-            -1,
+            std::ptr::null_mut(),
+            palette.text_muted,
+            "Empty document — switch to Source or Split view to start writing",
             &mut empty_r,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );

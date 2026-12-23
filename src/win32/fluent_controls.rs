@@ -3,18 +3,17 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC,
+    HFONT,
 };
 
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::fluent_draw::{
-    fill_and_stroke_round_rect, fill_circle, fill_round_rect, stroke_round_rect,
+    draw_text_in, fill_and_stroke_round_rect, fill_circle, fill_round_rect, stroke_round_rect,
 };
 use crate::win32::theme::{Palette, UiFonts};
-use crate::win32::to_wide;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SettingsHit {
@@ -250,14 +249,12 @@ pub(crate) const fn rc(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
 }
 
 pub(crate) fn draw_label(hdc: HDC, mut r: RECT, text: &str, font: HFONT, color: u32, align: u32) {
-    let w = to_wide(text);
     unsafe {
-        SelectObject(hdc, font);
-        SetTextColor(hdc, color);
-        DrawTextW(
+        draw_text_in(
             hdc,
-            w.as_ptr(),
-            -1,
+            font,
+            color,
+            text,
             &mut r,
             align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );

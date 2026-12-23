@@ -9,23 +9,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, SetBkColor, SetTextColor,
-    UpdateWindow, HBRUSH, HDC, PAINTSTRUCT,
-};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, UpdateWindow, HBRUSH};
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, GetWindowRect, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL,
-    GWLP_USERDATA, HMENU, LBN_DBLCLK, LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, MSG, SW_SHOW,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GWLP_USERDATA, LBN_DBLCLK, LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, MSG, SW_SHOW, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -284,29 +281,42 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     let row_gap = scale_dp(30, dpi);
     let full_edit_w = cw - pad * 2 - lbl_w;
 
+    #[inline(never)]
+    unsafe fn make_themed(
+        class: &str,
+        text: &str,
+        st: u32,
+        xywh: [i32; 4],
+        ctx: (
+            HWND,
+            usize,
+            windows_sys::Win32::Foundation::HINSTANCE,
+            windows_sys::Win32::Graphics::Gdi::HFONT,
+            bool,
+        ),
+    ) -> HWND {
+        let child = crate::win32::fluent_draw::create_child_control(
+            (class, text),
+            WS_CHILD | WS_VISIBLE | st,
+            xywh,
+            ctx.0,
+            ctx.1,
+            ctx.2,
+            ctx.3,
+        );
+        apply_control_theme(child, ctx.4);
+        child
+    }
+
     let make_ctrl =
-        |class: &str, text: &str, st: u32, x: i32, y: i32, w: i32, h: i32, id: usize| {
-            let c = to_wide(class);
-            let t = to_wide(text);
-            unsafe {
-                let child = CreateWindowExW(
-                    0,
-                    c.as_ptr(),
-                    t.as_ptr(),
-                    WS_CHILD | WS_VISIBLE | st,
-                    x,
-                    y,
-                    w,
-                    h,
-                    hwnd,
-                    id as HMENU,
-                    hinst,
-                    std::ptr::null(),
-                );
-                SendMessageW(child, WM_SETFONT, font as WPARAM, 1);
-                apply_control_theme(child, app.palette.dark);
-                child
-            }
+        |class: &str, text: &str, st: u32, x: i32, y: i32, w: i32, h: i32, id: usize| unsafe {
+            make_themed(
+                class,
+                text,
+                st,
+                [x, y, w, h],
+                (hwnd, id, hinst, font, app.palette.dark),
+            )
         };
 
     let y0 = pad;
@@ -530,27 +540,19 @@ unsafe extern "system" fn fif_wnd_proc(
     let state = &mut *ptr;
     match msg {
         WM_ERASEBKGND => 1,
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            let mut cr: RECT = std::mem::zeroed();
-            GetClientRect(hwnd, &mut cr);
-            FillRect(hdc, &cr, state.bg_brush);
-            EndPaint(hwnd, &ps);
-            0
-        }
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-            let hdc = wparam as HDC;
-            SetTextColor(hdc, state.palette.text_primary);
-            SetBkColor(hdc, state.palette.window_bg);
-            state.bg_brush as LRESULT
-        }
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            let hdc = wparam as HDC;
-            SetTextColor(hdc, state.palette.text_primary);
-            SetBkColor(hdc, state.palette.surface_bg);
-            state.surface_brush as LRESULT
-        }
+        WM_PAINT => crate::win32::fluent_draw::paint_solid_bg(hwnd, state.bg_brush),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => crate::win32::fluent_draw::ctl_color(
+            wparam,
+            state.palette.text_primary,
+            state.palette.window_bg,
+            state.bg_brush,
+        ),
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => crate::win32::fluent_draw::ctl_color(
+            wparam,
+            state.palette.text_primary,
+            state.palette.surface_bg,
+            state.surface_brush,
+        ),
         WM_COMMAND => {
             let id = wparam & 0xFFFF;
             let notify = ((wparam >> 16) & 0xFFFF) as u16;

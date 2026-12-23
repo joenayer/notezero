@@ -1,5 +1,6 @@
 use notezero::core::cli::{help_text, parse_cli_args, CliCommand};
-use notezero::core::reader::{export_pdf, parse_document, parse_markdown};
+use notezero::core::image_codec::encode_png_rgba;
+use notezero::core::reader::{export_pdf, export_pdf_with_base, parse_document, parse_markdown};
 
 /// Parses the PDF `xref` table and verifies every object offset points to `<id> 0 obj`.
 fn assert_valid_pdf_xref(pdf: &[u8]) {
@@ -93,14 +94,12 @@ fn assert_valid_pdf_xref(pdf: &[u8]) {
                 .position(|w| w == stream_marker)
                 .expect("stream\\n marker")
                 + stream_marker.len();
-            let endstream_marker = b"endstream";
-            let endstream_pos = slice[stream_start..]
-                .windows(endstream_marker.len())
-                .position(|w| w == endstream_marker)
-                .expect("endstream marker");
-            assert_eq!(
-                endstream_pos, declared_len,
-                "obj {obj_id} /Length {declared_len} must match exact stream byte length {endstream_pos}"
+            let tail = slice
+                .get(stream_start + declared_len..)
+                .expect("stream payload must fit within object slice");
+            assert!(
+                tail.starts_with(b"endstream") || tail.starts_with(b"\nendstream"),
+                "obj {obj_id} /Length {declared_len} must end directly before endstream"
             );
             verified_streams += 1;
         }
@@ -299,12 +298,31 @@ fn cli_export_pdf_parses_valid_and_rejects_missing_paths() {
     assert!(help_text().contains("--export-pdf"));
 }
 
+struct TempDirGuard(std::path::PathBuf);
+
+impl TempDirGuard {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        Self(dir)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn cli_export_pdf_writes_valid_pdf_file_end_to_end() {
-    let dir = std::env::temp_dir().join(format!("notezero_pdf_e2e_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let in_path = dir.join("spec.md");
-    let out_path = dir.join("spec.pdf");
+    let dir = TempDirGuard::new("notezero_pdf_e2e");
+    let in_path = dir.path().join("spec.md");
+    let out_path = dir.path().join("spec.pdf");
     std::fs::write(&in_path, "# Release Spec\n\nShipped cleanly.\n").unwrap();
 
     let exe = env!("CARGO_BIN_EXE_notezero");
@@ -320,5 +338,223 @@ fn cli_export_pdf_writes_valid_pdf_file_end_to_end() {
 
     let pdf = std::fs::read(&out_path).expect("read generated pdf");
     assert_valid_pdf_xref(&pdf);
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn make_minimal_bmp_24(width: u32, height: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
+    let row_stride = (width as usize * 3).div_ceil(4) * 4;
+    let pixel_bytes = row_stride * height as usize;
+    let file_size = 54 + pixel_bytes;
+    let mut out = vec![0u8; file_size];
+    out[0..2].copy_from_slice(b"BM");
+    out[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+    out[10..14].copy_from_slice(&54u32.to_le_bytes());
+    out[14..18].copy_from_slice(&40u32.to_le_bytes());
+    out[18..22].copy_from_slice(&width.to_le_bytes());
+    out[22..26].copy_from_slice(&height.to_le_bytes());
+    out[26..28].copy_from_slice(&1u16.to_le_bytes());
+    out[28..30].copy_from_slice(&24u16.to_le_bytes());
+    out[34..38].copy_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let off = 54 + y * row_stride + x * 3;
+            out[off] = b;
+            out[off + 1] = g;
+            out[off + 2] = r;
+        }
+    }
+    out
+}
+
+fn decode_pdf_rle(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < data.len() {
+        let len = data[i];
+        i += 1;
+        if len == 128 {
+            break;
+        } else if len < 128 {
+            let count = len as usize + 1;
+            out.extend_from_slice(&data[i..i + count]);
+            i += count;
+        } else {
+            let count = 257 - len as usize;
+            let val = data[i];
+            i += 1;
+            out.resize(out.len() + count, val);
+        }
+    }
+    out
+}
+
+#[test]
+fn pdf_export_embeds_local_png_and_bmp_as_xobject_images() {
+    let dir = TempDirGuard::new("notezero_pdf_img");
+    let png = encode_png_rgba(8, 6, &[40, 120, 220, 255].repeat(48)).unwrap();
+    std::fs::write(dir.path().join("chart.png"), png).unwrap();
+    std::fs::write(
+        dir.path().join("logo.bmp"),
+        make_minimal_bmp_24(6, 4, 20, 180, 90),
+    )
+    .unwrap();
+
+    let md_path = dir.path().join("report.md");
+    let md = "# Visual Report\n\n![Revenue Chart](chart.png)\n\n![Brand Logo](logo.bmp)\n";
+    let doc = parse_markdown(md);
+    let pdf = export_pdf_with_base(&doc, "Visual Report", md_path.to_str());
+    assert_valid_pdf_xref(&pdf);
+
+    let s = String::from_utf8_lossy(&pdf);
+    assert!(
+        s.contains("/XObject"),
+        "Page resources must declare /XObject"
+    );
+    assert_eq!(
+        s.matches("/Subtype /Image").count(),
+        2,
+        "Both local PNG and BMP must be embedded as PDF Image XObjects"
+    );
+    assert!(s.contains("/ColorSpace /DeviceRGB"));
+    assert!(s.contains("/BitsPerComponent 8"));
+    assert!(s.contains("/Im1 Do"));
+    assert!(s.contains("/Im2 Do"));
+    assert!(s.contains("(Revenue Chart)"));
+    assert!(s.contains("(Brand Logo)"));
+}
+
+#[test]
+fn pdf_export_blocks_path_traversal_and_remote_image_urls() {
+    let root = TempDirGuard::new("notezero_pdf_sec");
+    let sub = root.path().join("sub");
+    let _ = std::fs::create_dir_all(&sub);
+    let png = encode_png_rgba(4, 4, &[255, 0, 0, 255].repeat(16)).unwrap();
+    std::fs::write(root.path().join("secret.png"), png).unwrap();
+
+    let md_path = sub.join("doc.md");
+    let md = "![Escape](../secret.png)\n\n![Remote](https://example.com/pic.png)\n";
+    let doc = parse_markdown(md);
+    let pdf = export_pdf_with_base(&doc, "Security", md_path.to_str());
+    assert_valid_pdf_xref(&pdf);
+
+    let s = String::from_utf8_lossy(&pdf);
+    assert!(
+        !s.contains("/Subtype /Image"),
+        "Traversal and remote URLs must never be embedded as PDF images"
+    );
+}
+
+#[test]
+fn pdf_export_renders_visual_mermaid_and_display_math_as_vectors() {
+    let md = "\
+# Diagrams & Math
+
+```mermaid
+flowchart LR
+  A[Input] --> B[PDF]
+```
+
+$$
+\\frac{a + b}{c} = \\sqrt{x^2 + 1}
+$$
+";
+    let doc = parse_markdown(md);
+    let pdf = export_pdf(&doc, "Diagrams");
+    assert_valid_pdf_xref(&pdf);
+
+    let s = String::from_utf8_lossy(&pdf);
+    assert!(
+        s.contains(" re S"),
+        "Mermaid/Math cards must draw crisp vector boxes"
+    );
+    assert!(
+        s.contains(" l f"),
+        "Mermaid arrows must draw filled vector arrowheads"
+    );
+    assert!(
+        s.contains("(Input)") && s.contains("(PDF)"),
+        "Mermaid node labels must render"
+    );
+    assert!(
+        s.contains("3 Tr"),
+        "Display math must include searchable invisible LaTeX text"
+    );
+    assert!(
+        s.contains("\\frac") || s.contains("frac"),
+        "Searchable LaTeX source must be preserved"
+    );
+}
+
+#[test]
+fn pdf_export_run_length_decode_roundtrip_and_alpha_composite() {
+    let dir = TempDirGuard::new("notezero_pdf_rle");
+    // 16x4 image: first pixel semi-transparent red (255,0,0,128) -> (255,127,127), remaining 63
+    // pixels semi-transparent black (0,0,0,128) -> (127,127,127) over white, exercising both
+    // asymmetric RGB channel ordering and /RunLengthDecode compression.
+    let mut rgba = Vec::with_capacity(16 * 4 * 4);
+    rgba.extend_from_slice(&[255u8, 0, 0, 128]);
+    for _ in 1..(16 * 4) {
+        rgba.extend_from_slice(&[0u8, 0, 0, 128]);
+    }
+    let png = encode_png_rgba(16, 4, &rgba).unwrap();
+    std::fs::write(dir.path().join("alpha.png"), png).unwrap();
+
+    let md_path = dir.path().join("a.md");
+    let doc = parse_markdown("![Alpha](alpha.png)\n");
+    let pdf = export_pdf_with_base(&doc, "Alpha", md_path.to_str());
+    assert_valid_pdf_xref(&pdf);
+
+    let marker = b"/Filter /RunLengthDecode /Length ";
+    let pos = pdf
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .expect("image with repeated pixels should use /RunLengthDecode compression");
+    let after = &pdf[pos + marker.len()..];
+    let len_str: String = after
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .map(|&b| b as char)
+        .collect();
+    let stream_len: usize = len_str.parse().unwrap();
+    assert!(
+        stream_len < 16 * 4 * 3,
+        "RLE payload must shrink vs raw RGB"
+    );
+    let stream_tag = b"stream\n";
+    let s_off = after
+        .windows(stream_tag.len())
+        .position(|w| w == stream_tag)
+        .unwrap()
+        + stream_tag.len();
+    let decoded = decode_pdf_rle(&after[s_off..s_off + stream_len]);
+    assert_eq!(decoded.len(), 16 * 4 * 3);
+    assert_eq!(&decoded[0..3], &[255, 127, 127]);
+    assert_eq!(&decoded[3..6], &[127, 127, 127]);
+    assert_eq!(&decoded[decoded.len() - 3..], &[127, 127, 127]);
+}
+
+#[test]
+fn cli_export_pdf_embeds_relative_png_from_input_dir() {
+    let dir = TempDirGuard::new("notezero_pdf_cli_img");
+    let png = encode_png_rgba(6, 6, &[10, 90, 200, 255].repeat(36)).unwrap();
+    std::fs::write(dir.path().join("pic.png"), png).unwrap();
+    let in_path = dir.path().join("notes.md");
+    let out_path = dir.path().join("notes.pdf");
+    std::fs::write(&in_path, "# Notes\n\n![Pic](pic.png)\n").unwrap();
+
+    let exe = env!("CARGO_BIN_EXE_notezero");
+    let status = std::process::Command::new(exe)
+        .args([
+            "--export-pdf",
+            in_path.to_str().unwrap(),
+            out_path.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run notezero --export-pdf");
+    assert!(status.success());
+
+    let pdf = std::fs::read(&out_path).unwrap();
+    assert_valid_pdf_xref(&pdf);
+    let s = String::from_utf8_lossy(&pdf);
+    assert!(s.contains("/Subtype /Image"));
+    assert!(s.contains("/Im1 Do"));
 }

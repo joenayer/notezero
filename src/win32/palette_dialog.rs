@@ -5,22 +5,21 @@ use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, SetBkColor,
-    SetTextColor, UpdateWindow, HBRUSH, HDC, PAINTSTRUCT,
+    CreateSolidBrush, DeleteObject, InvalidateRect, UpdateWindow, HBRUSH,
 };
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA,
-    HMENU, IDC_ARROW, LBN_DBLCLK, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
+    IDC_ARROW, LBN_DBLCLK, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
     LB_RESETCONTENT, LB_SETCURSEL, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SETFONT, WNDCLASSEXW,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_CTLCOLORLISTBOX, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WNDCLASSEXW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use notezero::core::command_palette::fuzzy_score;
@@ -352,50 +351,33 @@ fn run_palette_modal(app: &mut AppState, title_str: &str, entries: Vec<PaletteEn
     let list_y = pad + search_h + gap;
     let list_h = (client_h - list_y - pad).max(scale_dp(120, dpi));
 
-    let edit_cls = to_wide("EDIT");
-    let empty_w = to_wide("");
-    let search_hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            edit_cls.as_ptr(),
-            empty_w.as_ptr(),
+    let (search_hwnd, list_hwnd) = unsafe {
+        use crate::win32::fluent_draw::create_child_control;
+        let s = create_child_control(
+            ("EDIT", ""),
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            pad,
-            pad,
-            client_w - pad * 2,
-            search_h,
+            [pad, pad, client_w - pad * 2, search_h],
             hwnd,
-            IDC_PALETTE_SEARCH as HMENU,
+            IDC_PALETTE_SEARCH,
             hinst,
-            std::ptr::null(),
-        )
-    };
-    let list_cls = to_wide("LISTBOX");
-    let list_hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            list_cls.as_ptr(),
-            empty_w.as_ptr(),
+            fonts.ui,
+        );
+        let l = create_child_control(
+            ("LISTBOX", ""),
             WS_CHILD
                 | WS_VISIBLE
                 | WS_BORDER
                 | WS_VSCROLL
                 | WS_TABSTOP
                 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
-            pad,
-            list_y,
-            client_w - pad * 2,
-            list_h,
+            [pad, list_y, client_w - pad * 2, list_h],
             hwnd,
-            IDC_PALETTE_LIST as HMENU,
+            IDC_PALETTE_LIST,
             hinst,
-            std::ptr::null(),
-        )
+            fonts.ui,
+        );
+        (s, l)
     };
-    unsafe {
-        SendMessageW(search_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-        SendMessageW(list_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-    }
 
     let bg_brush = unsafe { CreateSolidBrush(app.palette.window_bg) };
     let surface_brush = unsafe { CreateSolidBrush(app.palette.surface_bg) };
@@ -503,30 +485,15 @@ unsafe extern "system" fn palette_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let mut cr = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            unsafe {
-                GetClientRect(hwnd, &mut cr);
-                FillRect(hdc, &cr, st.surface_brush);
-                EndPaint(hwnd, &ps);
-            }
-            0
-        }
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            let hdc = wparam as HDC;
-            unsafe {
-                SetTextColor(hdc, st.palette.text_primary);
-                SetBkColor(hdc, st.palette.window_bg);
-            }
-            st.bg_brush as LRESULT
-        }
+        WM_PAINT => unsafe { crate::win32::fluent_draw::paint_solid_bg(hwnd, st.surface_brush) },
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => unsafe {
+            crate::win32::fluent_draw::ctl_color(
+                wparam,
+                st.palette.text_primary,
+                st.palette.window_bg,
+                st.bg_brush,
+            )
+        },
         WM_COMMAND => {
             let cmd_id = wparam & 0xFFFF;
             let notify = ((wparam >> 16) & 0xFFFF) as u16;

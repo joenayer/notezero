@@ -2,13 +2,14 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID,
-    SRCCOPY, TRANSPARENT,
+    DrawTextW, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, TRANSPARENT,
 };
 
-use crate::win32::fluent_draw::{fill_and_stroke_round_rect, fill_circle, fill_round_rect};
+use crate::win32::fluent_draw::{
+    draw_line_color, draw_text_in as draw_text_ref, fill_and_stroke_round_rect, fill_circle,
+    fill_round_rect, fill_solid_rect, BackBuffer,
+};
 use crate::win32::tab_bar::{compute_layout, TabBarState, TabHit, TabSummary};
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
@@ -56,6 +57,12 @@ pub struct TabBarPaintCtx<'a> {
     pub metrics: &'a LayoutMetrics,
 }
 
+unsafe fn draw_text_in(hdc: HDC, font: HFONT, color: u32, text: &str, mut rect: RECT, flags: u32) {
+    draw_text_ref(hdc, font, color, text, &mut rect, flags);
+}
+
+const DT_CENTER_LINE: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+
 /// Double-buffered ClearType owner-draw paint of the Windows 11 Fluent 2 tab strip.
 pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
     let w = (rect.right - rect.left).max(1);
@@ -80,13 +87,9 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
     let f = ctx.fonts;
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
-
-        let bg_brush = CreateSolidBrush(p.tab_strip_bg);
-        FillRect(mem_dc, &local_rect, bg_brush);
-        DeleteObject(bg_brush);
+        let bb = BackBuffer::begin(hdc, rect);
+        let mem_dc = bb.dc;
+        fill_solid_rect(mem_dc, &local_rect, p.tab_strip_bg);
 
         let old_font = SelectObject(mem_dc, f.ui);
         SetBkMode(mem_dc, TRANSPARENT as i32);
@@ -114,61 +117,47 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
         } else {
             p.text_primary
         };
-        SetTextColor(mem_dc, out_fg);
         if layout.compact {
-            SelectObject(mem_dc, f.icon);
-            let mut r = out_r;
-            let gw = to_wide(GLYPH_OUTLINE);
-            DrawTextW(
-                mem_dc,
-                gw.as_ptr(),
-                -1,
-                &mut r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            draw_text_in(mem_dc, f.icon, out_fg, GLYPH_OUTLINE, out_r, DT_CENTER_LINE);
         } else {
             let icon_w = scale_dp(22, dpi);
-            let mut icon_r = RECT {
+            let icon_r = RECT {
                 left: out_r.left + scale_dp(6, dpi),
                 top: out_r.top,
                 right: out_r.left + scale_dp(6, dpi) + icon_w,
                 bottom: out_r.bottom,
             };
-            SelectObject(mem_dc, f.icon);
-            let gw = to_wide(GLYPH_OUTLINE);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                gw.as_ptr(),
-                -1,
-                &mut icon_r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                f.icon,
+                out_fg,
+                GLYPH_OUTLINE,
+                icon_r,
+                DT_CENTER_LINE,
             );
-            let mut lbl_r = RECT {
+            let lbl_r = RECT {
                 left: icon_r.right + scale_dp(2, dpi),
                 top: out_r.top,
                 right: out_r.right - scale_dp(4, dpi),
                 bottom: out_r.bottom,
             };
-            SelectObject(
+            let lbl_f = if ctx.show_outline {
+                f.ui_semibold
+            } else {
+                f.ui
+            };
+            draw_text_in(
                 mem_dc,
-                if ctx.show_outline {
-                    f.ui_semibold
-                } else {
-                    f.ui
-                },
-            );
-            let lw = to_wide("Outline");
-            DrawTextW(
-                mem_dc,
-                lw.as_ptr(),
-                -1,
-                &mut lbl_r,
+                lbl_f,
+                out_fg,
+                "Outline",
+                lbl_r,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
             );
         }
 
         // Optional horizontal tab scroll buttons
-        if let Some(mut sl) = layout.scroll_left_rect {
+        if let Some(sl) = layout.scroll_left_rect {
             let bg = if ctx.state.pressed == TabHit::ScrollLeft {
                 p.pressed_bg
             } else if ctx.state.hover == TabHit::ScrollLeft {
@@ -177,18 +166,16 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 p.tab_strip_bg
             };
             fill_pill(mem_dc, sl, bg, bg, radius);
-            SelectObject(mem_dc, f.icon_small);
-            SetTextColor(mem_dc, p.text_primary);
-            let gw = to_wide(GLYPH_CHEVRON_LEFT);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                gw.as_ptr(),
-                -1,
-                &mut sl,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                f.icon_small,
+                p.text_primary,
+                GLYPH_CHEVRON_LEFT,
+                sl,
+                DT_CENTER_LINE,
             );
         }
-        if let Some(mut sr) = layout.scroll_right_rect {
+        if let Some(sr) = layout.scroll_right_rect {
             let bg = if ctx.state.pressed == TabHit::ScrollRight {
                 p.pressed_bg
             } else if ctx.state.hover == TabHit::ScrollRight {
@@ -197,15 +184,13 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 p.tab_strip_bg
             };
             fill_pill(mem_dc, sr, bg, bg, radius);
-            SelectObject(mem_dc, f.icon_small);
-            SetTextColor(mem_dc, p.text_primary);
-            let gw = to_wide(GLYPH_CHEVRON_RIGHT);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                gw.as_ptr(),
-                -1,
-                &mut sr,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                f.icon_small,
+                p.text_primary,
+                GLYPH_CHEVRON_RIGHT,
+                sr,
+                DT_CENTER_LINE,
             );
         }
 
@@ -249,9 +234,7 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                     bottom: tr.top + scale_dp(3, dpi).max(2),
                 };
                 if accent_r.right > accent_r.left {
-                    let ab = CreateSolidBrush(p.accent);
-                    FillRect(mem_dc, &accent_r, ab);
-                    DeleteObject(ab);
+                    fill_solid_rect(mem_dc, &accent_r, p.accent);
                 }
             }
 
@@ -316,31 +299,28 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 fill_circle(mem_dc, dot_cx, dot_cy, dot_d, dot_color);
                 title_r.left += dot_d + scale_dp(6, dpi);
             }
-            SelectObject(mem_dc, if tab.active { f.ui_semibold } else { f.ui });
-            SetTextColor(
-                mem_dc,
-                if tab.active {
-                    p.text_primary
-                } else {
-                    p.text_muted
-                },
-            );
             if title_r.right > title_r.left + scale_dp(8, dpi) {
                 let approx_chars = ((title_r.right - title_r.left) / scale_dp(7, dpi).max(1))
                     .clamp(6, 48) as usize;
                 let truncated = middle_truncate_filename(&tab.title, approx_chars);
-                let tw = to_wide(&truncated);
-                DrawTextW(
+                let title_font = if tab.active { f.ui_semibold } else { f.ui };
+                let title_fg = if tab.active {
+                    p.text_primary
+                } else {
+                    p.text_muted
+                };
+                draw_text_in(
                     mem_dc,
-                    tw.as_ptr(),
-                    -1,
-                    &mut title_r,
+                    title_font,
+                    title_fg,
+                    &truncated,
+                    title_r,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
             }
 
             // Close button icon (\u{E711})
-            let mut cr = vt.close_rect;
+            let cr = vt.close_rect;
             let close_hit = TabHit::CloseTab(vt.index);
             if ctx.state.pressed == close_hit || ctx.state.hover == close_hit {
                 let cbg = if ctx.state.pressed == close_hit {
@@ -359,27 +339,16 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                     fill_pill(mem_dc, pill_r, cbg, cbg, scale_dp(4, dpi));
                 }
             }
-            SelectObject(mem_dc, f.icon_small);
-            SetTextColor(
-                mem_dc,
-                if ctx.state.hover == close_hit {
-                    p.text_primary
-                } else {
-                    p.text_muted
-                },
-            );
-            let cw = to_wide(GLYPH_CLOSE);
-            DrawTextW(
-                mem_dc,
-                cw.as_ptr(),
-                -1,
-                &mut cr,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            let c_fg = if ctx.state.hover == close_hit {
+                p.text_primary
+            } else {
+                p.text_muted
+            };
+            draw_text_in(mem_dc, f.icon_small, c_fg, GLYPH_CLOSE, cr, DT_CENTER_LINE);
         }
 
         // New tab '+' button (\u{E710})
-        let mut add_r = layout.add_rect;
+        let add_r = layout.add_rect;
         if add_r.right > add_r.left + scale_dp(8, dpi) {
             let add_bg = if ctx.state.pressed == TabHit::NewTab {
                 p.pressed_bg
@@ -389,15 +358,13 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 p.tab_strip_bg
             };
             fill_pill(mem_dc, add_r, add_bg, add_bg, radius);
-            SelectObject(mem_dc, f.icon);
-            SetTextColor(mem_dc, p.text_primary);
-            let pw = to_wide(GLYPH_ADD);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                pw.as_ptr(),
-                -1,
-                &mut add_r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                f.icon,
+                p.text_primary,
+                GLYPH_ADD,
+                add_r,
+                DT_CENTER_LINE,
             );
         }
 
@@ -413,48 +380,29 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 p.tab_active_bg
             };
             fill_pill(mem_dc, cr_r, cr_bg, p.control_stroke, radius);
-            SetTextColor(mem_dc, p.accent);
             if layout.compact {
-                SelectObject(mem_dc, f.icon);
-                let mut r = cr_r;
-                let gw = to_wide(GLYPH_COPY);
-                DrawTextW(
-                    mem_dc,
-                    gw.as_ptr(),
-                    -1,
-                    &mut r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
+                draw_text_in(mem_dc, f.icon, p.accent, GLYPH_COPY, cr_r, DT_CENTER_LINE);
             } else {
                 let icon_w = scale_dp(20, dpi);
-                let mut icon_r = RECT {
+                let icon_r = RECT {
                     left: cr_r.left + scale_dp(6, dpi),
                     top: cr_r.top,
                     right: cr_r.left + scale_dp(6, dpi) + icon_w,
                     bottom: cr_r.bottom,
                 };
-                SelectObject(mem_dc, f.icon);
-                let gw = to_wide(GLYPH_COPY);
-                DrawTextW(
-                    mem_dc,
-                    gw.as_ptr(),
-                    -1,
-                    &mut icon_r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                let mut lbl_r = RECT {
+                draw_text_in(mem_dc, f.icon, p.accent, GLYPH_COPY, icon_r, DT_CENTER_LINE);
+                let lbl_r = RECT {
                     left: icon_r.right + scale_dp(2, dpi),
                     top: cr_r.top,
                     right: cr_r.right - scale_dp(4, dpi),
                     bottom: cr_r.bottom,
                 };
-                SelectObject(mem_dc, f.ui_semibold);
-                let lw = to_wide("Copy Rich");
-                DrawTextW(
+                draw_text_in(
                     mem_dc,
-                    lw.as_ptr(),
-                    -1,
-                    &mut lbl_r,
+                    f.ui_semibold,
+                    p.accent,
+                    "Copy Rich",
+                    lbl_r,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
             }
@@ -498,17 +446,14 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 fill_pill(mem_dc, thumb_r, p.hover_bg, p.hover_bg, scale_dp(4, dpi));
             }
 
-            SelectObject(mem_dc, if selected { f.ui_semibold } else { f.ui });
-            SetTextColor(
-                mem_dc,
-                if selected {
-                    p.accent
-                } else if ctx.state.hover == seg_hit {
-                    p.text_primary
-                } else {
-                    p.text_muted
-                },
-            );
+            let m_font = if selected { f.ui_semibold } else { f.ui };
+            let m_fg = if selected {
+                p.accent
+            } else if ctx.state.hover == seg_hit {
+                p.text_primary
+            } else {
+                p.text_muted
+            };
             let label = match (seg_mode, layout.compact) {
                 (ReaderMode::Reader, false) => "Reader",
                 (ReaderMode::Split, false) => "Split",
@@ -517,15 +462,7 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 (ReaderMode::Split, true) => "Split",
                 (ReaderMode::Source, true) => "Src",
             };
-            let mut draw_r = thumb_r;
-            let lw = to_wide(label);
-            DrawTextW(
-                mem_dc,
-                lw.as_ptr(),
-                -1,
-                &mut draw_r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            draw_text_in(mem_dc, m_font, m_fg, label, thumb_r, DT_CENTER_LINE);
         }
 
         // Bottom hairline divider — split around active tab so it merges cleanly into command bar
@@ -535,28 +472,18 @@ pub fn paint_tab_bar(hdc: HDC, rect: RECT, ctx: &TabBarPaintCtx<'_>) {
                 .filter(|t| t.active)
                 .map(|_| (vt.tab_rect.left + 1, vt.tab_rect.right - 1))
         });
-        let border_pen = CreatePen(PS_SOLID, 1, p.border);
-        let old_pen = SelectObject(mem_dc, border_pen);
         if let Some((al, ar)) = active_span {
             if al > 0 {
-                MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
-                LineTo(mem_dc, al, h - 1);
+                draw_line_color(mem_dc, 0, h - 1, al, h - 1, p.border);
             }
             if ar < w {
-                MoveToEx(mem_dc, ar, h - 1, std::ptr::null_mut());
-                LineTo(mem_dc, w, h - 1);
+                draw_line_color(mem_dc, ar, h - 1, w, h - 1, p.border);
             }
         } else {
-            MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
-            LineTo(mem_dc, w, h - 1);
+            draw_line_color(mem_dc, 0, h - 1, w, h - 1, p.border);
         }
-        SelectObject(mem_dc, old_pen);
-        DeleteObject(border_pen);
 
         SelectObject(mem_dc, old_font);
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
 }

@@ -2,9 +2,7 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-    DeleteObject, EndPaint, FillRect, SelectObject, SetBkMode, DT_CENTER, DT_LEFT, PAINTSTRUCT,
-    SRCCOPY, TRANSPARENT,
+    BeginPaint, EndPaint, SelectObject, SetBkMode, DT_CENTER, DT_LEFT, PAINTSTRUCT, TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -12,7 +10,7 @@ use notezero::core::design_tokens::scale_dp;
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::fluent_controls::{draw_label, rc, DrawCtx, SettingsHit};
-use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::fluent_draw::{fill_and_stroke_round_rect, fill_solid_rect, BackBuffer};
 use crate::win32::settings_dialog::SettingsDlgState;
 
 pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
@@ -37,12 +35,9 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
     st.hits.clear();
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
-        let bg = CreateSolidBrush(p.surface_bg);
-        FillRect(mem_dc, &cr, bg);
-        DeleteObject(bg);
+        let bb = BackBuffer::begin(hdc, cr);
+        let mem_dc = bb.dc;
+        fill_solid_rect(mem_dc, &cr, p.surface_bg);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
         let pad = scale_dp(18, dpi);
@@ -332,10 +327,7 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
         dctx.button(done_r, "Done", true, SettingsHit::Close, ctrl_rad);
 
         SelectObject(mem_dc, old_font);
-        BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
     unsafe {
         EndPaint(st.hwnd, &ps);

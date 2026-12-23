@@ -3,15 +3,13 @@
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject,
-    SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+    ClientToScreen, SelectObject, SetBkMode, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, TRANSPARENT,
 };
 
-use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::fluent_draw::{
+    draw_line_color, draw_text_in, fill_round_rect, fill_solid_rect, BackBuffer,
+};
 use crate::win32::theme::{Palette, UiFonts};
-use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 
 const GLYPH_SETTINGS: &str = "\u{E713}";
@@ -187,13 +185,10 @@ pub fn paint_command_bar(
     let radius = scale_dp(4, metrics.dpi);
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
+        let bb = BackBuffer::begin(hdc, rect);
+        let mem_dc = bb.dc;
 
-        let bg_brush = CreateSolidBrush(palette.surface_bg);
-        FillRect(mem_dc, &local, bg_brush);
-        DeleteObject(bg_brush);
+        fill_solid_rect(mem_dc, &local, palette.surface_bg);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
         let old_font = SelectObject(mem_dc, fonts.ui);
@@ -212,12 +207,11 @@ pub fn paint_command_bar(
             if let Some(color) = pill_bg {
                 fill_round_rect(mem_dc, r, color, radius);
             }
-            SetTextColor(mem_dc, palette.text_primary);
-            let lw = to_wide(label);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                lw.as_ptr(),
-                -1,
+                std::ptr::null_mut(),
+                palette.text_primary,
+                label,
                 &mut r,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
@@ -236,30 +230,20 @@ pub fn paint_command_bar(
             if let Some(color) = pill_bg {
                 fill_round_rect(mem_dc, sr, color, radius);
             }
-            SelectObject(mem_dc, fonts.icon);
-            SetTextColor(mem_dc, palette.text_primary);
-            let gw = to_wide(GLYPH_SETTINGS);
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                gw.as_ptr(),
-                -1,
+                fonts.icon,
+                palette.text_primary,
+                GLYPH_SETTINGS,
                 &mut sr,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
         }
 
         // Bottom hairline divider
-        let border_pen = CreatePen(PS_SOLID, 1, palette.border);
-        let old_p = SelectObject(mem_dc, border_pen);
-        MoveToEx(mem_dc, 0, h - 1, std::ptr::null_mut());
-        LineTo(mem_dc, w, h - 1);
-        SelectObject(mem_dc, old_p);
-        DeleteObject(border_pen);
+        draw_line_color(mem_dc, 0, h - 1, w, h - 1, palette.border);
 
         SelectObject(mem_dc, old_font);
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
 }

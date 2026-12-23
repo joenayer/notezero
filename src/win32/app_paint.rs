@@ -2,10 +2,7 @@
 //! split-view divider, and status bar).
 
 use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, LineTo, MoveToEx,
-    SelectObject, PAINTSTRUCT, PS_SOLID,
-};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, FillRect, PAINTSTRUCT};
 
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::DocFormat;
@@ -79,12 +76,14 @@ impl AppState {
             };
             unsafe {
                 FillRect(hdc, &fb_r, self.surface_brush);
-                let pen = CreatePen(PS_SOLID, 1, self.palette.border);
-                let old_p = SelectObject(hdc, pen);
-                MoveToEx(hdc, fb_r.left, fb_r.bottom - 1, std::ptr::null_mut());
-                LineTo(hdc, fb_r.right, fb_r.bottom - 1);
-                SelectObject(hdc, old_p);
-                DeleteObject(pen);
+                crate::win32::fluent_draw::draw_line_color(
+                    hdc,
+                    fb_r.left,
+                    fb_r.bottom - 1,
+                    fb_r.right,
+                    fb_r.bottom - 1,
+                    self.palette.border,
+                );
             }
             self.find_bar
                 .paint_badge(hdc, &self.palette, &self.ui_fonts, metrics.dpi);
@@ -150,16 +149,16 @@ impl AppState {
                 self.palette.surface_bg
             };
             unsafe {
-                let brush = CreateSolidBrush(bg_color);
-                FillRect(hdc, &div_r, brush);
-                DeleteObject(brush);
+                crate::win32::fluent_draw::fill_solid_rect(hdc, &div_r, bg_color);
                 let cx = (div_r.left + div_r.right) / 2;
-                let pen = CreatePen(PS_SOLID, 1, self.palette.border);
-                let old_p = SelectObject(hdc, pen);
-                MoveToEx(hdc, cx, div_r.top, std::ptr::null_mut());
-                LineTo(hdc, cx, div_r.bottom);
-                SelectObject(hdc, old_p);
-                DeleteObject(pen);
+                crate::win32::fluent_draw::draw_line_color(
+                    hdc,
+                    cx,
+                    div_r.top,
+                    cx,
+                    div_r.bottom,
+                    self.palette.border,
+                );
             }
             if self.split_dragging || self.split_hover {
                 let grip_w = scale_dp(2, self.dpi).max(2);

@@ -424,15 +424,18 @@ pub(crate) fn render_math_block(
             ctx.palette.border,
         );
         unsafe {
-            let pen = CreatePen(PS_SOLID, 1, ctx.palette.text_primary);
-            let old = SelectObject(ctx.dc, pen);
             for seg in &scene.segs {
                 let (x1, y1) = sc.pt(seg.x1, seg.y1);
                 let (x2, y2) = sc.pt(seg.x2, seg.y2);
-                gdi_seg(ctx.dc, x1, y1 - ctx.scroll_y, x2, y2 - ctx.scroll_y);
+                crate::win32::fluent_draw::draw_line_color(
+                    ctx.dc,
+                    x1,
+                    y1 - ctx.scroll_y,
+                    x2,
+                    y2 - ctx.scroll_y,
+                    ctx.palette.text_primary,
+                );
             }
-            SelectObject(ctx.dc, old);
-            DeleteObject(pen);
         }
         for run in &scene.runs {
             let (rx, ry) = sc.pt(run.x, run.y);
