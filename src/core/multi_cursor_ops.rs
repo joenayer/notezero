@@ -8,6 +8,14 @@ use crate::core::multi_cursor::{
 /// Upper bound on carets created by `select_all_occurrences` to prevent OOM on huge buffers.
 pub const MAX_MULTI_CARETS: usize = 10_000;
 
+/// Single-line half-open char-column selection span `[start_col, end_col)` on `line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct CaretSpan {
+    pub line: usize,
+    pub start_col: usize,
+    pub end_col: usize,
+}
+
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -47,12 +55,21 @@ pub fn word_at_caret(text: &str, caret: Caret) -> Option<&str> {
 }
 
 /// Finds all non-overlapping occurrences of `query` in `text` in a single `O(N)` pass and
-/// returns carets at the end of each match (capped at `MAX_MULTI_CARETS`, deduped).
-pub(crate) fn find_all_occurrence_carets(text: &str, query: &str) -> Vec<Caret> {
+/// returns carets at the end of each match plus per-caret selection spans for single-line queries
+/// (capped at `MAX_MULTI_CARETS`, deduped). Multi-line queries return empty spans to avoid
+/// cross-line span corruption.
+pub(crate) fn find_all_occurrence_spans(text: &str, query: &str) -> (Vec<Caret>, Vec<CaretSpan>) {
     if query.is_empty() || text.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
+    let single_line = !query.contains('\n') && !query.contains('\r');
+    let query_chars = if single_line {
+        query.chars().count()
+    } else {
+        0
+    };
     let mut found = Vec::new();
+    let mut spans = Vec::new();
     let mut line = 0usize;
     let mut line_start = 0usize;
     let mut last_byte = 0usize;
@@ -73,11 +90,214 @@ pub(crate) fn find_all_occurrence_carets(text: &str, query: &str) -> Vec<Caret> 
             .chars()
             .count();
         found.push(Caret { line, col });
+        if single_line && query_chars > 0 {
+            let start_col = col.saturating_sub(query_chars);
+            if start_col < col {
+                spans.push(CaretSpan {
+                    line,
+                    start_col,
+                    end_col: col,
+                });
+            }
+        }
         last_byte = end_byte;
         pos = end_byte;
     }
     found.dedup();
-    found
+    spans.dedup();
+    (found, spans)
+}
+
+/// Replaces all non-overlapping single-line `spans` simultaneously with `replacement` in reverse
+/// order, returning the updated LF-normalized text and the collapsed carets at each replacement's
+/// end (with same-line offsets shifted accurately).
+pub(crate) fn replace_caret_spans(
+    text: &str,
+    spans: &[CaretSpan],
+    replacement: &str,
+) -> (String, Vec<Caret>) {
+    let mut sorted: Vec<CaretSpan> = spans
+        .iter()
+        .copied()
+        .filter(|s| s.start_col < s.end_col)
+        .collect();
+    if sorted.is_empty() {
+        return (text.to_owned(), Vec::new());
+    }
+    crate::core::compact_sort_by(&mut sorted, |a, b| a.cmp(b));
+    let mut clean: Vec<CaretSpan> = Vec::with_capacity(sorted.len());
+    for sp in sorted {
+        if let Some(prev) = clean.last() {
+            if prev.line == sp.line && sp.start_col < prev.end_col {
+                continue;
+            }
+        }
+        clean.push(sp);
+    }
+    let mut lines: Vec<String> = split_lines_keep_empty(text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let inserted_chars = replacement.chars().count();
+    let mut carets = vec![Caret::default(); clean.len()];
+    for idx in (0..clean.len()).rev() {
+        let sp = clean[idx];
+        if let Some(line_str) = lines.get_mut(sp.line) {
+            let len_chars = line_str.chars().count();
+            let s = sp.start_col.min(len_chars);
+            let e = sp.end_col.min(len_chars).max(s);
+            let sb = char_to_byte(line_str, s);
+            let eb = char_to_byte(line_str, e);
+            line_str.replace_range(sb..eb, replacement);
+            let removed = e - s;
+            carets[idx] = Caret {
+                line: sp.line,
+                col: s.saturating_add(inserted_chars),
+            };
+            for later in &mut carets[(idx + 1)..] {
+                if later.line == sp.line {
+                    later.col = later
+                        .col
+                        .saturating_add(inserted_chars)
+                        .saturating_sub(removed);
+                } else {
+                    break;
+                }
+            }
+        } else {
+            carets[idx] = Caret {
+                line: sp.line,
+                col: sp.start_col,
+            };
+        }
+    }
+    carets.dedup();
+    (lines.join("\n"), carets)
+}
+
+pub(crate) fn replace_column_rect(text: &str, rect: ColumnRect, replacement: &str) -> String {
+    let mut lines: Vec<String> = split_lines_keep_empty(text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for line_idx in rect.top_line..=rect.bottom_line {
+        if let Some(line_str) = lines.get_mut(line_idx) {
+            let len_chars = line_str.chars().count();
+            let l_col = rect.left_col.min(len_chars);
+            let r_col = rect.right_col.min(len_chars).max(l_col);
+            let sb = char_to_byte(line_str, l_col);
+            let eb = char_to_byte(line_str, r_col);
+            line_str.replace_range(sb..eb, replacement);
+        }
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn apply_insert_carets(text: &str, carets: &mut Vec<Caret>, insert: &str) -> String {
+    if carets.is_empty() || insert.is_empty() {
+        return text.to_owned();
+    }
+    let mut lines: Vec<String> = split_lines_keep_empty(text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let insert_chars = insert.chars().count();
+    crate::core::compact_sort_by(carets, |a, b| a.cmp(b));
+    carets.dedup();
+    let mut updated = carets.clone();
+    for idx in (0..updated.len()).rev() {
+        let c = updated[idx];
+        if let Some(line_str) = lines.get_mut(c.line) {
+            let char_len = line_str.chars().count();
+            let col = c.col.min(char_len);
+            let byte_idx = char_to_byte(line_str, col);
+            line_str.insert_str(byte_idx, insert);
+            updated[idx] = Caret {
+                line: c.line,
+                col: col.saturating_add(insert_chars),
+            };
+            for later in &mut updated[(idx + 1)..] {
+                if later.line == c.line {
+                    later.col = later.col.saturating_add(insert_chars);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    *carets = updated;
+    lines.join("\n")
+}
+
+pub(crate) fn apply_backspace_carets(text: &str, carets: &mut Vec<Caret>) -> String {
+    if carets.is_empty() {
+        return text.to_owned();
+    }
+    let mut lines: Vec<String> = split_lines_keep_empty(text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    crate::core::compact_sort_by(carets, |a, b| a.cmp(b));
+    carets.dedup();
+    let mut updated = carets.clone();
+    for idx in (0..updated.len()).rev() {
+        let c = updated[idx];
+        if let Some(line_str) = lines.get_mut(c.line) {
+            let char_len = line_str.chars().count();
+            let col = c.col.min(char_len);
+            if col > 0 {
+                let start_b = char_to_byte(line_str, col - 1);
+                let end_b = char_to_byte(line_str, col);
+                line_str.replace_range(start_b..end_b, "");
+                updated[idx] = Caret {
+                    line: c.line,
+                    col: col - 1,
+                };
+                for later in &mut updated[(idx + 1)..] {
+                    if later.line == c.line {
+                        later.col = later.col.saturating_sub(1);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    updated.dedup();
+    *carets = updated;
+    lines.join("\n")
+}
+
+pub(crate) fn apply_delete_carets(text: &str, carets: &mut Vec<Caret>) -> String {
+    if carets.is_empty() {
+        return text.to_owned();
+    }
+    let mut lines: Vec<String> = split_lines_keep_empty(text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    crate::core::compact_sort_by(carets, |a, b| a.cmp(b));
+    carets.dedup();
+    for idx in (0..carets.len()).rev() {
+        let c = carets[idx];
+        if let Some(line_str) = lines.get_mut(c.line) {
+            let char_len = line_str.chars().count();
+            if c.col < char_len {
+                let sb = char_to_byte(line_str, c.col);
+                let eb = char_to_byte(line_str, c.col + 1);
+                line_str.replace_range(sb..eb, "");
+                for later in &mut carets[(idx + 1)..] {
+                    if later.line == c.line {
+                        later.col = later.col.saturating_sub(1);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    carets.dedup();
+    lines.join("\n")
 }
 
 /// Converts a 0-based `(line, char_col)` caret into a UTF-8 byte offset in `text`.

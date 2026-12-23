@@ -4,7 +4,7 @@
 //! selection copy/paste with zero panics and zero `unsafe`.
 
 pub use crate::core::multi_cursor_ops::{
-    byte_offset_to_caret, caret_to_byte_offset, word_at_caret, MAX_MULTI_CARETS,
+    byte_offset_to_caret, caret_to_byte_offset, word_at_caret, CaretSpan, MAX_MULTI_CARETS,
 };
 
 /// Upper bound on lines in a single rectangular column selection to prevent OOM caret allocation.
@@ -38,6 +38,8 @@ pub struct ColumnRect {
 #[derive(Debug, Clone, Default)]
 pub struct MultiCursorState {
     carets: Vec<Caret>,
+    spans: Vec<CaretSpan>,
+    span_query: Option<String>,
     column_rect: Option<ColumnRect>,
     column_anchor_col: Option<usize>,
     column_active_col: Option<usize>,
@@ -48,6 +50,8 @@ impl MultiCursorState {
     pub fn from_caret(c: Caret) -> Self {
         Self {
             carets: vec![c],
+            spans: Vec::new(),
+            span_query: None,
             column_rect: None,
             column_anchor_col: None,
             column_active_col: None,
@@ -73,12 +77,16 @@ impl MultiCursorState {
         &self.carets
     }
 
+    pub fn spans(&self) -> &[CaretSpan] {
+        &self.spans
+    }
+
     pub fn caret_count(&self) -> usize {
         self.carets.len()
     }
 
     pub fn is_multi(&self) -> bool {
-        self.carets.len() > 1 || self.column_rect.is_some()
+        self.carets.len() > 1 || self.column_rect.is_some() || self.spans.len() > 1
     }
 
     pub fn column_rect(&self) -> Option<ColumnRect> {
@@ -91,9 +99,15 @@ impl MultiCursorState {
         self.column_active_col = None;
     }
 
+    fn clear_spans(&mut self) {
+        self.spans.clear();
+        self.span_query = None;
+    }
+
     pub fn set_primary(&mut self, c: Caret) {
         self.carets.clear();
         self.carets.push(c);
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
     }
@@ -103,6 +117,7 @@ impl MultiCursorState {
         let first = self.carets.first().copied().unwrap_or_default();
         self.carets.clear();
         self.carets.push(first);
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
     }
@@ -115,6 +130,9 @@ impl MultiCursorState {
             if cols > 0 {
                 return Some(format!("{rows}x{cols} col"));
             }
+        }
+        if self.spans.len() > 1 {
+            return Some(format!("{} sels", self.spans.len()));
         }
         if self.carets.len() > 1 {
             return Some(format!("{} carets", self.carets.len()));
@@ -163,36 +181,49 @@ impl MultiCursorState {
         }
         crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         self.carets.dedup();
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
     }
 
-    /// Places carets at the end of every non-overlapping occurrence of `query` in `text`
-    /// (`Alt+F3` / Select All Occurrences), capped at `MAX_MULTI_CARETS`. Returns the number of
-    /// occurrences matched (`0` leaves existing carets unchanged).
+    /// Places carets and per-caret selection spans at every non-overlapping occurrence of `query`
+    /// in `text` (`Alt+F3` / Select All Occurrences), capped at `MAX_MULTI_CARETS`. Returns the
+    /// number of occurrences matched (`0` leaves existing carets unchanged).
     pub fn select_all_occurrences(&mut self, text: &str, query: &str) -> usize {
-        let found = crate::core::multi_cursor_ops::find_all_occurrence_carets(text, query);
+        let (found, spans) = crate::core::multi_cursor_ops::find_all_occurrence_spans(text, query);
         if found.is_empty() {
             return 0;
         }
         let count = found.len();
         self.carets = found;
+        self.span_query = (!spans.is_empty()).then(|| query.to_owned());
+        self.spans = spans;
         self.clear_rect();
         self.reset_undo_group();
         count
     }
 
     /// Finds the next occurrence of `query` after the last caret (wrapping once) and adds a caret
-    /// at its end (`Ctrl+D` semantics). Returns `true` if a new caret was added.
+    /// (and single-line selection span) at its end (`Ctrl+D` semantics). Returns `true` if added.
     pub fn add_next_occurrence(&mut self, text: &str, query: &str) -> bool {
         if query.is_empty() || text.is_empty() {
             return false;
         }
+        let single_line = !query.contains('\n') && !query.contains('\r');
+        let query_chars = if single_line {
+            query.chars().count()
+        } else {
+            0
+        };
         let anchor = self.carets.last().copied().unwrap_or_default();
         let start_byte = caret_to_byte_offset(text, anchor).min(text.len());
+        let mut wrap_end = start_byte.saturating_add(query.len()).min(text.len());
+        while wrap_end < text.len() && !text.is_char_boundary(wrap_end) {
+            wrap_end += 1;
+        }
         let mut search_pos = start_byte;
         for pass in 0..2 {
-            let end_limit = if pass == 0 { text.len() } else { start_byte };
+            let end_limit = if pass == 0 { text.len() } else { wrap_end };
             while search_pos < end_limit {
                 let Some(rel) = text[search_pos..end_limit].find(query) else {
                     break;
@@ -200,6 +231,38 @@ impl MultiCursorState {
                 let end_byte = search_pos + rel + query.len();
                 let candidate = byte_offset_to_caret(text, end_byte);
                 if !self.carets.contains(&candidate) {
+                    if single_line && query_chars > 0 {
+                        if !self.spans.is_empty() && self.span_query.as_deref() != Some(query) {
+                            self.clear_spans();
+                        }
+                        if self.spans.is_empty() && self.carets.len() == 1 {
+                            if text[..start_byte].ends_with(query) {
+                                let s_col = anchor.col.saturating_sub(query_chars);
+                                if s_col < anchor.col {
+                                    self.spans.push(CaretSpan {
+                                        line: anchor.line,
+                                        start_col: s_col,
+                                        end_col: anchor.col,
+                                    });
+                                }
+                            } else {
+                                self.carets.clear();
+                            }
+                        }
+                        let s_col = candidate.col.saturating_sub(query_chars);
+                        if s_col < candidate.col {
+                            self.spans.push(CaretSpan {
+                                line: candidate.line,
+                                start_col: s_col,
+                                end_col: candidate.col,
+                            });
+                            crate::core::compact_sort_by(&mut self.spans, |a, b| a.cmp(b));
+                            self.spans.dedup();
+                            self.span_query = Some(query.to_owned());
+                        }
+                    } else {
+                        self.clear_spans();
+                    }
                     self.carets.push(candidate);
                     crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
                     self.clear_rect();
@@ -224,6 +287,7 @@ impl MultiCursorState {
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
             self.carets.dedup();
         }
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
     }
@@ -247,6 +311,7 @@ impl MultiCursorState {
             self.carets.push(next);
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
         true
@@ -270,6 +335,7 @@ impl MultiCursorState {
             self.carets.push(prev);
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
+        self.clear_spans();
         self.clear_rect();
         self.reset_undo_group();
         true
@@ -284,6 +350,7 @@ impl MultiCursorState {
             .min(top_line.saturating_add(MAX_COLUMN_RECT_LINES - 1));
         let left_col = c1.min(c2);
         let right_col = c1.max(c2);
+        self.clear_spans();
         self.column_rect = Some(ColumnRect {
             top_line,
             bottom_line,
@@ -303,168 +370,69 @@ impl MultiCursorState {
     /// Inserts `insert` simultaneously at every active caret (clamping columns to line lengths)
     /// and advances each caret's column by `insert.chars().count()`.
     pub fn apply_insert(&mut self, text: &str, insert: &str) -> String {
-        if self.carets.is_empty() || insert.is_empty() {
-            return text.to_owned();
-        }
-        let mut lines: Vec<String> = split_lines_keep_empty(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let insert_chars = insert.chars().count();
-
-        // Process in reverse order so earlier carets on the same line never shift later offsets.
-        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
-        self.carets.dedup();
-        let mut updated = self.carets.clone();
-        for idx in (0..updated.len()).rev() {
-            let c = updated[idx];
-            if let Some(line_str) = lines.get_mut(c.line) {
-                let char_len = line_str.chars().count();
-                let col = c.col.min(char_len);
-                let byte_idx = char_to_byte(line_str, col);
-                line_str.insert_str(byte_idx, insert);
-                updated[idx] = Caret {
-                    line: c.line,
-                    col: col.saturating_add(insert_chars),
-                };
-                for later in &mut updated[(idx + 1)..] {
-                    if later.line == c.line {
-                        later.col = later.col.saturating_add(insert_chars);
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
-        self.carets = updated;
-        lines.join("\n")
+        self.clear_spans();
+        crate::core::multi_cursor_ops::apply_insert_carets(text, &mut self.carets, insert)
     }
 
     /// Deletes 1 character immediately before every active caret simultaneously.
     pub fn apply_backspace(&mut self, text: &str) -> String {
-        if self.carets.is_empty() {
-            return text.to_owned();
-        }
-        let mut lines: Vec<String> = split_lines_keep_empty(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
-        self.carets.dedup();
-        let mut updated = self.carets.clone();
-        for idx in (0..updated.len()).rev() {
-            let c = updated[idx];
-            if let Some(line_str) = lines.get_mut(c.line) {
-                let char_len = line_str.chars().count();
-                let col = c.col.min(char_len);
-                if col > 0 {
-                    let start_b = char_to_byte(line_str, col - 1);
-                    let end_b = char_to_byte(line_str, col);
-                    line_str.replace_range(start_b..end_b, "");
-                    updated[idx] = Caret {
-                        line: c.line,
-                        col: col - 1,
-                    };
-                    for later in &mut updated[(idx + 1)..] {
-                        if later.line == c.line {
-                            later.col = later.col.saturating_sub(1);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        updated.dedup();
-        self.carets = updated;
-        lines.join("\n")
+        self.clear_spans();
+        crate::core::multi_cursor_ops::apply_backspace_carets(text, &mut self.carets)
     }
 
     /// Forward-deletes 1 character immediately after every active caret within its line
     /// (matching `apply_backspace`'s single-line, LF-normalized internal buffer contract).
     pub fn apply_delete(&mut self, text: &str) -> String {
-        if self.carets.is_empty() {
-            return text.to_owned();
-        }
-        let mut lines: Vec<String> = split_lines_keep_empty(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
-        self.carets.dedup();
-        for idx in (0..self.carets.len()).rev() {
-            let c = self.carets[idx];
-            if let Some(line_str) = lines.get_mut(c.line) {
-                let char_len = line_str.chars().count();
-                if c.col < char_len {
-                    let sb = char_to_byte(line_str, c.col);
-                    let eb = char_to_byte(line_str, c.col + 1);
-                    line_str.replace_range(sb..eb, "");
-                    for later in &mut self.carets[(idx + 1)..] {
-                        if later.line == c.line {
-                            later.col = later.col.saturating_sub(1);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        self.carets.dedup();
-        lines.join("\n")
+        self.clear_spans();
+        crate::core::multi_cursor_ops::apply_delete_carets(text, &mut self.carets)
     }
 
-    /// Replaces the active non-empty `column_rect` on every spanned line with `insert` and
-    /// collapses to vertical carets, or falls back to `apply_insert`.
-    pub fn apply_replace_or_insert(&mut self, text: &str, insert: &str) -> String {
+    fn apply_spans_or_rect(&mut self, text: &str, replacement: &str) -> Option<String> {
+        if !self.spans.is_empty() {
+            let (out, carets) =
+                crate::core::multi_cursor_ops::replace_caret_spans(text, &self.spans, replacement);
+            self.clear_spans();
+            self.clear_rect();
+            if !carets.is_empty() {
+                self.carets = carets;
+            }
+            return Some(out);
+        }
         if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
-            let out = self.replace_column_rect(text, rect, insert);
-            let new_col = rect.left_col.saturating_add(insert.chars().count());
+            let out = crate::core::multi_cursor_ops::replace_column_rect(text, rect, replacement);
+            let new_col = rect.left_col.saturating_add(replacement.chars().count());
             self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, new_col);
+            return Some(out);
+        }
+        None
+    }
+
+    /// Replaces active per-caret selection spans or non-empty `column_rect` with `insert` and
+    /// collapses to carets, or falls back to `apply_insert`.
+    pub fn apply_replace_or_insert(&mut self, text: &str, insert: &str) -> String {
+        if let Some(out) = self.apply_spans_or_rect(text, insert) {
             return out;
         }
         self.clear_rect();
         self.apply_insert(text, insert)
     }
 
-    /// Deletes the active non-empty `column_rect` (if any), or runs `apply_backspace`.
+    /// Deletes active per-caret selection spans or non-empty `column_rect`, or runs `apply_backspace`.
     pub fn apply_backspace_or_rect(&mut self, text: &str) -> String {
-        if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
-            let out = self.replace_column_rect(text, rect, "");
-            self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, rect.left_col);
+        if let Some(out) = self.apply_spans_or_rect(text, "") {
             return out;
         }
         self.clear_rect();
         self.apply_backspace(text)
     }
 
-    /// Deletes the active non-empty `column_rect` (if any), or runs `apply_delete`.
+    /// Deletes active per-caret selection spans or non-empty `column_rect`, or runs `apply_delete`.
     pub fn apply_delete_or_rect(&mut self, text: &str) -> String {
-        if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
-            let out = self.replace_column_rect(text, rect, "");
-            self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, rect.left_col);
+        if let Some(out) = self.apply_spans_or_rect(text, "") {
             return out;
         }
         self.clear_rect();
         self.apply_delete(text)
-    }
-
-    fn replace_column_rect(&self, text: &str, rect: ColumnRect, replacement: &str) -> String {
-        let mut lines: Vec<String> = split_lines_keep_empty(text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        for line_idx in rect.top_line..=rect.bottom_line {
-            if let Some(line_str) = lines.get_mut(line_idx) {
-                let len_chars = line_str.chars().count();
-                let l_col = rect.left_col.min(len_chars);
-                let r_col = rect.right_col.min(len_chars).max(l_col);
-                let sb = char_to_byte(line_str, l_col);
-                let eb = char_to_byte(line_str, r_col);
-                line_str.replace_range(sb..eb, replacement);
-            }
-        }
-        lines.join("\n")
     }
 
     fn collapse_rect_to_carets(&mut self, text: &str, top: usize, bottom: usize, col: usize) {
@@ -522,6 +490,7 @@ impl MultiCursorState {
             return text.to_owned();
         }
         let single_row = paste_rows.len() == 1;
+        self.clear_spans();
         self.undo_edit_kind = None;
 
         if let Some(rect) = self.column_rect {

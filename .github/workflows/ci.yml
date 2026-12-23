@@ -47,7 +47,7 @@ jobs:
 
       - name: Cross-compile Windows x64 release binary & enforce sub-1 MiB budget
         run: |
-          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build-win64-release
           BIN="target/x86_64-pc-windows-gnu/release/notezero.exe"
           ls -lh "$BIN"
           sha256sum "$BIN"
