@@ -217,12 +217,12 @@ fn probe_regular_writable(path: &Path) -> std::io::Result<()> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(0x20000 | 0x800); // O_NOFOLLOW | O_NONBLOCK
+        opts.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
     }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(0x10000 | 0x800); // O_NOFOLLOW | O_NONBLOCK
+        opts.custom_flags(0o100000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
     }
     let f = opts.open(path)?;
     if !f.metadata()?.is_file() {
