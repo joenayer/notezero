@@ -191,7 +191,7 @@ pub fn detect_fold_regions(text: &str, path_or_ext: Option<&str>) -> Vec<FoldReg
     let mut regions = match ext.as_deref() {
         Some("md" | "markdown" | "mdown" | "mkd" | "mdx") => detect_markdown_regions(text),
         Some("py" | "pyw" | "yaml" | "yml" | "nim" | "coffee") => detect_indent_regions(text),
-        _ => detect_brace_regions(text),
+        other => detect_brace_regions(text, other),
     };
     finalize_regions(&mut regions);
     regions
@@ -225,12 +225,46 @@ fn finalize_regions(regions: &mut Vec<FoldRegion>) {
     regions.truncate(write);
 }
 
-fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
+fn detect_brace_regions(text: &str, ext: Option<&str>) -> Vec<FoldRegion> {
+    let allow_sq_strings = matches!(
+        ext,
+        Some(
+            "js" | "mjs"
+                | "cjs"
+                | "jsx"
+                | "ts"
+                | "mts"
+                | "cts"
+                | "tsx"
+                | "css"
+                | "scss"
+                | "sass"
+                | "less"
+                | "vue"
+                | "svelte"
+                | "html"
+                | "htm"
+                | "xml"
+                | "php"
+                | "sql"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "rb"
+                | "lua"
+                | "pl"
+                | "pm"
+                | "dart"
+                | "groovy"
+                | "ps1"
+        )
+    );
+    let bt_escapes = !matches!(ext, Some("go"));
     let mut regions = Vec::new();
     let mut stack: Vec<(u8, usize, u8)> = Vec::new();
     let mut overflow_depth = [0usize; 2];
     let mut in_block_comment = false;
-    let mut in_dq = false;
+    let mut quote: u8 = 0;
 
     for (line_idx, raw_line) in text.lines().enumerate() {
         let bytes = raw_line.strip_suffix('\r').unwrap_or(raw_line).as_bytes();
@@ -246,12 +280,13 @@ fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
                 }
                 continue;
             }
-            if in_dq {
-                if b == b'\\' && i + 1 < bytes.len() {
+            if quote != 0 {
+                let escapes = quote != b'`' || bt_escapes;
+                if escapes && b == b'\\' && i + 1 < bytes.len() {
                     i += 2;
                 } else {
-                    if b == b'"' {
-                        in_dq = false;
+                    if b == quote {
+                        quote = 0;
                     }
                     i += 1;
                 }
@@ -267,8 +302,8 @@ fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
                     continue;
                 }
             }
-            if b == b'"' {
-                in_dq = true;
+            if b == b'"' || b == b'`' || (allow_sq_strings && b == b'\'') {
+                quote = b;
                 i += 1;
                 continue;
             }
@@ -313,6 +348,11 @@ fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
                 }
             }
             i += 1;
+        }
+        // Single-quoted strings in JS/TS/CSS/etc. cannot span unescaped newlines; resetting
+        // prevents an apostrophe in JSX/TSX text nodes (e.g. `<p>Don't</p>`) from swallowing EOF.
+        if quote == b'\'' {
+            quote = 0;
         }
     }
     regions

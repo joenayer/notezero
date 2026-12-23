@@ -294,3 +294,119 @@ fn fold_regression_depth_multiline_string_same_line_crlf_and_reconcile() {
         .iter()
         .any(|r| r.start_line == 1 && r.end_line == 3 && r.kind == FoldKind::Fence));
 }
+
+#[test]
+fn brace_folding_ignores_js_single_quoted_and_backtick_strings_and_preserves_rust_lifetimes() {
+    // Exact Issue #121 repro (JS/TS single-quoted string + backtick template literal with `{`).
+    let js = r#"function a() {
+  const s = 'hello { world';
+  const t = `template { here`;
+  return s + t;
+}
+function b() {
+  return 42;
+}
+"#;
+    for file in [
+        "app.js", "app.mjs", "app.cjs", "app.jsx", "app.ts", "app.mts", "app.cts", "app.tsx",
+    ] {
+        let regions = detect_fold_regions(js, Some(file));
+        assert_eq!(
+            regions.len(),
+            2,
+            "expected 2 regions for {file}: {regions:?}"
+        );
+        assert_eq!(
+            (regions[0].start_line, regions[0].end_line, regions[0].level),
+            (0, 4, 0)
+        );
+        assert_eq!(
+            (regions[1].start_line, regions[1].end_line, regions[1].level),
+            (5, 7, 0)
+        );
+    }
+
+    // Escaped quotes, escaped trailing backslash, comments with quotes, URLs with `//`,
+    // and multi-line backtick template literals containing `{` / `}`.
+    let ts_multi = r#"export function render() {
+  // don't open a string or `template` in comments
+  const url = 'https://example.com/{id}\'s';
+  const dir = 'C:\\dir\\';
+  const raw = `path\\`;
+  const tpl = `line1 {
+    /* not a comment } */
+    line2 \` { still inside
+  `;
+  return url + dir + raw + tpl;
+}
+"#;
+    let ts_regions = detect_fold_regions(ts_multi, Some("view.ts"));
+    assert_eq!(ts_regions.len(), 1);
+    assert_eq!(
+        (
+            ts_regions[0].start_line,
+            ts_regions[0].end_line,
+            ts_regions[0].level
+        ),
+        (0, 10, 0)
+    );
+
+    // JSX/TSX text-node apostrophes must reset at EOL without swallowing subsequent braces.
+    let tsx_src = r#"export function Card() {
+  return (
+    <p>Don't break folding</p>
+  );
+}
+export function Other() {
+  return 1;
+}
+"#;
+    let tsx_regions = detect_fold_regions(tsx_src, Some("Card.tsx"));
+    assert_eq!(tsx_regions.len(), 2);
+    assert_eq!((tsx_regions[0].start_line, tsx_regions[0].end_line), (0, 4));
+    assert_eq!((tsx_regions[1].start_line, tsx_regions[1].end_line), (5, 7));
+
+    // PowerShell backtick escapes (`n) and single-quoted trailing backslashes must not desync.
+    let ps1_src = r#"function Test-Fold {
+    $msg = "line1`nline2"
+    $p = 'C:\dir\'
+}
+"#;
+    let ps1_regions = detect_fold_regions(ps1_src, Some("script.ps1"));
+    assert_eq!(ps1_regions.len(), 1);
+    assert_eq!((ps1_regions[0].start_line, ps1_regions[0].end_line), (0, 3));
+
+    // Go raw backtick strings do NOT interpret backslash escapes (`\` before closing backtick).
+    let go_src = r#"func main() {
+    p := `C:\dir\`
+    x := 1
+}
+"#;
+    let go_regions = detect_fold_regions(go_src, Some("main.go"));
+    assert_eq!(go_regions.len(), 1);
+    assert_eq!(
+        (
+            go_regions[0].start_line,
+            go_regions[0].end_line,
+            go_regions[0].level
+        ),
+        (0, 3, 0)
+    );
+
+    // Rust lifetimes (`'a`, `'b`) and escaped char literals (`'\''`, `'{'`) stay intact.
+    let rs_src = r#"fn pair<'a, 'b>(x: &'a str, y: &'b str) -> &'a str {
+    let _ = ('{', '\'');
+    x
+}
+"#;
+    let rs_regions = detect_fold_regions(rs_src, Some("lib.rs"));
+    assert_eq!(rs_regions.len(), 1);
+    assert_eq!(
+        (
+            rs_regions[0].start_line,
+            rs_regions[0].end_line,
+            rs_regions[0].level
+        ),
+        (0, 3, 0)
+    );
+}
