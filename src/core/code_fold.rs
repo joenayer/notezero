@@ -253,10 +253,13 @@ fn finalize_regions(regions: &mut Vec<FoldRegion>) {
 
 fn detect_brace_regions(text: &str, ext: Option<&str>) -> Vec<FoldRegion> {
     const SQ_EXTS: &str = "js mjs cjs jsx ts mts cts tsx css scss sass less vue svelte html htm xml php sql sh bash zsh rb lua pl pm dart groovy ps1";
+    const JS_EXTS: &str = "js mjs cjs jsx ts mts cts tsx";
     let allow_sq_strings = ext.is_some_and(|e| SQ_EXTS.split(' ').any(|k| k == e));
+    let js_templates = ext.is_some_and(|e| JS_EXTS.split(' ').any(|k| k == e));
     let bt_escapes = ext != Some("go");
     let mut regions = Vec::new();
     let mut stack: Vec<(u8, usize, u8)> = Vec::new();
+    let mut tpl_expr_braces: Vec<usize> = Vec::new();
     let mut overflow_depth = [0usize; 2];
     let mut in_block_comment = false;
     let mut quote: u8 = 0;
@@ -278,6 +281,16 @@ fn detect_brace_regions(text: &str, ext: Option<&str>) -> Vec<FoldRegion> {
             if quote != 0 {
                 let escapes = quote != b'`' || bt_escapes;
                 if escapes && b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else if js_templates
+                    && quote == b'`'
+                    && b == b'$'
+                    && i + 1 < bytes.len()
+                    && bytes[i + 1] == b'{'
+                    && tpl_expr_braces.len() < MAX_FOLD_DEPTH
+                {
+                    tpl_expr_braces.push(0);
+                    quote = 0;
                     i += 2;
                 } else {
                     if b == quote {
@@ -314,6 +327,21 @@ fn detect_brace_regions(text: &str, ext: Option<&str>) -> Vec<FoldRegion> {
                 }
                 i += 1;
                 continue;
+            }
+            if b == b'{' {
+                if let Some(depth) = tpl_expr_braces.last_mut() {
+                    *depth = depth.saturating_add(1);
+                }
+            } else if b == b'}' {
+                if let Some(depth) = tpl_expr_braces.last_mut() {
+                    if *depth == 0 {
+                        tpl_expr_braces.pop();
+                        quote = b'`';
+                        i += 1;
+                        continue;
+                    }
+                    *depth -= 1;
+                }
             }
             if b == b'{' || b == b'[' {
                 let slot = usize::from(b == b'[');
