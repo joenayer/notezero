@@ -71,6 +71,12 @@ pub const CLI_FLAG_SPECS: &[CliFlagSpec] = &[
         summary: "Export any supported file to standalone offline HTML5",
     },
     CliFlagSpec {
+        long: "--export-pdf",
+        short: None,
+        value_hint: Some("<IN> <OUT>"),
+        summary: "Export any supported file to standalone native PDF 1.4",
+    },
+    CliFlagSpec {
         long: "--find-in-files",
         short: None,
         value_hint: Some("<DIR> <Q>"),

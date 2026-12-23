@@ -74,6 +74,7 @@ pub fn prompt_save_changes(hwnd: HWND, doc_title: &str) -> SaveChoice {
 }
 
 /// Displays an informational dialog box.
+#[inline(never)]
 pub fn show_info(hwnd: HWND, title: &str, message: &str) {
     let t = to_wide(title);
     let m = to_wide(message);
@@ -104,23 +105,48 @@ pub fn open_file_dialog(hwnd: HWND) -> Option<String> {
     }
 }
 
+/// Opens the native Win32 File Save As dialog for PDF export.
+pub fn save_pdf_dialog(hwnd: HWND, default_name: &str) -> Option<String> {
+    save_file_dialog_inner(
+        hwnd,
+        default_name,
+        "PDF Document (*.pdf)\0*.pdf\0All Files (*.*)\0*.*\0\0",
+        "pdf",
+    )
+}
+
 /// Opens the native Win32 File Save As dialog.
 pub fn save_file_dialog(hwnd: HWND, default_name: &str, html_only: bool) -> Option<String> {
+    if html_only {
+        save_file_dialog_inner(
+            hwnd,
+            default_name,
+            "HTML Document (*.html)\0*.html\0All Files (*.*)\0*.*\0\0",
+            "html",
+        )
+    } else {
+        save_file_dialog_inner(
+            hwnd,
+            default_name,
+            "Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0All Files (*.*)\0*.*\0\0",
+            "txt",
+        )
+    }
+}
+
+fn save_file_dialog_inner(
+    hwnd: HWND,
+    default_name: &str,
+    filter_spec: &str,
+    default_ext: &str,
+) -> Option<String> {
     let mut file_buf = vec![0u16; 4096];
     let init = to_wide(default_name);
     let copy_len = init.len().min(file_buf.len() - 1);
     file_buf[..copy_len].copy_from_slice(&init[..copy_len]);
 
-    let filter: Vec<u16> = if html_only {
-        "HTML Document (*.html)\0*.html\0All Files (*.*)\0*.*\0\0"
-            .encode_utf16()
-            .collect()
-    } else {
-        "Text Documents (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0All Files (*.*)\0*.*\0\0"
-            .encode_utf16()
-            .collect()
-    };
-    let def_ext = to_wide(if html_only { "html" } else { "txt" });
+    let filter: Vec<u16> = filter_spec.encode_utf16().collect();
+    let def_ext = to_wide(default_ext);
 
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;

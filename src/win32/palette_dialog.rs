@@ -37,13 +37,13 @@ use crate::win32::{
     IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
     IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TRIM_TRAILING,
     IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_COMPARE_DISK, IDM_FILE_COPY_PATH, IDM_FILE_EXPORT_HTML, IDM_FILE_NEW_TAB,
-    IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE,
-    IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_LINE_NUMBERS,
-    IDM_VIEW_MASK_SECRETS, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT,
-    IDM_VIEW_OUTLINE, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK,
-    IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_WORD_WRAP,
-    IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    IDM_FILE_COMPARE_DISK, IDM_FILE_COPY_PATH, IDM_FILE_EXPORT_HTML, IDM_FILE_EXPORT_PDF,
+    IDM_FILE_NEW_TAB, IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED,
+    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_VIEW_FOLLOW_TAIL,
+    IDM_VIEW_LINE_NUMBERS, IDM_VIEW_MASK_SECRETS, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
+    IDM_VIEW_MODE_SPLIT, IDM_VIEW_OUTLINE, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
 };
 
 const IDC_PALETTE_SEARCH: usize = 6201;
@@ -157,106 +157,68 @@ impl PaletteDlgState {
     }
 }
 
+macro_rules! cmd_ids {
+    ($($x:expr),* $(,)?) => {
+        &[$($x as u16),*]
+    };
+}
+
 fn build_entries(app: &AppState) -> Vec<PaletteEntry> {
-    let commands: &[(&str, usize)] = &[
-        ("File: New Tab (Ctrl+N)", IDM_FILE_NEW_TAB),
-        ("File: Open... (Ctrl+O)", IDM_FILE_OPEN),
-        ("File: Save (Ctrl+S)", IDM_FILE_SAVE),
-        ("File: Save As... (Ctrl+Shift+S)", IDM_FILE_SAVE_AS),
-        ("File: Save All (Ctrl+Alt+S)", IDM_FILE_SAVE_ALL),
-        ("File: Toggle Auto-Save", IDM_FILE_AUTO_SAVE),
-        ("File: Compare with Disk", IDM_FILE_COMPARE_DISK),
-        ("File: Export HTML... (Ctrl+E)", IDM_FILE_EXPORT_HTML),
-        ("File: Print / Save as PDF... (Ctrl+P)", IDM_FILE_PRINT),
-        (
-            "File: Reopen Closed Tab (Ctrl+Shift+T)",
-            IDM_FILE_REOPEN_CLOSED,
-        ),
-        ("File: Close Tab (Ctrl+W)", IDM_FILE_CLOSE_TAB),
-        ("File: Close Other Tabs", IDM_FILE_CLOSE_OTHERS),
-        ("File: Close Tabs to the Right", IDM_FILE_CLOSE_RIGHT),
-        ("File: Copy File Path", IDM_FILE_COPY_PATH),
-        ("File: Open Containing Folder", IDM_FILE_OPEN_FOLDER),
-        ("Edit: Clean AI Output (Ctrl+Shift+K)", IDM_EDIT_CLEAN_AI),
-        (
-            "Edit: Duplicate Line / Selection (Ctrl+D)",
-            IDM_EDIT_DUPLICATE_LINE,
-        ),
-        ("Edit: Move Line Up (Ctrl+Shift+Up)", IDM_EDIT_MOVE_LINE_UP),
-        (
-            "Edit: Move Line Down (Ctrl+Shift+Down)",
-            IDM_EDIT_MOVE_LINE_DOWN,
-        ),
-        ("Edit: Sort Lines Ascending", IDM_EDIT_SORT_ASC),
-        ("Edit: Sort Lines Descending", IDM_EDIT_SORT_DESC),
-        ("Edit: Remove Duplicate Lines", IDM_EDIT_DEDUPE_LINES),
-        ("Edit: Remove Empty Lines", IDM_EDIT_REMOVE_EMPTY),
-        ("Edit: Trim Trailing Whitespace", IDM_EDIT_TRIM_TRAILING),
-        (
-            "Edit: Convert Case to UPPERCASE (Ctrl+Shift+U)",
-            IDM_EDIT_CASE_UPPER,
-        ),
-        (
-            "Edit: Convert Case to lowercase (Ctrl+Shift+L)",
-            IDM_EDIT_CASE_LOWER,
-        ),
-        ("Edit: Convert Case to Title Case", IDM_EDIT_CASE_TITLE),
-        ("Format: Markdown Bold (Ctrl+B)", IDM_EDIT_MD_BOLD),
-        ("Format: Markdown Italic (Ctrl+I)", IDM_EDIT_MD_ITALIC),
-        (
-            "Format: Markdown Inline Code (Ctrl+Shift+E)",
-            IDM_EDIT_MD_CODE,
-        ),
-        (
-            "Format: MD Table Insert (Ctrl+Alt+T)",
-            IDM_EDIT_MD_INSERT_TABLE,
-        ),
-        (
-            "Format: MD Format Table (Ctrl+Alt+G)",
-            IDM_EDIT_MD_FORMAT_TABLE,
-        ),
-        ("Format: MD Col Align (Ctrl+Alt+A)", IDM_EDIT_MD_TABLE_ALIGN),
-        ("Edit: Toggle Read-Only Mode", IDM_EDIT_READ_ONLY),
-        ("Edit: Pretty JSON (Ctrl+Shift+J)", IDM_EDIT_FORMAT_JSON),
-        ("Edit: Copy Rich Text (Ctrl+Shift+C)", IDM_EDIT_COPY_RICH),
-        ("Edit: Copy Redacted (Mask Secrets)", IDM_EDIT_COPY_REDACTED),
-        ("Edit: Paste Clean (Ctrl+Shift+V)", IDM_EDIT_PASTE_CLEAN),
-        ("Edit: Find... (Ctrl+F)", IDM_EDIT_FIND),
-        ("Edit: Replace... (Ctrl+H)", IDM_EDIT_REPLACE),
-        ("Edit: Go to Line... (Ctrl+G)", IDM_EDIT_GOTO),
-        ("Edit: Font...", IDM_EDIT_FONT),
-        ("Edit: Settings... (Ctrl+,)", IDM_EDIT_SETTINGS),
-        ("View: Reader View (Ctrl+1)", IDM_VIEW_MODE_READER),
-        ("View: Split View (Ctrl+2)", IDM_VIEW_MODE_SPLIT),
-        ("View: Source View (Ctrl+3)", IDM_VIEW_MODE_SOURCE),
-        (
-            "View: Toggle Document Outline (Ctrl+Shift+O)",
-            IDM_VIEW_OUTLINE,
-        ),
-        (
-            "View: Toggle Follow File / Tail (Ctrl+Alt+F)",
-            IDM_VIEW_FOLLOW_TAIL,
-        ),
-        ("View: Toggle Mask Detected Secrets", IDM_VIEW_MASK_SECRETS),
-        ("View: Toggle Word Wrap (Alt+Z)", IDM_VIEW_WORD_WRAP),
-        ("View: Toggle Sync Split Scroll", IDM_VIEW_SYNC_SCROLL),
-        ("View: Toggle Status Bar", IDM_VIEW_STATUS_BAR),
-        ("View: Toggle Line Numbers", IDM_VIEW_LINE_NUMBERS),
-        ("View: Zoom In (Ctrl++)", IDM_VIEW_ZOOM_IN),
-        ("View: Zoom Out (Ctrl+-)", IDM_VIEW_ZOOM_OUT),
-        ("View: Restore Default Zoom (Ctrl+0)", IDM_VIEW_ZOOM_RESET),
-        ("Theme: System Default", IDM_VIEW_THEME_SYSTEM),
-        ("Theme: Light Mica", IDM_VIEW_THEME_LIGHT),
-        ("Theme: Dark Mica", IDM_VIEW_THEME_DARK),
-        ("Theme: Warm Paper", IDM_VIEW_THEME_PAPER),
-    ];
+    const CMD_IDS: &[u16] = cmd_ids! {
+        IDM_FILE_NEW_TAB, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVE_AS, IDM_FILE_SAVE_ALL,
+        IDM_FILE_AUTO_SAVE, IDM_FILE_COMPARE_DISK, IDM_FILE_EXPORT_HTML, IDM_FILE_EXPORT_PDF,
+        IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED, IDM_FILE_CLOSE_TAB, IDM_FILE_CLOSE_OTHERS,
+        IDM_FILE_CLOSE_RIGHT, IDM_FILE_COPY_PATH, IDM_FILE_OPEN_FOLDER, IDM_EDIT_CLEAN_AI,
+        IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_MOVE_LINE_DOWN,
+        IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_DEDUPE_LINES, IDM_EDIT_REMOVE_EMPTY,
+        IDM_EDIT_TRIM_TRAILING, IDM_EDIT_CASE_UPPER, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE,
+        IDM_EDIT_MD_BOLD, IDM_EDIT_MD_ITALIC, IDM_EDIT_MD_CODE, IDM_EDIT_MD_INSERT_TABLE,
+        IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_TABLE_ALIGN, IDM_EDIT_READ_ONLY,
+        IDM_EDIT_FORMAT_JSON, IDM_EDIT_COPY_RICH, IDM_EDIT_COPY_REDACTED, IDM_EDIT_PASTE_CLEAN,
+        IDM_EDIT_FIND, IDM_EDIT_REPLACE, IDM_EDIT_GOTO, IDM_EDIT_FONT, IDM_EDIT_SETTINGS,
+        IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SPLIT, IDM_VIEW_MODE_SOURCE, IDM_VIEW_OUTLINE,
+        IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_MASK_SECRETS, IDM_VIEW_WORD_WRAP, IDM_VIEW_SYNC_SCROLL,
+        IDM_VIEW_STATUS_BAR, IDM_VIEW_LINE_NUMBERS, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
+        IDM_VIEW_ZOOM_RESET, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_DARK,
+        IDM_VIEW_THEME_PAPER
+    };
+    const CMD_LABELS: &str = concat!(
+        "File: New Tab (Ctrl+N)\nFile: Open... (Ctrl+O)\nFile: Save (Ctrl+S)\n",
+        "File: Save As... (Ctrl+Shift+S)\nFile: Save All (Ctrl+Alt+S)\n",
+        "File: Toggle Auto-Save\nFile: Compare with Disk\nFile: Export HTML... (Ctrl+E)\n",
+        "File: Export PDF... (Ctrl+Alt+E)\nFile: Print / Save as PDF... (Ctrl+P)\n",
+        "File: Reopen Closed Tab (Ctrl+Shift+T)\nFile: Close Tab (Ctrl+W)\n",
+        "File: Close Other Tabs\nFile: Close Tabs to the Right\nFile: Copy File Path\n",
+        "File: Open Containing Folder\nEdit: Clean AI Output (Ctrl+Shift+K)\n",
+        "Edit: Duplicate Line / Selection (Ctrl+D)\nEdit: Move Line Up (Ctrl+Shift+Up)\n",
+        "Edit: Move Line Down (Ctrl+Shift+Down)\nEdit: Sort Lines Ascending\n",
+        "Edit: Sort Lines Descending\nEdit: Remove Duplicate Lines\n",
+        "Edit: Remove Empty Lines\nEdit: Trim Trailing Whitespace\n",
+        "Edit: Convert Case to UPPERCASE (Ctrl+Shift+U)\n",
+        "Edit: Convert Case to lowercase (Ctrl+Shift+L)\n",
+        "Edit: Convert Case to Title Case\nFormat: Markdown Bold (Ctrl+B)\n",
+        "Format: Markdown Italic (Ctrl+I)\nFormat: Markdown Inline Code (Ctrl+Shift+E)\n",
+        "Format: MD Table Insert (Ctrl+Alt+T)\nFormat: MD Format Table (Ctrl+Alt+G)\n",
+        "Format: MD Col Align (Ctrl+Alt+A)\nEdit: Toggle Read-Only Mode\n",
+        "Edit: Pretty JSON (Ctrl+Shift+J)\nEdit: Copy Rich Text (Ctrl+Shift+C)\n",
+        "Edit: Copy Redacted (Mask Secrets)\nEdit: Paste Clean (Ctrl+Shift+V)\n",
+        "Edit: Find... (Ctrl+F)\nEdit: Replace... (Ctrl+H)\nEdit: Go to Line... (Ctrl+G)\n",
+        "Edit: Font...\nEdit: Settings... (Ctrl+,)\nView: Reader View (Ctrl+1)\n",
+        "View: Split View (Ctrl+2)\nView: Source View (Ctrl+3)\n",
+        "View: Toggle Document Outline (Ctrl+Shift+O)\n",
+        "View: Toggle Follow File / Tail (Ctrl+Alt+F)\nView: Toggle Mask Detected Secrets\n",
+        "View: Toggle Word Wrap (Alt+Z)\nView: Toggle Sync Split Scroll\n",
+        "View: Toggle Status Bar\nView: Toggle Line Numbers\nView: Zoom In (Ctrl++)\n",
+        "View: Zoom Out (Ctrl+-)\nView: Restore Default Zoom (Ctrl+0)\n",
+        "Theme: System Default\nTheme: Light Mica\nTheme: Dark Mica\nTheme: Warm Paper",
+    );
 
     let mut out =
-        Vec::with_capacity(commands.len() + app.tabs.len() + app.settings.recent_files.len());
-    for &(label, id) in commands {
+        Vec::with_capacity(CMD_IDS.len() + app.tabs.len() + app.settings.recent_files.len());
+    for (label, &id) in CMD_LABELS.split('\n').zip(CMD_IDS.iter()) {
         out.push(PaletteEntry {
             label: label.to_owned(),
-            action: PaletteAction::Command(id),
+            action: PaletteAction::Command(id as usize),
         });
     }
     for (idx, tab) in app.tabs.iter().enumerate() {

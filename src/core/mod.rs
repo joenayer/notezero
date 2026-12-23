@@ -46,6 +46,8 @@ pub(crate) mod reader_md_inline;
 pub(crate) mod reader_md_tables;
 pub mod reader_mermaid;
 pub mod reader_outline;
+pub mod reader_pdf;
+pub(crate) mod reader_pdf_ser;
 pub mod reader_search;
 pub mod reader_structured;
 pub mod reader_xml;
