@@ -48,6 +48,7 @@ pub mod reader_mermaid;
 pub mod reader_outline;
 pub mod reader_pdf;
 pub(crate) mod reader_pdf_ser;
+pub(crate) mod reader_pdf_symbol;
 pub mod reader_search;
 pub mod reader_structured;
 pub mod reader_xml;

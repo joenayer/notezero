@@ -251,8 +251,14 @@ Unicode math: α + β ≤ γ — “quotes” • 🚀\x07\n\n";
         "title metadata must escape parens and backslashes"
     );
     assert!(
-        s.contains("<= ") && s.contains("-- ") && s.contains("\"quotes\"") && s.contains("* ?"),
-        "Unicode symbols must transliterate cleanly into 7-bit ASCII WinAnsi subset"
+        s.contains("/F5 10 Tf (a) Tj")
+            && s.contains("/F5 10 Tf (b) Tj")
+            && s.contains("/F5 10 Tf (\\243) Tj")
+            && s.contains("/F5 10 Tf (g) Tj")
+            && s.contains("-- ")
+            && s.contains("\"quotes\"")
+            && s.contains("* ?"),
+        "Greek/math glyphs must use /F5 Symbol while typographic punctuation transliterates cleanly"
     );
     assert!(
         !pdf.contains(&0x07),

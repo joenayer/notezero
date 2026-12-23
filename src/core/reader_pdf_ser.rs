@@ -4,6 +4,8 @@
 use crate::core::image_codec::DecodedImage;
 use crate::core::mermaid_svg::{arrow_head_points, MermaidScene};
 use crate::core::reader_math_visual::MathScene;
+use crate::core::reader_pdf_symbol::push_pdf_escaped_char;
+pub(crate) use crate::core::reader_pdf_symbol::push_vec_text;
 
 pub(crate) struct Bookmark {
     pub(crate) title: String,
@@ -82,6 +84,7 @@ fn rle_encode_pdf(src: &[u8]) -> Vec<u8> {
     out
 }
 
+#[inline(never)]
 fn push_obj_raw(
     out: &mut Vec<u8>,
     offs: &mut Vec<usize>,
@@ -122,7 +125,7 @@ pub(crate) fn serialize_pdf(
     title: &str,
 ) -> Vec<u8> {
     let page_count = pages.len();
-    let first_page_obj = 8usize;
+    let first_page_obj = 9usize;
     let outlines_root = first_page_obj + page_count * 2;
     let first_img_obj = if outlines.is_empty() {
         outlines_root
@@ -173,6 +176,13 @@ pub(crate) fn serialize_pdf(
     push_pdf_escaped(&mut buf, title);
     buf.push_str(") /Creator (NoteZero) /Producer (NoteZero Pure-Rust PDF 1.4) >>");
     push_obj_raw(&mut out, &mut offsets, 7, buf.as_bytes(), None);
+    push_obj_raw(
+        &mut out,
+        &mut offsets,
+        8,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
+        None,
+    );
 
     let mut xobj_res = String::new();
     if !images.is_empty() {
@@ -188,7 +198,7 @@ pub(crate) fn serialize_pdf(
         let pid = first_page_obj + i * 2;
         buf.clear();
         buf.push_str(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 8 0 R >>",
         );
         buf.push_str(&xobj_res);
         push_ref(&mut buf, " >> /Contents ", pid + 1);
@@ -274,28 +284,7 @@ pub(crate) fn serialize_pdf(
 
 pub(crate) fn push_pdf_escaped(out: &mut String, s: &str) {
     for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            '\r' | '\n' | '\t' => out.push(' '),
-            ' '..='~' => out.push(ch),
-            '—' | '–' | '−' => out.push_str("--"),
-            '“' | '”' => out.push('"'),
-            '‘' | '’' => out.push('\''),
-            '•' => out.push('*'),
-            '…' => out.push_str("..."),
-            '≤' => out.push_str("<="),
-            '≥' => out.push_str(">="),
-            '≠' => out.push_str("!="),
-            '±' => out.push_str("+/-"),
-            '×' => out.push('x'),
-            '÷' => out.push('/'),
-            '→' => out.push_str("->"),
-            '←' => out.push_str("<-"),
-            _ if matches!(ch as u32, 0..=0x1F | 0x7F..=0x9F) => {}
-            _ => out.push('?'),
-        }
+        push_pdf_escaped_char(out, ch);
     }
 }
 
@@ -308,6 +297,7 @@ pub(crate) fn push_i32(out: &mut String, n: i32) {
     }
 }
 
+#[inline(never)]
 pub(crate) fn push_usize(out: &mut String, mut n: usize) {
     if n == 0 {
         out.push('0');
@@ -390,6 +380,7 @@ pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
+#[inline(never)]
 pub(crate) fn push_nums(out: &mut String, nums: &[i32], suffix: &str) {
     for &n in nums {
         out.push(' ');
@@ -436,25 +427,6 @@ pub(crate) fn push_seg(
     out.push_str(" w");
     push_nums(out, &[x1, y1], " m");
     push_nums(out, &[x2, y2], " l S\n");
-}
-
-#[inline(never)]
-pub(crate) fn push_vec_text(
-    out: &mut String,
-    x: i32,
-    y: i32,
-    font_tag: &str,
-    size: i32,
-    gray: &str,
-    text: &str,
-) {
-    out.push_str(gray);
-    out.push_str(" g BT ");
-    out.push_str(font_tag);
-    push_nums(out, &[size], " Tf");
-    push_nums(out, &[x, y], " Td (");
-    push_pdf_escaped(out, text);
-    out.push_str(") Tj ET\n");
 }
 
 #[inline(never)]

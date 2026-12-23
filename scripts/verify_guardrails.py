@@ -759,6 +759,7 @@ def main() -> int:
     check_v084_pdf_export_guard(errors)
     check_v084_pdf_visual_embed_guard(errors)
     check_v084_linux_pdf_html_export_guard(errors)
+    check_v084_pdf_symbol_font_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -768,7 +769,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (67/67): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (68/68): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1874,6 +1875,23 @@ def check_v084_linux_pdf_html_export_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 67: {rel} must contain {token!r}")
+
+
+def check_v084_pdf_symbol_font_guard(errors: list[str]) -> None:
+    """Rule 68: Lock PDF 1.4 Standard 14 /Symbol Type1 font (/F5) for LaTeX Greek & math operators (#116)."""
+    required_tokens = [
+        ("src/core/reader_pdf_ser.rs", "/BaseFont /Symbol >>"),
+        ("src/core/reader_pdf_ser.rs", "/F5 8 0 R"),
+        ("src/core/reader_pdf_symbol.rs", "pub(crate) fn symbol_font_byte("),
+        ("src/core/reader_pdf_symbol.rs", "pub(crate) fn push_vec_text("),
+        ("src/core/reader_pdf_symbol.rs", "symbol_and_script_tables_have_matching_lengths"),
+        ("tests/pdf_symbol_tests.rs", "pdf_export_renders_latex_greek_and_math_operators_via_symbol_font_issue_116"),
+        ("tests/pdf_symbol_tests.rs", "pdf_export_handles_non_symbol_math_fallbacks_without_question_marks"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 68: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
