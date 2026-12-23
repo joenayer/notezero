@@ -173,23 +173,55 @@ fn ensure_primary_caret(app: &mut AppState) {
     }
 }
 
-fn position_primary_caret_in_editor(app: &AppState) {
-    if app.editor.is_null() {
-        return;
+fn byte_to_editor_u16(app: &AppState, byte_off: usize) -> usize {
+    let text = &app.tab().text;
+    let mut end = byte_off.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
     }
-    let Some(&primary) = app.parity.multi_cursor.carets().first() else {
-        return;
-    };
-    let byte_off = caret_to_byte_offset(&app.tab().text, primary);
-    let prefix = &app.tab().text[..byte_off.min(app.tab().text.len())];
-    let u16_pos: usize = if app.is_richedit {
+    let prefix = &text[..end];
+    if app.is_richedit {
         prefix.encode_utf16().count()
     } else {
         prefix
             .chars()
             .map(|c| if c == '\n' { 2 } else { c.len_utf16() })
             .sum()
+    }
+}
+
+fn position_primary_caret_in_editor(app: &AppState) {
+    if app.editor.is_null() {
+        return;
+    }
+    if let Some(&sp) = app.parity.multi_cursor.spans().first() {
+        let sb = caret_to_byte_offset(
+            &app.tab().text,
+            Caret {
+                line: sp.line,
+                col: sp.start_col,
+            },
+        );
+        let eb = caret_to_byte_offset(
+            &app.tab().text,
+            Caret {
+                line: sp.line,
+                col: sp.end_col,
+            },
+        );
+        let s_u16 = byte_to_editor_u16(app, sb);
+        let e_u16 = byte_to_editor_u16(app, eb);
+        unsafe {
+            SendMessageW(app.editor, EM_SETSEL, s_u16 as WPARAM, e_u16 as LPARAM);
+            SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
+        }
+        return;
+    }
+    let Some(&primary) = app.parity.multi_cursor.carets().first() else {
+        return;
     };
+    let byte_off = caret_to_byte_offset(&app.tab().text, primary);
+    let u16_pos = byte_to_editor_u16(app, byte_off);
     unsafe {
         SendMessageW(app.editor, EM_SETSEL, u16_pos as WPARAM, u16_pos as LPARAM);
         SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
@@ -297,6 +329,11 @@ pub(crate) fn handle_multicursor_app_msg(
             app.parity
                 .multi_cursor
                 .move_carets_horizontal(&app.tabs[app.active].text, delta);
+            if let Some(&primary) = app.parity.multi_cursor.carets().first() {
+                let tab = app.tab_mut();
+                tab.cursor_line = primary.line.saturating_add(1);
+                tab.cursor_col = primary.col.saturating_add(1);
+            }
             position_primary_caret_in_editor(app);
             sync_editor_mc_prop(app);
             app.invalidate();
@@ -433,10 +470,14 @@ pub(crate) fn select_all_occurrences_ui(app: &mut AppState) {
     position_primary_caret_in_editor(app);
     sync_editor_mc_prop(app);
     if count > 1 {
-        app.notify_owned(
-            format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)"),
-            false,
-        );
+        let msg = if !app.parity.multi_cursor.spans().is_empty() {
+            format!(
+                "Multi-cursor: {count}x '{q}' selected (type to replace, Bksp/Del to clear, Esc to exit)"
+            )
+        } else {
+            format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)")
+        };
+        app.notify_owned(msg, false);
     } else if count == 1 {
         app.notify_owned(format!("Only 1 occurrence of '{q}'"), false);
     } else {

@@ -73,10 +73,34 @@ unsafe fn ensure_primary(app: &mut LinuxApp, idx: usize) {
 }
 
 unsafe fn position_primary_caret(app: &LinuxApp, idx: usize) {
+    let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    if let Some(&sp) = app.tabs[idx].multi_cursor.spans().first() {
+        let sb = caret_to_byte_offset(
+            &app.tabs[idx].full_text,
+            Caret {
+                line: sp.line,
+                col: sp.start_col,
+            },
+        );
+        let eb = caret_to_byte_offset(
+            &app.tabs[idx].full_text,
+            Caret {
+                line: sp.line,
+                col: sp.end_col,
+            },
+        );
+        let s_ch = byte_to_char(&app.tabs[idx].full_text, sb);
+        let e_ch = byte_to_char(&app.tabs[idx].full_text, eb);
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, s_ch as std::ffi::c_int);
+        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, e_ch as std::ffi::c_int);
+        (app.gtk.gtk_text_buffer_select_range)(buf, &s_it, &e_it);
+        return;
+    }
     let Some(&primary) = app.tabs[idx].multi_cursor.carets().first() else {
         return;
     };
-    let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
     let byte_off = caret_to_byte_offset(&app.tabs[idx].full_text, primary);
     let char_off = byte_to_char(&app.tabs[idx].full_text, byte_off);
     let mut iter = GtkTextIter::zeroed();
@@ -171,7 +195,13 @@ pub(crate) unsafe fn handle_key_press(
         let count = app.tabs[idx].multi_cursor.select_all_occurrences(&src, &q);
         position_primary_caret(app, idx);
         app.status_notice = Some(if count > 1 {
-            format!("Multi-cursor: {count} carets at end of '{q}' (Esc to exit)")
+            if !app.tabs[idx].multi_cursor.spans().is_empty() {
+                format!(
+                    "Multi-cursor: {count}x '{q}' selected (type to replace, Bksp/Del to clear, Esc to exit)"
+                )
+            } else {
+                format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)")
+            }
         } else if count == 1 {
             format!("Only 1 occurrence of '{q}'")
         } else {
@@ -320,6 +350,7 @@ pub(crate) unsafe fn handle_key_press(
                     .move_carets_horizontal(&src, delta);
                 position_primary_caret(app, idx);
                 queue_gutter_redraw(app, idx);
+                app.refresh_reader_and_status(idx);
                 return true;
             }
             GDK_KEY_TAB => {

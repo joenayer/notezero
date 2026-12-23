@@ -55,7 +55,7 @@ jobs:
 
       - name: Build stripped Windows x64 + Linux x64 binaries, enforce sub-1 MiB Win64 budget & checksums
         run: |
-          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build-win64-release
           cargo build --release
           BIN="target/x86_64-pc-windows-gnu/release/notezero.exe"
           LBIN="target/release/notezero"

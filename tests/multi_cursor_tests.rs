@@ -308,20 +308,22 @@ fn grouped_multi_caret_undo_coalesces_bursts_and_protects_saved_snapshot() {
     let mut undo = UndoStack::new(initial.to_owned());
     let mut mc = MultiCursorState::from_caret(Caret { line: 0, col: 0 });
     assert_eq!(mc.select_all_occurrences(initial, "foo"), 3);
+    assert_eq!(mc.spans().len(), 3);
 
-    // 3 consecutive character inserts across 3 carets coalesce into ONE undo step
+    // 3 consecutive character inserts replace all 3 spans ("foo" -> "baz") in ONE undo step
     let mut text = initial.to_owned();
-    for ch in ["_", "v", "2"] {
+    for ch in ["b", "a", "z"] {
         let coalesce = mc.begin_undo_step(Some(McEditKind::Insert));
         text = mc.apply_replace_or_insert(&text, ch);
+        assert!(mc.spans().is_empty());
         assert!(undo.push_coalesced(text.clone(), coalesce));
     }
-    assert_eq!(text, "foo_v2 = 1\nbar = foo_v2\nfoo_v2 = 3");
+    assert_eq!(text, "baz = 1\nbar = baz\nbaz = 3");
     assert_eq!(undo.len(), 2);
 
     // Single Undo reverts the entire multi-caret burst; single Redo restores it
     assert_eq!(undo.undo(), Some(initial));
-    assert_eq!(undo.redo(), Some("foo_v2 = 1\nbar = foo_v2\nfoo_v2 = 3"));
+    assert_eq!(undo.redo(), Some("baz = 1\nbar = baz\nbaz = 3"));
 
     // Switching edit kind (Insert -> Backspace) starts a fresh undo step, then coalesces
     let c1 = mc.begin_undo_step(Some(McEditKind::Backspace));
@@ -332,7 +334,7 @@ fn grouped_multi_caret_undo_coalesces_bursts_and_protects_saved_snapshot() {
     assert!(c2);
     text = mc.apply_backspace_or_rect(&text);
     assert!(undo.push_coalesced(text.clone(), c2));
-    assert_eq!(text, "foo_ = 1\nbar = foo_\nfoo_ = 3");
+    assert_eq!(text, "b = 1\nbar = b\nb = 3");
     assert_eq!(undo.len(), 3);
 
     // Moving carets or calling reset_undo_group explicitly breaks the undo group
@@ -352,7 +354,7 @@ fn grouped_multi_caret_undo_coalesces_bursts_and_protects_saved_snapshot() {
     assert!(undo.is_at_saved());
     assert!(undo.push_coalesced("modified_after_save".to_owned(), true));
     assert!(!undo.is_at_saved());
-    assert_eq!(undo.undo(), Some("foo_ = 1\nbar = foo_\nfoo_ = 3"));
+    assert_eq!(undo.undo(), Some("b = 1\nbar = b\nb = 3"));
     assert!(undo.is_at_saved());
 
     // Coalescing when a redo tail exists must push (not overwrite)
@@ -362,7 +364,7 @@ fn grouped_multi_caret_undo_coalesces_bursts_and_protects_saved_snapshot() {
     assert_eq!(undo.current(), "branched_edit");
 
     // Coalescing back to snapshots[index - 1] collapses cleanly to saved state
-    assert!(undo.push_coalesced("foo_ = 1\nbar = foo_\nfoo_ = 3".to_owned(), true));
+    assert!(undo.push_coalesced("b = 1\nbar = b\nb = 3".to_owned(), true));
     assert!(undo.is_at_saved());
 
     // Coalescing at index == 0 pushes instead of overwriting initial snapshot
