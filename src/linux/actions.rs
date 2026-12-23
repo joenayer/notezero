@@ -181,6 +181,18 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     let shift = (state & GDK_SHIFT_MASK) != 0;
     let alt = (state & GDK_MOD1_MASK) != 0;
 
+    if crate::linux::multicursor_gtk::handle_key_press(app, keyval, ctrl, shift, alt) {
+        return 1;
+    }
+    if ctrl && shift && !alt && (keyval == b'[' as c_uint || keyval == b'{' as c_uint) {
+        crate::linux::fold_gutter_gtk::toggle_fold_at_cursor(app);
+        return 1;
+    }
+    if ctrl && shift && !alt && (keyval == b']' as c_uint || keyval == b'}' as c_uint) {
+        crate::linux::fold_gutter_gtk::unfold_all_active(app);
+        return 1;
+    }
+
     if keyval == GDK_KEY_ESCAPE && (app.find_visible || app.replace_visible) {
         app.find_visible = false;
         app.replace_visible = false;
@@ -366,4 +378,41 @@ pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
 
 pub(crate) unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
     cycle_theme(&mut *(data as *mut LinuxApp));
+}
+
+pub(crate) unsafe fn choose_file(app: &LinuxApp, action: c_int, title: &str) -> Option<String> {
+    let t = cstr(title);
+    let cancel = cstr("Cancel");
+    let accept = cstr(
+        if action == crate::linux::gtk_ffi::GTK_FILE_CHOOSER_ACTION_SAVE {
+            "Save"
+        } else {
+            "Open"
+        },
+    );
+    let dlg = (app.gtk.gtk_file_chooser_dialog_new)(
+        t.as_ptr(),
+        app.window,
+        action,
+        cancel.as_ptr(),
+        GTK_RESPONSE_CANCEL,
+        accept.as_ptr(),
+        crate::linux::gtk_ffi::GTK_RESPONSE_ACCEPT,
+        std::ptr::null(),
+    );
+    let resp = (app.gtk.gtk_dialog_run)(dlg);
+    let chosen = if resp == crate::linux::gtk_ffi::GTK_RESPONSE_ACCEPT {
+        let raw = (app.gtk.gtk_file_chooser_get_filename)(dlg);
+        if raw.is_null() {
+            None
+        } else {
+            let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+            (app.gtk.g_free)(raw.cast());
+            Some(s)
+        }
+    } else {
+        None
+    };
+    (app.gtk.gtk_widget_destroy)(dlg);
+    chosen
 }

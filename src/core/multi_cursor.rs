@@ -27,6 +27,8 @@ pub struct ColumnRect {
 pub struct MultiCursorState {
     carets: Vec<Caret>,
     column_rect: Option<ColumnRect>,
+    column_anchor_col: Option<usize>,
+    column_active_col: Option<usize>,
 }
 
 impl MultiCursorState {
@@ -34,6 +36,8 @@ impl MultiCursorState {
         Self {
             carets: vec![c],
             column_rect: None,
+            column_anchor_col: None,
+            column_active_col: None,
         }
     }
 
@@ -53,10 +57,16 @@ impl MultiCursorState {
         self.column_rect
     }
 
+    fn clear_rect(&mut self) {
+        self.column_rect = None;
+        self.column_anchor_col = None;
+        self.column_active_col = None;
+    }
+
     pub fn set_primary(&mut self, c: Caret) {
         self.carets.clear();
         self.carets.push(c);
-        self.column_rect = None;
+        self.clear_rect();
     }
 
     /// Collapses back to the first caret (or `(0, 0)` if empty).
@@ -64,7 +74,95 @@ impl MultiCursorState {
         let first = self.carets.first().copied().unwrap_or_default();
         self.carets.clear();
         self.carets.push(first);
-        self.column_rect = None;
+        self.clear_rect();
+    }
+
+    /// Compact status-bar indicator when multi-cursor or column selection is active.
+    pub fn status_summary(&self) -> Option<String> {
+        if let Some(r) = self.column_rect {
+            let rows = r.bottom_line.saturating_sub(r.top_line).saturating_add(1);
+            let cols = r.right_col.saturating_sub(r.left_col);
+            if cols > 0 {
+                return Some(format!("{rows}x{cols} col"));
+            }
+        }
+        if self.carets.len() > 1 {
+            return Some(format!("{} carets", self.carets.len()));
+        }
+        None
+    }
+
+    /// Extends or shrinks a rectangular column selection horizontally (`Alt+Shift+Right/Left`).
+    pub fn extend_column_horizontal(&mut self, delta: isize) {
+        let Some(first) = self.carets.first().copied() else {
+            return;
+        };
+        let last = self.carets.last().copied().unwrap_or(first);
+        let (top, bottom) = match self.column_rect {
+            Some(r) => (r.top_line, r.bottom_line),
+            None => (first.line.min(last.line), first.line.max(last.line)),
+        };
+        let anchor = self.column_anchor_col.unwrap_or(first.col);
+        let cur = self.column_active_col.unwrap_or(anchor);
+        let next = if delta >= 0 {
+            cur.saturating_add(delta as usize)
+        } else {
+            cur.saturating_sub(delta.unsigned_abs())
+        };
+        let left = anchor.min(next);
+        let right = anchor.max(next);
+        self.set_column_rect(top, left, bottom, right);
+        self.column_anchor_col = Some(anchor);
+        self.column_active_col = Some(next);
+        for c in &mut self.carets {
+            c.col = next;
+        }
+    }
+
+    /// Moves every active caret horizontally by `delta` characters (clamped to each line's bounds).
+    pub fn move_carets_horizontal(&mut self, text: &str, delta: isize) {
+        let lines = split_lines_keep_empty(text);
+        for c in &mut self.carets {
+            let max_col = lines.get(c.line).map_or(0, |l| l.chars().count());
+            c.col = if delta >= 0 {
+                c.col.saturating_add(delta as usize).min(max_col)
+            } else {
+                c.col.saturating_sub(delta.unsigned_abs()).min(max_col)
+            };
+        }
+        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
+        self.carets.dedup();
+        self.clear_rect();
+    }
+
+    /// Finds the next occurrence of `query` after the last caret (wrapping once) and adds a caret
+    /// at its end (`Ctrl+D` semantics). Returns `true` if a new caret was added.
+    pub fn add_next_occurrence(&mut self, text: &str, query: &str) -> bool {
+        if query.is_empty() || text.is_empty() {
+            return false;
+        }
+        let anchor = self.carets.last().copied().unwrap_or_default();
+        let start_byte = caret_to_byte_offset(text, anchor).min(text.len());
+        let mut search_pos = start_byte;
+        for pass in 0..2 {
+            let end_limit = if pass == 0 { text.len() } else { start_byte };
+            while search_pos < end_limit {
+                let Some(rel) = text[search_pos..end_limit].find(query) else {
+                    break;
+                };
+                let end_byte = search_pos + rel + query.len();
+                let candidate = byte_offset_to_caret(text, end_byte);
+                if !self.carets.contains(&candidate) {
+                    self.carets.push(candidate);
+                    crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
+                    self.clear_rect();
+                    return true;
+                }
+                search_pos = end_byte;
+            }
+            search_pos = 0;
+        }
+        false
     }
 
     /// Toggles a caret at `c` (used by `Ctrl+Alt+Click`), keeping at least 1 caret.
@@ -215,6 +313,101 @@ impl MultiCursorState {
         lines.join("\n")
     }
 
+    /// Forward-deletes 1 character immediately after every active caret within its line
+    /// (matching `apply_backspace`'s single-line, LF-normalized internal buffer contract).
+    pub fn apply_delete(&mut self, text: &str) -> String {
+        if self.carets.is_empty() {
+            return text.to_owned();
+        }
+        let mut lines: Vec<String> = split_lines_keep_empty(text)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
+        self.carets.dedup();
+        for idx in (0..self.carets.len()).rev() {
+            let c = self.carets[idx];
+            if let Some(line_str) = lines.get_mut(c.line) {
+                let char_len = line_str.chars().count();
+                if c.col < char_len {
+                    let sb = char_to_byte(line_str, c.col);
+                    let eb = char_to_byte(line_str, c.col + 1);
+                    line_str.replace_range(sb..eb, "");
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// Replaces the active non-empty `column_rect` on every spanned line with `insert` and
+    /// collapses to vertical carets, or falls back to `apply_insert`.
+    pub fn apply_replace_or_insert(&mut self, text: &str, insert: &str) -> String {
+        if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
+            let out = self.replace_column_rect(text, rect, insert);
+            let new_col = rect.left_col.saturating_add(insert.chars().count());
+            self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, new_col);
+            return out;
+        }
+        self.clear_rect();
+        self.apply_insert(text, insert)
+    }
+
+    /// Deletes the active non-empty `column_rect` (if any), or runs `apply_backspace`.
+    pub fn apply_backspace_or_rect(&mut self, text: &str) -> String {
+        if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
+            let out = self.replace_column_rect(text, rect, "");
+            self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, rect.left_col);
+            return out;
+        }
+        self.clear_rect();
+        self.apply_backspace(text)
+    }
+
+    /// Deletes the active non-empty `column_rect` (if any), or runs `apply_delete`.
+    pub fn apply_delete_or_rect(&mut self, text: &str) -> String {
+        if let Some(rect) = self.column_rect.filter(|r| r.left_col < r.right_col) {
+            let out = self.replace_column_rect(text, rect, "");
+            self.collapse_rect_to_carets(&out, rect.top_line, rect.bottom_line, rect.left_col);
+            return out;
+        }
+        self.clear_rect();
+        self.apply_delete(text)
+    }
+
+    fn replace_column_rect(&self, text: &str, rect: ColumnRect, replacement: &str) -> String {
+        let mut lines: Vec<String> = split_lines_keep_empty(text)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for line_idx in rect.top_line..=rect.bottom_line {
+            if let Some(line_str) = lines.get_mut(line_idx) {
+                let len_chars = line_str.chars().count();
+                let l_col = rect.left_col.min(len_chars);
+                let r_col = rect.right_col.min(len_chars).max(l_col);
+                let sb = char_to_byte(line_str, l_col);
+                let eb = char_to_byte(line_str, r_col);
+                line_str.replace_range(sb..eb, replacement);
+            }
+        }
+        lines.join("\n")
+    }
+
+    fn collapse_rect_to_carets(&mut self, text: &str, top: usize, bottom: usize, col: usize) {
+        self.clear_rect();
+        self.carets.clear();
+        let lines = split_lines_keep_empty(text);
+        let max_line = lines.len().saturating_sub(1);
+        let clamped_top = top.min(max_line);
+        let clamped_bottom = bottom.min(max_line);
+        for line in clamped_top..=clamped_bottom {
+            let max_col = lines.get(line).map_or(0, |l| l.chars().count());
+            self.carets.push(Caret {
+                line,
+                col: col.min(max_col),
+            });
+        }
+    }
+
     /// Copies the rectangular column block (or the line slice at each active caret) joined by `\n`.
     pub fn copy_column_block(&self, text: &str) -> String {
         let lines = split_lines_keep_empty(text);
@@ -313,6 +506,32 @@ fn char_slice(s: &str, start_col: usize, end_col: usize) -> &str {
     let sb = char_to_byte(s, start_col);
     let eb = char_to_byte(s, end_col.max(start_col));
     &s[sb..eb]
+}
+
+/// Converts a 0-based `(line, char_col)` caret into a UTF-8 byte offset in `text`.
+pub fn caret_to_byte_offset(text: &str, caret: Caret) -> usize {
+    let mut byte_off = 0usize;
+    for (idx, seg) in text.split('\n').enumerate() {
+        let clean = seg.trim_end_matches('\r');
+        if idx == caret.line {
+            return byte_off + char_to_byte(clean, caret.col);
+        }
+        byte_off = byte_off.saturating_add(seg.len()).saturating_add(1);
+    }
+    text.len()
+}
+
+/// Converts a UTF-8 byte offset in `text` into a 0-based `(line, char_col)` caret.
+pub fn byte_offset_to_caret(text: &str, byte_idx: usize) -> Caret {
+    let mut clamped = byte_idx.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    let prefix = &text[..clamped];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count();
+    let line_start = prefix.rfind('\n').map_or(0, |p| p + 1);
+    let col = prefix[line_start..].trim_end_matches('\r').chars().count();
+    Caret { line, col }
 }
 
 /// Bounded column-edit entrypoint used by MCP `notezero_column_edit` to prevent unbounded

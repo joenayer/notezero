@@ -44,9 +44,7 @@ use crate::win32::large_file::{is_large_file, parse_reader_document_cached_opts}
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
 };
-use crate::win32::multicursor_ui::{
-    add_caret_vertical, clear_multicursor_ui, copy_column_block_ui, paste_column_block_ui,
-};
+use crate::win32::multicursor_ui::handle_multicursor_cmd;
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
     compare_active_tab_with_disk, mark_content_edited, print_active_tab, sync_editor_to_reader,
@@ -465,11 +463,13 @@ impl AppState {
             IDM_MACRO_PLAYBACK => playback_macro(self),
             IDM_MACRO_SAVE => save_macro_dialog(self),
             IDM_MACRO_LOAD => load_macro_dialog(self),
-            IDM_MC_ADD_BELOW => add_caret_vertical(self, true),
-            IDM_MC_ADD_ABOVE => add_caret_vertical(self, false),
-            IDM_MC_COPY_COLUMN => copy_column_block_ui(self),
-            IDM_MC_PASTE_COLUMN => paste_column_block_ui(self),
-            IDM_MC_CLEAR => clear_multicursor_ui(self),
+            IDM_MC_ADD_BELOW
+            | IDM_MC_ADD_ABOVE
+            | IDM_MC_COPY_COLUMN
+            | IDM_MC_PASTE_COLUMN
+            | IDM_MC_CLEAR
+            | IDM_MC_COL_RIGHT
+            | IDM_MC_COL_LEFT => handle_multicursor_cmd(self, cmd_id),
             IDM_VIEW_COMPARE_TABS => start_compare_tabs(self),
             IDM_VIEW_CLONE_OTHER_VIEW => start_clone_other_view(self),
             IDM_VIEW_DIFF_NEXT => jump_diff_hunk(self, true),

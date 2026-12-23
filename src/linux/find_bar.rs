@@ -291,10 +291,14 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
         set_status_notice(app, &format!("Replace '{query}': invalid regex"));
         return;
     }
+    if !app.tabs[idx].fold.collapsed_lines().is_empty() {
+        app.tabs[idx].fold.unfold_all();
+        crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
+    }
     let replacement = read_entry_text(app, app.find_bar.replace_entry);
     let src_view = app.tabs[idx].src_view;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
 
     let mut sel_start = GtkTextIter::zeroed();
     let mut sel_end = GtkTextIter::zeroed();
@@ -322,10 +326,12 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
         return;
     };
 
+    app.tabs[idx].full_text = updated.clone();
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
+    crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     let adv_byte = advance_after_replace(&text, &updated, from_byte, next_byte);
@@ -359,10 +365,14 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
         set_status_notice(app, &format!("Replace All '{query}': invalid regex"));
         return;
     }
+    if !app.tabs[idx].fold.collapsed_lines().is_empty() {
+        app.tabs[idx].fold.unfold_all();
+        crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
+    }
     let replacement = read_entry_text(app, app.find_bar.replace_entry);
     let src_view = app.tabs[idx].src_view;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
     let (updated, count) = match guarded_replace_all(
         app.tabs[idx].read_only,
         &text,
@@ -382,10 +392,12 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
         return;
     }
 
+    app.tabs[idx].full_text = updated.clone();
     app.suppress_change = true;
     app.gtk.write_buffer(src_buf, &updated);
     app.suppress_change = false;
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
+    crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.last_find_char_offset = None;

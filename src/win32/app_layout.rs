@@ -339,6 +339,8 @@ impl AppState {
 
     pub(crate) fn new_tab(&mut self) {
         self.sync_from_editor();
+        self.parity.multi_cursor.clear();
+        crate::win32::multicursor_ui::sync_editor_mc_prop(self);
         self.tabs.push(TabState::new_empty(&self.settings));
         self.active = self.tabs.len() - 1;
         self.parity.sync_guard.reset();
@@ -352,6 +354,8 @@ impl AppState {
             return;
         }
         self.sync_from_editor();
+        self.parity.multi_cursor.clear();
+        crate::win32::multicursor_ui::sync_editor_mc_prop(self);
         self.active = idx;
         self.parity.sync_guard.reset();
         self.load_active_tab_into_editor();

@@ -54,14 +54,11 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &prev);
-    app.suppress_change = false;
-    crate::linux::source_highlight::refresh_tab_syntax(app, idx);
+    app.tabs[idx].fold.unfold_all();
+    app.tabs[idx].full_text = prev;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
-    app.refresh_reader_and_status(idx);
+    crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
 }
 
 pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
@@ -80,14 +77,11 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &next);
-    app.suppress_change = false;
-    crate::linux::source_highlight::refresh_tab_syntax(app, idx);
+    app.tabs[idx].fold.unfold_all();
+    app.tabs[idx].full_text = next;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
-    app.refresh_reader_and_status(idx);
+    crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
 }
 
 pub(crate) unsafe fn configure_reader_view(gtk: &GtkLib, rdr_view: GtkWidget) {
@@ -113,8 +107,7 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     let Some(tab) = app.tabs.get_mut(idx) else {
         return;
     };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, tab);
     tab.format = detect_format(tab.path.as_deref(), &text);
     let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
     let rdr_buf = (app.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
@@ -173,8 +166,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
     let Some(path) = target_path else {
         return;
     };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
     let (bytes, _) = encode_bytes(&text, app.tabs[idx].encoding, app.tabs[idx].line_ending);
     match std::fs::write(&path, bytes) {
         Ok(()) => {
@@ -451,16 +443,13 @@ pub(crate) unsafe extern "C" fn on_reader_button_press(
             if reject_if_read_only(app, idx) {
                 return 1;
             }
-            let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-            let text = app.gtk.read_buffer(src_buf);
+            let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
             if let Some(updated) = toggle_task_line(&text, line_1based) {
                 app.status_notice = None;
-                app.suppress_change = true;
-                app.gtk.write_buffer(src_buf, &updated);
-                app.suppress_change = false;
+                app.tabs[idx].full_text = updated.clone();
                 record_undo_snapshot(&mut app.tabs[idx], &updated);
                 app.tabs[idx].dirty = true;
-                app.refresh_reader_and_status(idx);
+                crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
             }
             1
         }

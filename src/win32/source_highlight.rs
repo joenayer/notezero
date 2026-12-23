@@ -291,7 +291,9 @@ unsafe extern "system" fn editor_subclass_proc(
         }
         return 0;
     }
-    if md_live::handle_subclass_tab_key(hwnd, msg, wparam) {
+    if crate::win32::multicursor_ui::handle_subclass_mc_msg(hwnd, msg, wparam, lparam)
+        || md_live::handle_subclass_tab_key(hwnd, msg, wparam)
+    {
         return 0;
     }
     if msg == WM_CHAR && wparam == b'\r' as usize {
@@ -307,13 +309,8 @@ unsafe extern "system" fn editor_subclass_proc(
     }
     if orig != 0 {
         type Proc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
-        CallWindowProcW(
-            Some(std::mem::transmute::<usize, Proc>(orig)),
-            hwnd,
-            msg,
-            wparam,
-            lparam,
-        )
+        let f = std::mem::transmute::<usize, Proc>(orig);
+        CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
     } else {
         0
     }

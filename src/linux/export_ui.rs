@@ -230,8 +230,7 @@ pub(crate) unsafe fn export_active_tab(app: &mut LinuxApp, kind: ExportKind) {
     let Some(idx) = app.active_index() else {
         return;
     };
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-    let text = app.gtk.read_buffer(src_buf);
+    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
     let doc_path = app.tabs[idx].path.clone();
     let title = app.tabs[idx].title.trim_end_matches('*').trim().to_owned();
     let theme = app.theme;

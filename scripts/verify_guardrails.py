@@ -763,6 +763,7 @@ def main() -> int:
     check_v084_code_folding_guard(errors)
     check_v084_cli_atomic_export_guard(errors)
     check_v084_interactive_fold_edit_guard(errors)
+    check_v084_multicursor_and_linux_fold_gutter_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -772,7 +773,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (71/71): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (72/72): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1994,6 +1995,44 @@ def check_v084_interactive_fold_edit_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 71: {rel} must contain {token!r}")
+
+
+def check_v084_multicursor_and_linux_fold_gutter_guard(errors: list[str]) -> None:
+    """Rule 72: Lock interactive Win32/GTK multi-cursor + column selection & Linux GTK 3 fold gutter."""
+    required_tokens = [
+        ("src/core/multi_cursor.rs", "pub fn apply_delete("),
+        ("src/core/multi_cursor.rs", "pub fn extend_column_horizontal("),
+        ("src/core/multi_cursor.rs", "pub fn apply_replace_or_insert("),
+        ("src/core/multi_cursor.rs", "pub fn apply_backspace_or_rect("),
+        ("src/core/multi_cursor.rs", "pub fn apply_delete_or_rect("),
+        ("src/core/multi_cursor.rs", "pub fn move_carets_horizontal("),
+        ("src/core/multi_cursor.rs", "pub fn add_next_occurrence("),
+        ("src/core/multi_cursor.rs", "pub fn status_summary("),
+        ("src/win32/mod.rs", "pub const IDM_MC_COL_RIGHT: usize"),
+        ("src/win32/mod.rs", "pub const IDM_MC_COL_LEFT: usize"),
+        ("src/win32/multicursor_ui.rs", "pub(crate) const WM_APP_MULTI_CURSOR: u32"),
+        ("src/win32/multicursor_ui.rs", "pub(crate) unsafe fn handle_subclass_mc_msg("),
+        ("src/win32/multicursor_ui.rs", "pub(crate) fn handle_multicursor_app_msg("),
+        ("src/win32/multicursor_ui.rs", "pub(crate) fn extend_column_ui("),
+        ("src/win32/source_highlight.rs", "handle_subclass_mc_msg("),
+        ("src/win32/app_events.rs", "WM_APP_MULTI_CURSOR =>"),
+        ("src/win32/bookmarks_ui.rs", "app.parity.multi_cursor.is_multi()"),
+        ("src/win32/app_paint.rs", "multi_cursor.status_summary()"),
+        ("src/linux/fold_gutter_gtk.rs", "pub(crate) unsafe fn build_gutter_widget("),
+        ("src/linux/fold_gutter_gtk.rs", "pub(crate) fn reconcile_linux_edit("),
+        ("src/linux/fold_gutter_gtk.rs", "pub(crate) unsafe fn toggle_fold_at_cursor("),
+        ("src/linux/fold_gutter_gtk.rs", "pub(crate) unsafe fn unfold_all_active("),
+        ("src/linux/fold_gutter_gtk.rs", "SemanticPalette::for_theme("),
+        ("src/linux/multicursor_gtk.rs", "pub(crate) unsafe fn handle_key_press("),
+        ("tests/multi_cursor_tests.rs", "multi_cursor_forward_delete_and_horizontal_movement"),
+        ("tests/multi_cursor_tests.rs", "column_rect_horizontal_extension_replace_backspace_delete"),
+        ("tests/multi_cursor_tests.rs", "multi_cursor_add_next_occurrence_wraps_and_dedupes"),
+        ("tests/multi_cursor_tests.rs", "caret_byte_offset_roundtrip_and_status_summary"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 72: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

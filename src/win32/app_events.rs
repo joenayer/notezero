@@ -351,6 +351,9 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         crate::win32::source_highlight::WM_APP_AUTO_INDENT => {
             crate::win32::source_highlight::handle_auto_indent(state, wparam)
         }
+        crate::win32::multicursor_ui::WM_APP_MULTI_CURSOR => {
+            crate::win32::multicursor_ui::handle_multicursor_app_msg(state, wparam, lparam)
+        }
         WM_ACTIVATEAPP => {
             if wparam != 0 {
                 check_active_tab_external_change(state);
