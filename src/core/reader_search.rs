@@ -69,7 +69,9 @@ fn collect_block_text(block: &DocBlock, out: &mut String) {
             out.push(' ');
             out.push_str(text);
         }
-        DocBlock::DiffLine { text, .. } => out.push_str(text),
+        DocBlock::DiffLine { text, .. } | DocBlock::MathBlock { fallback: text, .. } => {
+            out.push_str(text);
+        }
         DocBlock::ThematicBreak => {}
     }
 }

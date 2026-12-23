@@ -472,6 +472,9 @@ impl<'a> PaintCtx<'a> {
                     );
                     y += scale_dp(18, dpi);
                 }
+                DocBlock::MathBlock { latex, .. } => {
+                    y = crate::win32::reader_image::render_math_block(self, latex, left, y, max_w);
+                }
                 DocBlock::Frontmatter { entries } => {
                     y = self.render_frontmatter(entries, left, y, max_w);
                 }

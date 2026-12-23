@@ -1,59 +1,10 @@
 //! CVE-2026-20841 link/protocol validator and HTML escaping utilities.
 
-const BLOCKED_EXTENSIONS: &[&str] = &[
-    ".exe",
-    ".bat",
-    ".cmd",
-    ".com",
-    ".pif",
-    ".scr",
-    ".ps1",
-    ".psm1",
-    ".psd1",
-    ".vbs",
-    ".vbe",
-    ".js",
-    ".jse",
-    ".wsf",
-    ".wsh",
-    ".msi",
-    ".msp",
-    ".hta",
-    ".cpl",
-    ".msc",
-    ".jar",
-    ".lnk",
-    ".url",
-    ".reg",
-    ".dll",
-    ".sys",
-    ".sh",
-    ".bash",
-    ".zsh",
-    ".py",
-    ".rb",
-    ".pl",
-    ".php",
-    ".app",
-    ".dmg",
-    ".pkg",
-    ".deb",
-    ".rpm",
-    ".iso",
-    ".img",
-    ".vhd",
-    ".vhdx",
-    ".inf",
-    ".scf",
-    ".chm",
-    ".appref-ms",
-    ".diagcab",
-    ".mht",
-    ".mhtml",
-    ".settingcontent-ms",
-    ".library-ms",
-    ".search-ms",
-];
+const BLOCKED_EXTENSIONS: &str = "\
+.exe .bat .cmd .com .pif .scr .ps1 .psm1 .psd1 .vbs .vbe .js .jse .wsf .wsh .msi .msp \
+.hta .cpl .msc .jar .lnk .url .reg .dll .sys .sh .bash .zsh .py .rb .pl .php .app .dmg \
+.pkg .deb .rpm .iso .img .vhd .vhdx .inf .scf .chm .appref-ms .diagcab .mht .mhtml \
+.settingcontent-ms .library-ms .search-ms";
 
 /// Validates whether a hyperlink target is safe to open (mitigates CVE-2026-20841).
 ///
@@ -141,7 +92,7 @@ pub fn is_safe_link(raw: &str) -> bool {
             return false;
         }
     }
-    for ext in BLOCKED_EXTENSIONS {
+    for ext in BLOCKED_EXTENSIONS.split(' ') {
         if path_part.ends_with(ext) {
             return false;
         }

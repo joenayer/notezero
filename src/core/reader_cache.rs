@@ -313,6 +313,9 @@ fn shift_blocks(blocks: &mut [DocBlock], delta: usize) {
                     item.source_line += delta;
                 }
             }
+            DocBlock::MathBlock { source_line, .. } => {
+                *source_line += delta;
+            }
             DocBlock::ThematicBreak
             | DocBlock::Frontmatter { .. }
             | DocBlock::Badge { .. }

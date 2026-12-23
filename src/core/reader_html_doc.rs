@@ -48,22 +48,27 @@ fn collapse_ws(input: &str) -> String {
     out
 }
 
+fn tag_in(list: &str, tag: &str) -> bool {
+    list.split(' ').any(|t| t == tag)
+}
+
 fn is_skipped_container(tag: &str) -> bool {
-    matches!(
+    tag_in("head style script noscript template svg", tag)
+}
+
+fn is_block_container(tag: &str) -> bool {
+    tag_in(
+        "p div section article header footer main aside nav figure figcaption",
         tag,
-        "head" | "style" | "script" | "noscript" | "template" | "svg"
     )
 }
 
 fn heading_level(tag: &str) -> Option<u8> {
-    match tag {
-        "h1" => Some(1),
-        "h2" => Some(2),
-        "h3" => Some(3),
-        "h4" => Some(4),
-        "h5" => Some(5),
-        "h6" => Some(6),
-        _ => None,
+    let b = tag.as_bytes();
+    if b.len() == 2 && b[0] == b'h' && (b'1'..=b'6').contains(&b[1]) {
+        Some(b[1] - b'0')
+    } else {
+        None
     }
 }
 
@@ -361,8 +366,7 @@ pub fn parse_html_doc(text: &str) -> Document {
                         b.flush_list();
                         b.emit_block(DocBlock::ThematicBreak);
                     }
-                    "p" | "div" | "section" | "article" | "header" | "footer" | "main"
-                    | "aside" | "nav" | "figure" | "figcaption" => {
+                    _ if is_block_container(&tag) => {
                         b.flush_inline_as_paragraph();
                     }
                     "pre" => {
@@ -497,8 +501,7 @@ pub fn parse_html_doc(text: &str) -> Document {
                     continue;
                 }
                 match tag.as_str() {
-                    "p" | "div" | "section" | "article" | "header" | "footer" | "main"
-                    | "aside" | "nav" | "figure" | "figcaption" => {
+                    _ if is_block_container(&tag) => {
                         b.flush_inline_as_paragraph();
                     }
                     "pre" if b.in_pre => {

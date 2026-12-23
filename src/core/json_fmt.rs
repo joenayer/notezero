@@ -25,13 +25,17 @@ impl<'a> JsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
+    fn err_at(&self, msg: &str) -> String {
+        format!("{msg} at byte {}", self.pos)
+    }
+
     fn parse_value(&mut self, out: &mut String, indent: usize, depth: usize) -> Result<(), String> {
         if depth > 128 {
             return Err("JSON nesting depth exceeds 128".to_owned());
         }
         self.skip_ws();
         let Some(b) = self.peek() else {
-            return Err(format!("Unexpected EOF at byte {}", self.pos));
+            return Err(self.err_at("Unexpected EOF"));
         };
         match b {
             b'{' => self.parse_object(out, indent, depth + 1),
@@ -66,13 +70,13 @@ impl<'a> JsonParser<'a> {
         loop {
             self.skip_ws();
             if self.peek() != Some(b'"') {
-                return Err(format!("Expected object key string at byte {}", self.pos));
+                return Err(self.err_at("Expected object key string"));
             }
             push_spaces(out, child_indent);
             self.parse_string(out)?;
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return Err(format!("Expected ':' at byte {}", self.pos));
+                return Err(self.err_at("Expected ':'"));
             }
             self.pos += 1;
             out.push_str(": ");
@@ -90,7 +94,7 @@ impl<'a> JsonParser<'a> {
                     out.push('}');
                     return Ok(());
                 }
-                _ => return Err(format!("Expected ',' or '}}' at byte {}", self.pos)),
+                _ => return Err(self.err_at("Expected ',' or '}'")),
             }
         }
     }
@@ -122,7 +126,7 @@ impl<'a> JsonParser<'a> {
                     out.push(']');
                     return Ok(());
                 }
-                _ => return Err(format!("Expected ',' or ']' at byte {}", self.pos)),
+                _ => return Err(self.err_at("Expected ',' or ']'")),
             }
         }
     }
@@ -153,7 +157,7 @@ impl<'a> JsonParser<'a> {
                                 .iter()
                                 .all(u8::is_ascii_hexdigit)
                         {
-                            return Err(format!("Invalid \\u escape at byte {}", self.pos));
+                            return Err(self.err_at("Invalid \\u escape"));
                         }
                         self.pos += 4;
                     }
@@ -165,7 +169,7 @@ impl<'a> JsonParser<'a> {
                     }
                 }
             } else if b < 0x20 {
-                return Err(format!("Unescaped control character at byte {}", self.pos));
+                return Err(self.err_at("Unescaped control character"));
             } else {
                 self.pos += 1;
             }
@@ -181,7 +185,7 @@ impl<'a> JsonParser<'a> {
             }
             Ok(())
         } else {
-            Err(format!("Invalid literal at byte {}", self.pos))
+            Err(self.err_at("Invalid literal"))
         }
     }
 
@@ -197,12 +201,12 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                 }
             }
-            _ => return Err(format!("Invalid number at byte {}", self.pos)),
+            _ => return Err(self.err_at("Invalid number")),
         }
         if self.peek() == Some(b'.') {
             self.pos += 1;
             if !self.peek().is_some_and(|b| b.is_ascii_digit()) {
-                return Err(format!("Expected digit after decimal at byte {}", self.pos));
+                return Err(self.err_at("Expected digit after decimal"));
             }
             while self.peek().is_some_and(|b| b.is_ascii_digit()) {
                 self.pos += 1;
@@ -214,7 +218,7 @@ impl<'a> JsonParser<'a> {
                 self.pos += 1;
             }
             if !self.peek().is_some_and(|b| b.is_ascii_digit()) {
-                return Err(format!("Expected exponent digit at byte {}", self.pos));
+                return Err(self.err_at("Expected exponent digit"));
             }
             while self.peek().is_some_and(|b| b.is_ascii_digit()) {
                 self.pos += 1;
@@ -240,7 +244,7 @@ pub(crate) fn parse_and_format_json(input: &str) -> Result<String, String> {
     parser.parse_value(&mut out, 0, 0)?;
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
-        return Err(format!("Trailing characters at byte {}", parser.pos));
+        return Err(parser.err_at("Trailing characters"));
     }
     Ok(out)
 }

@@ -56,14 +56,14 @@ fn is_code_like_token(tok: &str) -> bool {
     // Skip camelCase / PascalCase-with-inner-caps like `camelCaseIdent` or `HTMLParser`.
     let mut seen_lower = false;
     for (idx, ch) in tok.chars().enumerate() {
-        if ch.is_lowercase() {
+        if ch.is_ascii_lowercase() {
             seen_lower = true;
-        } else if ch.is_uppercase() && idx > 0 && seen_lower {
+        } else if ch.is_ascii_uppercase() && idx > 0 && seen_lower {
             return true;
         }
     }
-    // Skip ALL_CAPS acronyms (e.g., JSON, HTTP, WIN32).
-    tok.chars().all(|c| !c.is_lowercase())
+    // Skip ALL_CAPS ASCII acronyms (e.g., JSON, HTTP, WIN32).
+    tok.is_ascii() && tok.bytes().all(|b| !b.is_ascii_lowercase())
 }
 
 /// Extracts prose words from `text` while skipping Markdown fenced code blocks,

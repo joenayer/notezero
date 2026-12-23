@@ -209,6 +209,11 @@ pub enum DocBlock {
         text: String,
         source_line: usize,
     },
+    MathBlock {
+        latex: String,
+        fallback: String,
+        source_line: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,23 +241,30 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
             return DocFormat::EnvConfig;
         }
         if let Some((_, ext)) = base.rsplit_once('.') {
-            match ext {
-                "md" | "markdown" | "mdown" | "mkd" | "mdx" => return DocFormat::Markdown,
-                "html" | "htm" | "xhtml" => return DocFormat::Html,
-                "json" | "jsonl" | "ndjson" | "jsonc" | "geojson" | "har" | "webmanifest" => {
-                    return DocFormat::Json;
+            const EXT_FMTS: &[(&str, DocFormat)] = &[
+                ("md markdown mdown mkd mdx", DocFormat::Markdown),
+                ("html htm xhtml", DocFormat::Html),
+                (
+                    "json jsonl ndjson jsonc geojson har webmanifest",
+                    DocFormat::Json,
+                ),
+                ("csv", DocFormat::Csv),
+                ("tsv", DocFormat::Tsv),
+                ("log", DocFormat::Log),
+                ("diff patch", DocFormat::Diff),
+                ("yaml yml", DocFormat::Yaml),
+                ("toml", DocFormat::Toml),
+                ("env ini conf properties cfg", DocFormat::EnvConfig),
+                (
+                    "xml svg csproj plist xaml axaml props targets nuspec resx rss atom",
+                    DocFormat::XmlMarkup,
+                ),
+                ("one onepkg", DocFormat::OneNote),
+            ];
+            for &(exts, fmt) in EXT_FMTS {
+                if exts.split_whitespace().any(|e| e == ext) {
+                    return fmt;
                 }
-                "csv" => return DocFormat::Csv,
-                "tsv" => return DocFormat::Tsv,
-                "log" => return DocFormat::Log,
-                "diff" | "patch" => return DocFormat::Diff,
-                "yaml" | "yml" => return DocFormat::Yaml,
-                "toml" => return DocFormat::Toml,
-                "env" | "ini" | "conf" | "properties" | "cfg" => return DocFormat::EnvConfig,
-                "xml" | "svg" | "csproj" | "plist" | "xaml" | "axaml" | "props" | "targets"
-                | "nuspec" | "resx" | "rss" | "atom" => return DocFormat::XmlMarkup,
-                "one" | "onepkg" => return DocFormat::OneNote,
-                _ => {}
             }
         }
     }

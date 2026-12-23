@@ -35,20 +35,29 @@ enum LangFamily {
 }
 
 fn classify_lang(lang: &str) -> LangFamily {
-    match lang.trim().to_ascii_lowercase().as_str() {
-        "rust" | "rs" => LangFamily::Rust,
-        "python" | "py" => LangFamily::Python,
-        "javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx" => LangFamily::JsTs,
-        "json" | "jsonl" | "ndjson" => LangFamily::Json,
-        "sql" | "postgres" | "postgresql" | "sqlite" => LangFamily::Sql,
-        "bash" | "sh" | "shell" | "zsh" => LangFamily::Shell,
-        "go" | "golang" => LangFamily::Go,
-        "c" | "cpp" | "c++" | "cc" | "h" | "hpp" => LangFamily::CFamily,
-        "yaml" | "yml" | "toml" | "ini" | "env" => LangFamily::YamlToml,
-        "powershell" | "ps1" | "pwsh" => LangFamily::PowerShell,
-        "html" | "htm" | "xml" | "svg" | "css" => LangFamily::Markup,
-        _ => LangFamily::Generic,
+    let key = lang.trim();
+    const TABLE: &[(&str, LangFamily)] = &[
+        ("rust rs", LangFamily::Rust),
+        ("python py", LangFamily::Python),
+        ("javascript js typescript ts tsx jsx", LangFamily::JsTs),
+        ("json jsonl ndjson", LangFamily::Json),
+        ("sql postgres postgresql sqlite", LangFamily::Sql),
+        ("bash sh shell zsh", LangFamily::Shell),
+        ("go golang", LangFamily::Go),
+        ("c cpp c++ cc h hpp", LangFamily::CFamily),
+        ("yaml yml toml ini env", LangFamily::YamlToml),
+        ("powershell ps1 pwsh", LangFamily::PowerShell),
+        ("html htm xml svg css", LangFamily::Markup),
+    ];
+    for &(names, fam) in TABLE {
+        if names
+            .split_whitespace()
+            .any(|n| n.eq_ignore_ascii_case(key))
+        {
+            return fam;
+        }
     }
+    LangFamily::Generic
 }
 
 fn is_keyword(family: LangFamily, word: &str) -> bool {
@@ -100,29 +109,9 @@ fn is_keyword(family: LangFamily, word: &str) -> bool {
 
 fn is_type_name(family: LangFamily, word: &str) -> bool {
     if matches!(family, LangFamily::Rust)
-        && matches!(
-            word,
-            "u8" | "u16"
-                | "u32"
-                | "u64"
-                | "u128"
-                | "usize"
-                | "i8"
-                | "i16"
-                | "i32"
-                | "i64"
-                | "i128"
-                | "isize"
-                | "f32"
-                | "f64"
-                | "bool"
-                | "str"
-                | "char"
-                | "String"
-                | "Vec"
-                | "Option"
-                | "Result"
-        )
+        && "u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64 bool str char String Vec Option Result"
+            .split(' ')
+            .any(|t| t == word)
     {
         return true;
     }
@@ -338,21 +327,19 @@ pub fn detect_lang_from_path(path: Option<&str>) -> Option<&'static str> {
     if stem.is_empty() {
         return None;
     }
-    match ext.to_ascii_lowercase().as_str() {
-        "rs" => Some("rust"),
-        "py" | "pyw" => Some("python"),
-        "js" | "mjs" | "cjs" | "jsx" => Some("js"),
-        "ts" | "mts" | "cts" | "tsx" => Some("ts"),
-        "json" | "jsonl" | "ndjson" => Some("json"),
-        "sql" => Some("sql"),
-        "sh" | "bash" | "zsh" => Some("sh"),
-        "go" => Some("go"),
-        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" => Some("cpp"),
-        "yaml" | "yml" | "toml" | "ini" | "env" => Some("toml"),
-        "ps1" | "psm1" | "psd1" => Some("powershell"),
-        "html" | "htm" | "xml" | "svg" | "css" => Some("html"),
-        _ => None,
+    const EXT_TABLE: &str = "\
+rust:rs;python:py pyw;js:js mjs cjs jsx;ts:ts mts cts tsx;\
+json:json jsonl ndjson;sql:sql;sh:sh bash zsh;go:go;\
+cpp:c h cpp cc cxx hpp hh;toml:yaml yml toml ini env;\
+powershell:ps1 psm1 psd1;html:html htm xml svg css";
+    for entry in EXT_TABLE.split(';') {
+        if let Some((lang, exts)) = entry.split_once(':') {
+            if exts.split(' ').any(|e| e.eq_ignore_ascii_case(ext)) {
+                return Some(lang);
+            }
+        }
     }
+    None
 }
 
 #[cfg(test)]

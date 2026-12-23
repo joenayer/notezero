@@ -1,7 +1,7 @@
 //! XSS-safe standalone HTML5 exporter and Windows `CF_HTML` formatter for NoteZero `Document` AST.
 //! All color values come exclusively from `crate::core::design_tokens::SemanticPalette`.
 
-use crate::core::design_tokens::SemanticPalette;
+use crate::core::design_tokens::{Rgb, SemanticPalette};
 use crate::core::mermaid_svg::{parse_mermaid_alert_scene, render_mermaid_svg};
 use crate::core::reader::{
     footnote_anchor_id, spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan,
@@ -24,26 +24,37 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
     export_html_with_palette(doc, title, &palette)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Hex(pub Rgb);
+
+impl std::fmt::Display for Hex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.0.r, self.0.g, self.0.b)
+    }
+}
+
 /// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
 /// an arbitrary `SemanticPalette` (Light Mica, Dark Mica, Warm Paper, or dynamic accent).
 pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticPalette) -> String {
-    let bg = palette.canvas_bg.to_css_hex();
-    let fg = palette.text_primary.to_css_hex();
-    let muted = palette.text_secondary.to_css_hex();
-    let card = palette.pane_bg.to_css_hex();
-    let callout_bg = palette.callout_bg.to_css_hex();
-    let border = palette.divider.to_css_hex();
-    let accent = palette.accent.to_css_hex();
-    let code_bg = palette.code_bg.to_css_hex();
-    let alert_note = palette.alert_note.to_css_hex();
-    let alert_tip = palette.alert_tip.to_css_hex();
-    let alert_important = palette.alert_important.to_css_hex();
-    let alert_warning = palette.alert_warning.to_css_hex();
-    let alert_caution = palette.alert_caution.to_css_hex();
-    let badge_ok = palette.pill_ok_fg.to_css_hex();
-    let badge_err = palette.pill_err_fg.to_css_hex();
-    let diff_add = palette.diff_add_bg.to_css_hex();
-    let diff_del = palette.diff_del_bg.to_css_hex();
+    let vars = [
+        ("--bg", palette.canvas_bg),
+        ("--fg", palette.text_primary),
+        ("--mu", palette.text_secondary),
+        ("--cd", palette.pane_bg),
+        ("--co", palette.callout_bg),
+        ("--bd", palette.divider),
+        ("--ac", palette.accent),
+        ("--cb", palette.code_bg),
+        ("--an", palette.alert_note),
+        ("--at", palette.alert_tip),
+        ("--ai", palette.alert_important),
+        ("--aw", palette.alert_warning),
+        ("--ax", palette.alert_caution),
+        ("--ok", palette.pill_ok_fg),
+        ("--er", palette.pill_err_fg),
+        ("--da", palette.diff_add_bg),
+        ("--dd", palette.diff_del_bg),
+    ];
 
     let mut out = String::with_capacity(4096);
     out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
@@ -53,31 +64,36 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
     );
     out.push_str("<title>");
     out.push_str(&escape_html(title));
-    out.push_str("</title>\n<style>\n");
-    let _ = write!(out,
-        "body{{margin:0;background:{bg};color:{fg};font:15px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;}}\n\
-         main{{max-width:740px;margin:0 auto;padding:32px 24px 64px;}}\n\
-         h1,h2,h3,h4,h5,h6{{line-height:1.3;margin:1.4em 0 0.5em;}}\n\
-         h1,h2{{border-bottom:1px solid {border};padding-bottom:6px;}}\n\
-         a{{color:{accent};text-decoration:none;}}a:hover{{text-decoration:underline;}}\n\
-         code{{background:{code_bg};padding:2px 5px;border-radius:4px;font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;}}\n\
-         pre{{background:{code_bg};border:1px solid {border};border-radius:8px;padding:14px 16px;overflow-x:auto;}}\n\
-         pre code{{background:none;padding:0;}}\n\
-         blockquote{{margin:1em 0;padding:4px 16px;border-left:4px solid {border};color:{muted};}}\n\
-         .alert{{margin:1em 0;padding:12px 16px;border-left:4px solid {alert_note};background:{callout_bg};border-radius:6px;}}\n\
-         .alert-title{{font-weight:700;margin-bottom:4px;}}\n\
-         .alert-note{{border-left-color:{alert_note};}}.alert-warning{{border-left-color:{alert_warning};}}.alert-caution{{border-left-color:{alert_caution};}}\n\
-         .alert-tip{{border-left-color:{alert_tip};}}.alert-important{{border-left-color:{alert_important};}}\n\
-         table{{border-collapse:collapse;width:100%;margin:1em 0;font-size:0.95em;}}\n\
-         th,td{{border:1px solid {border};padding:6px 10px;}}\n\
-         th{{background:{card};font-weight:600;}}\n\
-         tr:nth-child(even) td{{background:{card};}}\n\
-         .badge{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.85em;font-weight:600;margin-bottom:12px;border:1px solid {border};}}\n\
-         .badge-ok{{color:{badge_ok};}}.badge-err{{color:{badge_err};}}\n\
-         .log-line,.diff-line{{font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;}}\n\
-         .diff-add{{background:{diff_add};}}.diff-del{{background:{diff_del};}}.diff-hunk{{color:{accent};font-weight:600;}}\n\
-         .log-ERROR,.log-FATAL{{color:{alert_caution};}}.log-WARN{{color:{alert_warning};}}.log-INFO{{color:{accent};}}.log-DEBUG{{color:{muted};}}\n\
-         hr{{border:none;border-top:1px solid {border};margin:24px 0;}}\n"
+    out.push_str("</title>\n<style>\n:root{");
+    for (k, c) in vars {
+        let _ = write!(out, "{k}:{};", Hex(c));
+    }
+    out.push_str("}\n");
+    out.push_str(
+        "body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;}\n\
+         main{max-width:740px;margin:0 auto;padding:32px 24px 64px;}\n\
+         h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.4em 0 0.5em;}\n\
+         h1,h2{border-bottom:1px solid var(--bd);padding-bottom:6px;}\n\
+         a{color:var(--ac);text-decoration:none;}a:hover{text-decoration:underline;}\n\
+         code{background:var(--cb);padding:2px 5px;border-radius:4px;font-family:'Cascadia Mono',Consolas,monospace;font-size:0.9em;}\n\
+         pre{background:var(--cb);border:1px solid var(--bd);border-radius:8px;padding:14px 16px;overflow-x:auto;}\n\
+         pre code{background:none;padding:0;}\n\
+         blockquote{margin:1em 0;padding:4px 16px;border-left:4px solid var(--bd);color:var(--mu);}\n\
+         .alert{margin:1em 0;padding:12px 16px;border-left:4px solid var(--an);background:var(--co);border-radius:6px;}\n\
+         .alert-title{font-weight:700;margin-bottom:4px;}\n\
+         .alert-note{border-left-color:var(--an);}.alert-warning{border-left-color:var(--aw);}.alert-caution{border-left-color:var(--ax);}\n\
+         .alert-tip{border-left-color:var(--at);}.alert-important{border-left-color:var(--ai);}\n\
+         table{border-collapse:collapse;width:100%;margin:1em 0;font-size:0.95em;}\n\
+         th,td{border:1px solid var(--bd);padding:6px 10px;}\n\
+         th{background:var(--cd);font-weight:600;}\n\
+         tr:nth-child(even) td{background:var(--cd);}\n\
+         .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.85em;font-weight:600;margin-bottom:12px;border:1px solid var(--bd);}\n\
+         .badge-ok{color:var(--ok);}.badge-err{color:var(--er);}\n\
+         .log-line,.diff-line{font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;}\n\
+         .diff-add{background:var(--da);}.diff-del{background:var(--dd);}.diff-hunk{color:var(--ac);font-weight:600;}\n\
+         .log-ERROR,.log-FATAL{color:var(--ax);}.log-WARN{color:var(--aw);}.log-INFO{color:var(--ac);}.log-DEBUG{color:var(--mu);}\n\
+         .math-block{text-align:center;margin:1em 0;padding:10px;background:var(--cb);border:1px solid var(--bd);border-radius:6px;overflow-x:auto;}\n\
+         hr{border:none;border-top:1px solid var(--bd);margin:24px 0;}\n",
     );
     out.push_str("</style>\n</head>\n<body>\n<main>\n");
     render_blocks(&doc.blocks, palette, &mut out);
@@ -106,26 +122,19 @@ pub fn export_print_html_with_palette(
         "content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';\"",
         1,
     );
-    let bg = palette.canvas_bg.to_css_hex();
-    let fg = palette.text_primary.to_css_hex();
-    let border = palette.divider.to_css_hex();
-    let code_bg = palette.code_bg.to_css_hex();
-
-    let print_css = format!(
-        "@page{{margin:16mm;}}\n\
-         .print-fallback{{font-family:'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0;}}\n\
-         @media print{{\n\
-         body{{background:{bg};color:{fg};-webkit-print-color-adjust:exact;print-color-adjust:exact;}}\n\
-         main{{max-width:none;padding:0;margin:0;}}\n\
-         h1,h2,h3,h4,h5,h6{{break-after:avoid;page-break-after:avoid;}}\n\
-         pre,blockquote,table,.alert{{break-inside:avoid;page-break-inside:avoid;}}\n\
-         pre{{background:{code_bg};border:1px solid {border};white-space:pre-wrap;word-break:break-word;}}\n\
-         a{{color:{fg};text-decoration:underline;}}\n\
-         }}\n"
-    );
+    const PRINT_CSS: &str = "@page{margin:16mm;}\n\
+         .print-fallback{font-family:'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0;}\n\
+         @media print{\n\
+         body{background:var(--bg);color:var(--fg);-webkit-print-color-adjust:exact;print-color-adjust:exact;}\n\
+         main{max-width:none;padding:0;margin:0;}\n\
+         h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid;}\n\
+         pre,blockquote,table,.alert{break-inside:avoid;page-break-inside:avoid;}\n\
+         pre{background:var(--cb);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;}\n\
+         a{color:var(--fg);text-decoration:underline;}\n\
+         }\n";
 
     if let Some(style_end) = html.find("</style>") {
-        html.insert_str(style_end, &print_css);
+        html.insert_str(style_end, PRINT_CSS);
     }
 
     if doc.blocks.is_empty() {
@@ -166,25 +175,13 @@ pub fn format_cf_html(doc: &Document, dark: bool) -> String {
 /// Formats a parsed `Document` as a Windows `CF_HTML` (Version:0.9) clipboard payload
 /// using an arbitrary `SemanticPalette`.
 pub fn format_cf_html_with_palette(doc: &Document, palette: &SemanticPalette) -> String {
-    let fg = palette.text_primary.to_css_hex();
-    let card = palette.pane_bg.to_css_hex();
-    let callout_bg = palette.callout_bg.to_css_hex();
-    let border = palette.divider.to_css_hex();
-    let code_bg = palette.code_bg.to_css_hex();
+    let fg = Hex(palette.text_primary);
 
     let mut fragment = String::with_capacity(2048);
     let _ = write!(fragment,
         "<div style=\"font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:{fg};\">"
     );
-    render_rich_blocks(
-        &doc.blocks,
-        &mut fragment,
-        palette,
-        &card,
-        &callout_bg,
-        &border,
-        &code_bg,
-    );
+    render_rich_blocks(&doc.blocks, &mut fragment, palette);
     fragment.push_str("</div>");
 
     let prefix =
@@ -280,6 +277,10 @@ fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
             }
             DocBlock::ThematicBreak => {
                 out.push_str("---\n\n");
+            }
+            DocBlock::MathBlock { fallback, .. } => {
+                out.push_str(fallback);
+                out.push_str("\n\n");
             }
             DocBlock::Frontmatter { entries } => {
                 for (k, v) in entries {
@@ -463,6 +464,11 @@ fn render_blocks_with_ids(
                 out.push_str("</tbody>\n</table>\n");
             }
             DocBlock::ThematicBreak => out.push_str("<hr>\n"),
+            DocBlock::MathBlock { latex, .. } => {
+                out.push_str("<div class=\"math-block\">");
+                out.push_str(&crate::core::reader_math_visual::render_mathml(latex));
+                out.push_str("</div>\n");
+            }
             DocBlock::Frontmatter { entries } => {
                 out.push_str(
                     "<table>\n<thead><tr><th>Property</th><th>Value</th></tr></thead>\n<tbody>\n",

@@ -3,52 +3,46 @@
 
 use crate::core::design_tokens::SemanticPalette;
 use crate::core::reader::{AlertKind, Align, DiffLineKind, DocBlock, DocSpan};
-use crate::core::reader_html::align_css;
+use crate::core::reader_html::{align_css, Hex};
 use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
 use std::fmt::Write as _;
 
-fn alert_color_hex(palette: &SemanticPalette, kind: AlertKind) -> String {
-    match kind {
-        AlertKind::Note => palette.alert_note.to_css_hex(),
-        AlertKind::Tip => palette.alert_tip.to_css_hex(),
-        AlertKind::Important => palette.alert_important.to_css_hex(),
-        AlertKind::Warning => palette.alert_warning.to_css_hex(),
-        AlertKind::Caution => palette.alert_caution.to_css_hex(),
-    }
+fn alert_color(palette: &SemanticPalette, kind: AlertKind) -> Hex {
+    Hex(match kind {
+        AlertKind::Note => palette.alert_note,
+        AlertKind::Tip => palette.alert_tip,
+        AlertKind::Important => palette.alert_important,
+        AlertKind::Warning => palette.alert_warning,
+        AlertKind::Caution => palette.alert_caution,
+    })
 }
 
-fn log_level_color_hex(palette: &SemanticPalette, level: &str) -> String {
-    match level {
-        "FATAL" | "ERROR" => palette.alert_caution.to_css_hex(),
-        "WARN" => palette.alert_warning.to_css_hex(),
-        "INFO" => palette.accent.to_css_hex(),
-        "DEBUG" => palette.text_secondary.to_css_hex(),
-        _ => palette.text_primary.to_css_hex(),
-    }
+fn log_level_color(palette: &SemanticPalette, level: &str) -> Hex {
+    Hex(match level {
+        "FATAL" | "ERROR" => palette.alert_caution,
+        "WARN" => palette.alert_warning,
+        "INFO" => palette.accent,
+        "DEBUG" => palette.text_secondary,
+        _ => palette.text_primary,
+    })
 }
 
-pub(crate) fn render_rich_blocks(
-    blocks: &[DocBlock],
-    out: &mut String,
-    palette: &SemanticPalette,
-    card: &str,
-    callout_bg: &str,
-    border: &str,
-    code_bg: &str,
-) {
+pub(crate) fn render_rich_blocks(blocks: &[DocBlock], out: &mut String, palette: &SemanticPalette) {
+    let (card, callout_bg, border, code_bg) = (
+        Hex(palette.pane_bg),
+        Hex(palette.callout_bg),
+        Hex(palette.divider),
+        Hex(palette.code_bg),
+    );
     for block in blocks {
         match block {
             DocBlock::Heading { level, spans, .. } => {
                 let lvl = (*level).clamp(1, 6);
-                let border_css = if lvl <= 2 {
-                    format!("border-bottom:1px solid {border};padding-bottom:4px;")
-                } else {
-                    String::new()
-                };
-                let _ = write!(
-                    out,
-                    "<h{lvl} style=\"margin:16px 0 8px;line-height:1.3;{border_css}\">"
-                );
+                let _ = write!(out, "<h{lvl} style=\"margin:16px 0 8px;line-height:1.3;");
+                if lvl <= 2 {
+                    let _ = write!(out, "border-bottom:1px solid {border};padding-bottom:4px;");
+                }
+                out.push_str("\">");
                 render_rich_spans(spans, out, code_bg, border);
                 let _ = write!(out, "</h{lvl}>");
             }
@@ -67,7 +61,7 @@ pub(crate) fn render_rich_blocks(
                 let _ = write!(out,
                     "<blockquote style=\"margin:10px 0;padding:4px 14px;border-left:4px solid {border};\">"
                 );
-                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
+                render_rich_blocks(inner, out, palette);
                 out.push_str("</blockquote>");
             }
             DocBlock::Alert {
@@ -75,12 +69,12 @@ pub(crate) fn render_rich_blocks(
                 blocks: inner,
                 ..
             } => {
-                let alert_hex = alert_color_hex(palette, *kind);
+                let alert_hex = alert_color(palette, *kind);
                 let _ = write!(out,
                     "<div style=\"margin:12px 0;padding:10px 14px;border-left:4px solid {alert_hex};background:{callout_bg};border-radius:6px;\"><div style=\"font-weight:700;color:{alert_hex};margin-bottom:4px;\">{}</div>",
                     kind.label()
                 );
-                render_rich_blocks(inner, out, palette, card, callout_bg, border, code_bg);
+                render_rich_blocks(inner, out, palette);
                 out.push_str("</div>");
             }
             DocBlock::List { items } => {
@@ -161,6 +155,13 @@ pub(crate) fn render_rich_blocks(
                     "<hr style=\"border:none;border-top:1px solid {border};margin:18px 0;\">"
                 );
             }
+            DocBlock::MathBlock { latex, .. } => {
+                let _ = write!(
+                    out,
+                    "<div style=\"text-align:center;margin:14px 0;padding:10px;background:{code_bg};border:1px solid {border};border-radius:6px;\">{}</div>",
+                    crate::core::reader_math_visual::render_mathml(latex)
+                );
+            }
             DocBlock::Frontmatter { entries } => {
                 out.push_str(
                     "<table style=\"border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;\"><tbody>",
@@ -176,15 +177,9 @@ pub(crate) fn render_rich_blocks(
             }
             DocBlock::Badge { label, ok, detail } => {
                 let (pill_bg, pill_fg) = if *ok {
-                    (
-                        palette.pill_ok_bg.to_css_hex(),
-                        palette.pill_ok_fg.to_css_hex(),
-                    )
+                    (Hex(palette.pill_ok_bg), Hex(palette.pill_ok_fg))
                 } else {
-                    (
-                        palette.pill_err_bg.to_css_hex(),
-                        palette.pill_err_fg.to_css_hex(),
-                    )
+                    (Hex(palette.pill_err_bg), Hex(palette.pill_err_fg))
                 };
                 let _ = write!(out,
                     "<div style=\"display:inline-block;margin:6px 0 12px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;background:{pill_bg};color:{pill_fg};border:1px solid {border};\">{}: {}</div>",
@@ -193,45 +188,39 @@ pub(crate) fn render_rich_blocks(
                 );
             }
             DocBlock::LogLine { level, text, .. } => {
-                let color = log_level_color_hex(palette, level);
+                let color = log_level_color(palette, level);
                 let _ = write!(out,
                     "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;color:{color};\">{}</div>",
                     escape_html(text)
                 );
             }
             DocBlock::DiffLine { kind, text, .. } => {
-                let extra = match kind {
-                    DiffLineKind::Added => format!(
-                        "background:{};color:{};",
-                        palette.diff_add_bg.to_css_hex(),
-                        palette.pill_ok_fg.to_css_hex()
-                    ),
-                    DiffLineKind::Removed => format!(
-                        "background:{};color:{};",
-                        palette.diff_del_bg.to_css_hex(),
-                        palette.pill_err_fg.to_css_hex()
-                    ),
-                    DiffLineKind::Hunk => {
-                        format!("color:{};font-weight:600;", palette.accent.to_css_hex())
-                    }
-                    DiffLineKind::Header => format!(
-                        "color:{};font-weight:600;",
-                        palette.text_secondary.to_css_hex()
-                    ),
-                    DiffLineKind::Context => {
-                        format!("color:{};", palette.text_primary.to_css_hex())
-                    }
-                };
-                let _ = write!(out,
-                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;{extra}\">{}</div>",
-                    escape_html(text)
+                out.push_str(
+                    "<div style=\"font-family:'Cascadia Mono',Consolas,monospace;font-size:13.5px;white-space:pre-wrap;padding:1px 8px;",
                 );
+                let (bg, fg, bold) = match kind {
+                    DiffLineKind::Added => (Some(palette.diff_add_bg), palette.pill_ok_fg, false),
+                    DiffLineKind::Removed => {
+                        (Some(palette.diff_del_bg), palette.pill_err_fg, false)
+                    }
+                    DiffLineKind::Hunk => (None, palette.accent, true),
+                    DiffLineKind::Header => (None, palette.text_secondary, true),
+                    DiffLineKind::Context => (None, palette.text_primary, false),
+                };
+                if let Some(bg) = bg {
+                    let _ = write!(out, "background:{};", Hex(bg));
+                }
+                let _ = write!(out, "color:{};", Hex(fg));
+                if bold {
+                    out.push_str("font-weight:600;");
+                }
+                let _ = write!(out, "\">{}</div>", escape_html(text));
             }
         }
     }
 }
 
-fn render_rich_spans(spans: &[DocSpan], out: &mut String, code_bg: &str, border: &str) {
+fn render_rich_spans(spans: &[DocSpan], out: &mut String, code_bg: Hex, border: Hex) {
     for span in spans {
         let link = span
             .style

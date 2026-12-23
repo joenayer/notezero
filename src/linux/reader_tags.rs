@@ -5,6 +5,7 @@ use std::ffi::c_int;
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::mermaid_svg::{parse_mermaid_alert_scene, MermaidScene};
 use notezero::core::reader::{footnote_anchor_id, DiffLineKind, DocBlock, DocSpan, Document};
+use notezero::core::reader_math_visual::{layout_math_scene, MathScene};
 use notezero::core::settings::ThemeMode;
 
 /// Builds the GTK 3 CSS stylesheet for the active `ThemeMode` and zoom percentage.
@@ -279,6 +280,7 @@ struct SegmentBuilder<'a> {
     out: Vec<(String, Vec<&'static str>)>,
     images: Vec<(usize, String, String)>,
     mermaids: Vec<(usize, MermaidScene)>,
+    maths: Vec<(usize, MathScene)>,
     hits: Vec<LinuxReaderHit>,
     headings: Vec<LinuxHeadingAnchor>,
     char_pos: usize,
@@ -492,6 +494,13 @@ impl<'a> SegmentBuilder<'a> {
                         vec!["quote"],
                     );
                 }
+                DocBlock::MathBlock {
+                    latex, fallback, ..
+                } => {
+                    let idx = self.out.len();
+                    self.push(format!("{fallback}\n\n"), vec!["quote"]);
+                    self.maths.push((idx, layout_math_scene(latex)));
+                }
                 DocBlock::Badge { label, ok, detail } => {
                     let icon = if *ok { "✓" } else { "!" };
                     self.push(format!("{icon} {label}: "), vec!["bold"]);
@@ -534,6 +543,7 @@ pub(crate) struct StyledReaderOutput {
     pub(crate) headings: Vec<LinuxHeadingAnchor>,
     pub(crate) images: Vec<(usize, String, String)>,
     pub(crate) mermaids: Vec<(usize, MermaidScene)>,
+    pub(crate) maths: Vec<(usize, MathScene)>,
 }
 
 /// Renders a parsed `Document` into `rdr_buf` with rich GTK text tags and returns
@@ -563,6 +573,7 @@ pub(crate) fn build_styled_segments_with_hits(
         out: Vec::new(),
         images: Vec::new(),
         mermaids: Vec::new(),
+        maths: Vec::new(),
         hits: Vec::new(),
         headings: Vec::new(),
         char_pos: 0,
@@ -576,5 +587,6 @@ pub(crate) fn build_styled_segments_with_hits(
         headings: b.headings,
         images: b.images,
         mermaids: b.mermaids,
+        maths: b.maths,
     }
 }

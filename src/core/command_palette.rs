@@ -80,15 +80,14 @@ impl RecentFiles {
         if trimmed.is_empty() {
             return;
         }
-        let lower = trimmed.to_ascii_lowercase();
-        self.entries.retain(|e| e.to_ascii_lowercase() != lower);
+        self.entries.retain(|e| !e.eq_ignore_ascii_case(trimmed));
         self.entries.insert(0, trimmed.to_owned());
         self.entries.truncate(self.max_entries);
     }
 
     pub fn remove(&mut self, path: &str) {
-        let lower = path.trim().to_ascii_lowercase();
-        self.entries.retain(|e| e.to_ascii_lowercase() != lower);
+        let trimmed = path.trim();
+        self.entries.retain(|e| !e.eq_ignore_ascii_case(trimmed));
     }
 
     pub fn clear(&mut self) {

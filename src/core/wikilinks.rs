@@ -446,12 +446,12 @@ pub fn split_frontmatter_pills(entries: &[(String, String)]) -> FrontmatterSplit
     (pills, extra)
 }
 
-fn walk_markdown_files<F: FnMut(&str, &Path)>(
+fn walk_markdown_files(
     dir: &Path,
     rel_prefix: &str,
     depth: usize,
     budget: &mut usize,
-    cb: &mut F,
+    cb: &mut dyn FnMut(&str, &Path),
 ) {
     if depth > 8 || *budget == 0 {
         return;

@@ -265,26 +265,14 @@ pub(crate) fn try_html_entity(input: &str, start: usize) -> Option<(String, usiz
         };
         return Some((ch.to_string(), next));
     }
-    let decoded = match name {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "colon" => ":",
-        "nbsp" => "\u{00A0}",
-        "mdash" => "\u{2014}",
-        "ndash" => "\u{2013}",
-        "copy" => "\u{00A9}",
-        "reg" => "\u{00AE}",
-        "trade" => "\u{2122}",
-        "hellip" => "\u{2026}",
-        "bull" => "\u{2022}",
-        "rarr" => "\u{2192}",
-        "larr" => "\u{2190}",
-        _ => return None,
-    };
-    Some((decoded.to_owned(), next))
+    const ENTITIES: &str = "amp & lt < gt > quot \" apos ' colon : nbsp \u{00A0} mdash \u{2014} ndash \u{2013} copy \u{00A9} reg \u{00AE} trade \u{2122} hellip \u{2026} bull \u{2022} rarr \u{2192} larr \u{2190}";
+    let mut it = ENTITIES.split(' ');
+    while let (Some(k), Some(v)) = (it.next(), it.next()) {
+        if k == name {
+            return Some((v.to_owned(), next));
+        }
+    }
+    None
 }
 
 fn is_valid_footnote_id(id: &str) -> bool {
