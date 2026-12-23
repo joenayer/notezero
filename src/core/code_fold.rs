@@ -228,12 +228,13 @@ fn finalize_regions(regions: &mut Vec<FoldRegion>) {
 fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
     let mut regions = Vec::new();
     let mut stack: Vec<(u8, usize, u8)> = Vec::new();
+    let mut overflow_depth = [0usize; 2];
     let mut in_block_comment = false;
+    let mut in_dq = false;
 
     for (line_idx, raw_line) in text.lines().enumerate() {
         let bytes = raw_line.strip_suffix('\r').unwrap_or(raw_line).as_bytes();
         let mut i = 0usize;
-        let mut in_dq = false;
         while i < bytes.len() {
             let b = bytes[i];
             if in_block_comment {
@@ -285,13 +286,20 @@ fn detect_brace_regions(text: &str) -> Vec<FoldRegion> {
                 continue;
             }
             if b == b'{' || b == b'[' {
-                if stack.len() < MAX_FOLD_DEPTH {
+                let slot = usize::from(b == b'[');
+                if stack.len() < MAX_FOLD_DEPTH && overflow_depth[0] == 0 && overflow_depth[1] == 0
+                {
                     let closer = if b == b'{' { b'}' } else { b']' };
                     let level = stack.len().min(u8::MAX as usize) as u8;
                     stack.push((closer, line_idx, level));
+                } else {
+                    overflow_depth[slot] = overflow_depth[slot].saturating_add(1);
                 }
             } else if b == b'}' || b == b']' {
-                if let Some(pos) = stack.iter().rposition(|&(c, _, _)| c == b) {
+                let slot = usize::from(b == b']');
+                if overflow_depth[slot] > 0 {
+                    overflow_depth[slot] -= 1;
+                } else if let Some(pos) = stack.iter().rposition(|&(c, _, _)| c == b) {
                     let (_, start_line, level) = stack[pos];
                     stack.truncate(pos);
                     if line_idx > start_line {

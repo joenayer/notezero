@@ -29,11 +29,25 @@ pub(crate) fn fold_marker_for_line(
     })
 }
 
+/// Reconciles active tab collapsed fold indices after document edits (O(1) no-op when unfolded).
+#[inline(never)]
+pub(crate) fn reconcile_active_tab_folds(app: &mut AppState) {
+    if app.tab().fold.is_empty() {
+        return;
+    }
+    let regions = active_fold_regions(app);
+    app.tab_mut().fold.reconcile_on_edit(&regions);
+}
+
 /// Toggles folding for the block at or enclosing the current caret line (`Ctrl+Alt+B`).
 #[inline(never)]
 pub(crate) fn toggle_fold_at_caret(app: &mut AppState) {
     app.sync_from_editor();
     let _ = app.poll_editor_caret();
+    if app.tab().text.len() > MAX_GUTTER_FOLD_BYTES {
+        app.notify_str("Code folding unavailable for files over 256 KB", true);
+        return;
+    }
     let line0 = app.tab().cursor_line.saturating_sub(1);
     let regions = detect_fold_regions(&app.tab().text, app.tab().path.as_deref());
     let toggled = app.tab_mut().fold.toggle_at(&regions, line0);
@@ -65,6 +79,10 @@ pub(crate) fn toggle_fold_at_caret(app: &mut AppState) {
 #[inline(never)]
 pub(crate) fn fold_all_regions(app: &mut AppState) {
     app.sync_from_editor();
+    if app.tab().text.len() > MAX_GUTTER_FOLD_BYTES {
+        app.notify_str("Code folding unavailable for files over 256 KB", true);
+        return;
+    }
     let regions = detect_fold_regions(&app.tab().text, app.tab().path.as_deref());
     app.tab_mut().fold.fold_all(&regions);
     let count = app.tab().fold.collapsed_count();

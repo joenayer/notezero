@@ -218,3 +218,79 @@ fn fold_handles_empty_crlf_unclosed_and_unicode_safely() {
         .iter()
         .any(|r| r.start_line == 0 && r.kind == FoldKind::Heading));
 }
+
+#[test]
+fn fold_regression_depth_multiline_string_same_line_crlf_and_reconcile() {
+    // 1. Nesting above MAX_FOLD_DEPTH (64) must not prematurely close outer regions.
+    let mut deep = String::new();
+    for _ in 0..70 {
+        deep.push_str("{\n");
+    }
+    deep.push_str("x\n");
+    for _ in 0..70 {
+        deep.push_str("}\n");
+    }
+    let deep_regions = detect_fold_regions(&deep, Some("deep.rs"));
+    let outer = deep_regions
+        .iter()
+        .find(|r| r.start_line == 0)
+        .expect("outer region at line 0");
+    assert_eq!(outer.end_line, 140);
+
+    // 2. Multi-line double-quoted strings containing braces must not corrupt regions.
+    let ml_str = "fn f() {\n    let s = \"line1 {\n    } line2\";\n    let ok = 1;\n}\n";
+    let ml_regions = detect_fold_regions(ml_str, Some("ml.rs"));
+    assert_eq!(ml_regions.len(), 1);
+    assert_eq!((ml_regions[0].start_line, ml_regions[0].end_line), (0, 4));
+
+    // 3. Same-line multiple openers keep the outermost region via finalize_regions dedup.
+    let same_line = "fn f() { let a = [\n    1,\n];\n    let b = 2;\n}\n";
+    let sl_regions = detect_fold_regions(same_line, Some("same.rs"));
+    assert_eq!(sl_regions.len(), 1);
+    assert_eq!((sl_regions[0].start_line, sl_regions[0].end_line), (0, 4));
+
+    // 4. CRLF project_visible & render_folded_text strip \r and assert VisibleLine fields,
+    //    singular "[1 line]" grammar, and multi-digit "[12 lines]" push_usize formatting.
+    let crlf_one = "fn one() {\r\n}\r\n";
+    let one_regions = detect_fold_regions(crlf_one, Some("one.rs"));
+    let mut st = FoldState::default();
+    assert_eq!(st.toggle_at(&one_regions, 5), None); // out-of-range line
+    assert_eq!(st.toggle_at(&one_regions, 0), Some(true));
+    let vis = st.project_visible(crlf_one, &one_regions);
+    assert_eq!(vis.len(), 1);
+    assert_eq!(vis[0].source_line, 0);
+    assert_eq!(vis[0].folded_hidden, 1);
+    let rendered_one = st.render_folded_text(crlf_one, &one_regions);
+    assert_eq!(rendered_one, "fn one() { … [1 line]");
+
+    let mut twelve = String::from("fn twelve() {\r\n");
+    for _ in 0..11 {
+        twelve.push_str("    step();\r\n");
+    }
+    twelve.push_str("}\r\n");
+    let twelve_regions = detect_fold_regions(&twelve, Some("twelve.rs"));
+    let mut st12 = FoldState::default();
+    st12.fold_all(&twelve_regions);
+    let rendered_12 = st12.render_folded_text(&twelve, &twelve_regions);
+    assert_eq!(rendered_12, "fn twelve() { … [12 lines]");
+
+    // 5. Partial reconcile_on_edit retention, inside-fold edit survival, and tilde fence.
+    let two_fns = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
+    let two_regions = detect_fold_regions(two_fns, Some("two.rs"));
+    let mut st2 = FoldState::default();
+    st2.fold_all(&two_regions);
+    assert_eq!(st2.collapsed_count(), 2);
+    // Edit inside fn a() (adds a line) and delete fn b() body: fn a() stays collapsed, fn b() drops.
+    let edited_two = "fn a() {\n    x();\n    x2();\n}\nfn b() {}\n";
+    let edited_regions = detect_fold_regions(edited_two, Some("two.rs"));
+    st2.reconcile_on_edit(&edited_regions);
+    assert_eq!(st2.collapsed_count(), 1);
+    assert!(st2.is_collapsed(0));
+    assert_eq!(st2.hidden_count_at(&edited_regions, 0), Some(3));
+
+    let tilde_md = "# Top\n~~~sh\necho hi\n~~~\n";
+    let tilde_regions = detect_fold_regions(tilde_md, Some("doc.md"));
+    assert!(tilde_regions
+        .iter()
+        .any(|r| r.start_line == 1 && r.end_line == 3 && r.kind == FoldKind::Fence));
+}

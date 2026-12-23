@@ -177,6 +177,7 @@ pub(crate) fn toggle_sync_scroll(state: &mut AppState) {
 
 /// Records an edit for 500 ms continuous scratchpad recovery and arms the idle Auto-Save timer.
 pub(crate) fn mark_content_edited(state: &mut AppState) {
+    crate::win32::fold_ui::reconcile_active_tab_folds(state);
     state.parity.recovery.mark_dirty(now_ms());
     state.session_dirty = true;
     arm_auto_save_timer(state);

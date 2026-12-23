@@ -1899,6 +1899,7 @@ def check_v084_code_folding_guard(errors: list[str]) -> None:
     """Rule 69: Lock pure-Rust Code Folding engine + Win32 View menu, accelerators, palette & gutter."""
     required_tokens = [
         ("src/core/code_fold.rs", "pub enum FoldKind"),
+        ("src/core/code_fold.rs", "const MAX_FOLD_DEPTH: usize"),
         ("src/core/code_fold.rs", "pub fn detect_fold_regions("),
         ("src/core/code_fold.rs", "pub struct FoldState"),
         ("src/core/code_fold.rs", "pub fn toggle_at("),
@@ -1906,16 +1907,28 @@ def check_v084_code_folding_guard(errors: list[str]) -> None:
         ("src/core/code_fold.rs", "pub fn unfold_all("),
         ("src/core/code_fold.rs", "pub fn reconcile_on_edit("),
         ("src/core/code_fold.rs", "pub fn project_visible("),
+        ("src/win32/fold_ui.rs", "pub(crate) const MAX_GUTTER_FOLD_BYTES: usize"),
+        ("src/win32/fold_ui.rs", "pub(crate) fn reconcile_active_tab_folds("),
         ("src/win32/fold_ui.rs", "pub(crate) fn toggle_fold_at_caret("),
         ("src/win32/fold_ui.rs", "pub(crate) fn fold_all_regions("),
         ("src/win32/fold_ui.rs", "pub(crate) fn unfold_all_regions("),
+        ("src/win32/parity_features.rs", "reconcile_active_tab_folds("),
         ("src/win32/mod.rs", "pub const IDM_VIEW_FOLD_TOGGLE: usize"),
+        ("src/win32/mod.rs", "pub const IDM_VIEW_FOLD_ALL: usize"),
+        ("src/win32/mod.rs", "pub const IDM_VIEW_UNFOLD_ALL: usize"),
         ("src/win32/commands.rs", "IDM_VIEW_FOLD_TOGGLE =>"),
+        ("src/win32/commands.rs", "IDM_VIEW_FOLD_ALL =>"),
+        ("src/win32/commands.rs", "IDM_VIEW_UNFOLD_ALL =>"),
         ("src/win32/menu.rs", "IDM_VIEW_FOLD_TOGGLE"),
+        ("src/win32/menu.rs", "IDM_VIEW_FOLD_ALL"),
+        ("src/win32/menu.rs", "IDM_VIEW_UNFOLD_ALL"),
         ("src/win32/palette_dialog.rs", "IDM_VIEW_FOLD_TOGGLE"),
+        ("src/win32/palette_dialog.rs", "IDM_VIEW_FOLD_ALL"),
+        ("src/win32/palette_dialog.rs", "IDM_VIEW_UNFOLD_ALL"),
         ("src/win32/bookmarks_ui.rs", "fold_marker_for_line("),
         ("tests/code_folding_tests.rs", "brace_folding_detects_nested_regions_and_ignores_strings_and_comments"),
         ("tests/code_folding_tests.rs", "fold_state_toggle_enclosing_fold_all_level_projection_and_reconcile"),
+        ("tests/code_folding_tests.rs", "fold_regression_depth_multiline_string_same_line_crlf_and_reconcile"),
     ]
     for rel, token in required_tokens:
         fp = ROOT / rel
