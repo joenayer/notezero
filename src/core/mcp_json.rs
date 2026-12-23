@@ -146,7 +146,9 @@ pub fn parse_json(input: &str) -> Result<JsonValue, String> {
         bytes: input.as_bytes(),
         pos: 0,
     };
-    let val = parser.parse_value(0)?;
+    let val = parser
+        .parse_value(0)
+        .map_err(|(msg, pos)| err_at(msg, pos))?;
     parser.skip_ws();
     if parser.pos < parser.bytes.len() {
         return Err(err_at("trailing characters", parser.pos));
@@ -174,9 +176,9 @@ impl<'a> Parser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, String> {
+    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, (&'static str, usize)> {
         if depth > MAX_JSON_DEPTH {
-            return Err("JSON nesting depth limit exceeded".to_string());
+            return Err(("JSON nesting depth limit exceeded", self.pos));
         }
         self.skip_ws();
         match self.peek() {
@@ -187,20 +189,24 @@ impl<'a> Parser<'a> {
             Some(b'[') => self.parse_array(depth + 1),
             Some(b'{') => self.parse_object(depth + 1),
             Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
-            _ => Err(err_at("unexpected token", self.pos)),
+            _ => Err(("unexpected token", self.pos)),
         }
     }
 
-    fn expect_literal(&mut self, lit: &[u8], val: JsonValue) -> Result<JsonValue, String> {
+    fn expect_literal(
+        &mut self,
+        lit: &[u8],
+        val: JsonValue,
+    ) -> Result<JsonValue, (&'static str, usize)> {
         if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
             self.pos += lit.len();
             Ok(val)
         } else {
-            Err(err_at("invalid literal", self.pos))
+            Err(("invalid literal", self.pos))
         }
     }
 
-    fn parse_number(&mut self) -> Result<JsonValue, String> {
+    fn parse_number(&mut self) -> Result<JsonValue, (&'static str, usize)> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
@@ -210,7 +216,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         if self.pos == digit_start {
-            return Err(err_at("invalid number", start));
+            return Err(("invalid number", start));
         }
         let int_end = self.pos;
         // Accept fractional/exponent parts syntactically without pulling dec2flt.
@@ -230,16 +236,16 @@ impl<'a> Parser<'a> {
             }
         }
         let int_slice = std::str::from_utf8(self.bytes.get(start..int_end).unwrap_or(&[]))
-            .map_err(|_| "invalid utf-8 in number".to_string())?;
+            .map_err(|_| ("invalid utf-8 in number", start))?;
         let n = int_slice
             .parse::<i64>()
-            .map_err(|_| err_at("integer out of range", start))?;
+            .map_err(|_| ("integer out of range", start))?;
         Ok(JsonValue::Int(n))
     }
 
-    fn parse_string(&mut self) -> Result<String, String> {
+    fn parse_string(&mut self) -> Result<String, (&'static str, usize)> {
         if self.peek() != Some(b'"') {
-            return Err(err_at("expected '\"'", self.pos));
+            return Err(("expected '\"'", self.pos));
         }
         self.pos += 1;
         let mut out = String::new();
@@ -251,7 +257,7 @@ impl<'a> Parser<'a> {
             if b == b'\\' {
                 self.pos += 1;
                 let Some(esc) = self.peek() else {
-                    return Err("unterminated escape sequence".to_string());
+                    return Err(("unterminated escape sequence", self.pos));
                 };
                 self.pos += 1;
                 match esc {
@@ -282,13 +288,13 @@ impl<'a> Parser<'a> {
                             out.push(char::from_u32(u32::from(code)).unwrap_or('\u{FFFD}'));
                         }
                     }
-                    _ => return Err(err_at("invalid escape", self.pos)),
+                    _ => return Err(("invalid escape", self.pos)),
                 }
             } else if b < 0x20 {
-                return Err(err_at("unescaped control char", self.pos));
+                return Err(("unescaped control char", self.pos));
             } else {
                 let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                    .map_err(|_| "invalid utf-8 in string".to_string())?;
+                    .map_err(|_| ("invalid utf-8 in string", self.pos))?;
                 let Some(ch) = rest.chars().next() else {
                     break;
                 };
@@ -296,20 +302,20 @@ impl<'a> Parser<'a> {
                 self.pos += ch.len_utf8();
             }
         }
-        Err("unterminated string".to_string())
+        Err(("unterminated string", self.pos))
     }
 
-    fn parse_hex4(&mut self) -> Result<u16, String> {
+    fn parse_hex4(&mut self) -> Result<u16, (&'static str, usize)> {
         let Some(slice) = self.bytes.get(self.pos..self.pos + 4) else {
-            return Err("short \\u escape".to_string());
+            return Err(("short \\u escape", self.pos));
         };
-        let s = std::str::from_utf8(slice).map_err(|_| "invalid hex escape".to_string())?;
-        let v = u16::from_str_radix(s, 16).map_err(|_| "invalid hex digits".to_string())?;
+        let s = std::str::from_utf8(slice).map_err(|_| ("invalid hex escape", self.pos))?;
+        let v = u16::from_str_radix(s, 16).map_err(|_| ("invalid hex digits", self.pos))?;
         self.pos += 4;
         Ok(v)
     }
 
-    fn parse_array(&mut self, depth: usize) -> Result<JsonValue, String> {
+    fn parse_array(&mut self, depth: usize) -> Result<JsonValue, (&'static str, usize)> {
         self.pos += 1;
         let mut items = Vec::new();
         self.skip_ws();
@@ -326,12 +332,12 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     return Ok(JsonValue::Array(items));
                 }
-                _ => return Err(err_at("expected ',' or ']'", self.pos)),
+                _ => return Err(("expected ',' or ']'", self.pos)),
             }
         }
     }
 
-    fn parse_object(&mut self, depth: usize) -> Result<JsonValue, String> {
+    fn parse_object(&mut self, depth: usize) -> Result<JsonValue, (&'static str, usize)> {
         self.pos += 1;
         let mut entries = Vec::new();
         self.skip_ws();
@@ -344,7 +350,7 @@ impl<'a> Parser<'a> {
             let key = self.parse_string()?;
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return Err(err_at("expected ':'", self.pos));
+                return Err(("expected ':'", self.pos));
             }
             self.pos += 1;
             let val = self.parse_value(depth)?;
@@ -356,7 +362,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     return Ok(JsonValue::Object(entries));
                 }
-                _ => return Err(err_at("expected ',' or '}'", self.pos)),
+                _ => return Err(("expected ',' or '}'", self.pos)),
             }
         }
     }

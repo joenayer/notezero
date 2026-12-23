@@ -188,10 +188,16 @@ pub fn detect_fold_regions(text: &str, path_or_ext: Option<&str>) -> Vec<FoldReg
     let ext = path_or_ext
         .and_then(|p| p.rsplit('.').next())
         .map(str::to_ascii_lowercase);
-    let mut regions = match ext.as_deref() {
-        Some("md" | "markdown" | "mdown" | "mkd" | "mdx") => detect_markdown_regions(text),
-        Some("py" | "pyw" | "yaml" | "yml" | "nim" | "coffee") => detect_indent_regions(text),
-        other => detect_brace_regions(text, other),
+    let in_list = |list: &str| {
+        ext.as_deref()
+            .is_some_and(|e| list.split(' ').any(|k| k == e))
+    };
+    let mut regions = if in_list("md markdown mdown mkd mdx") {
+        detect_markdown_regions(text)
+    } else if in_list("py pyw yaml yml nim coffee") {
+        detect_indent_regions(text)
+    } else {
+        detect_brace_regions(text, ext.as_deref())
     };
     finalize_regions(&mut regions);
     regions
@@ -226,40 +232,9 @@ fn finalize_regions(regions: &mut Vec<FoldRegion>) {
 }
 
 fn detect_brace_regions(text: &str, ext: Option<&str>) -> Vec<FoldRegion> {
-    let allow_sq_strings = matches!(
-        ext,
-        Some(
-            "js" | "mjs"
-                | "cjs"
-                | "jsx"
-                | "ts"
-                | "mts"
-                | "cts"
-                | "tsx"
-                | "css"
-                | "scss"
-                | "sass"
-                | "less"
-                | "vue"
-                | "svelte"
-                | "html"
-                | "htm"
-                | "xml"
-                | "php"
-                | "sql"
-                | "sh"
-                | "bash"
-                | "zsh"
-                | "rb"
-                | "lua"
-                | "pl"
-                | "pm"
-                | "dart"
-                | "groovy"
-                | "ps1"
-        )
-    );
-    let bt_escapes = !matches!(ext, Some("go"));
+    const SQ_EXTS: &str = "js mjs cjs jsx ts mts cts tsx css scss sass less vue svelte html htm xml php sql sh bash zsh rb lua pl pm dart groovy ps1";
+    let allow_sq_strings = ext.is_some_and(|e| SQ_EXTS.split(' ').any(|k| k == e));
+    let bt_escapes = ext != Some("go");
     let mut regions = Vec::new();
     let mut stack: Vec<(u8, usize, u8)> = Vec::new();
     let mut overflow_depth = [0usize; 2];

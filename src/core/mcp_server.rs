@@ -23,10 +23,9 @@ use crate::core::text_ops::{
     convert_case, remove_duplicate_lines, remove_empty_lines, sort_lines, trim_trailing_whitespace,
     TextCase,
 };
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fmt::Write as _;
+use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 /// Hard byte cap (64 MiB) enforced before `fs::read` in MCP tools to prevent OOM.
@@ -323,51 +322,20 @@ fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let summary = search_directory(&opts, &[]);
     let mut out = String::new();
     for m in &summary.matches {
-        out.push_str(&format!(
-            "{}:{}:{}: {}\n",
+        let _ = writeln!(
+            out,
+            "{}:{}:{}: {}",
             m.rel_path, m.line_1based, m.col_1based, m.line_text
-        ));
+        );
     }
-    out.push_str(&format!(
+    let _ = write!(
+        out,
         "{} matches in {} files ({} searched)",
         summary.matches.len(),
         summary.files_matched,
         summary.files_searched
-    ));
+    );
     tool_ok(out)
-}
-
-fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let existing_perms =
-        crate::core::mcp_jail::ensure_writable_target(path).map_err(|e| e.to_string())?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("notezero");
-    let pid = std::process::id();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0u64, |d| d.as_nanos() as u64);
-    for attempt in 0u32..16 {
-        let tmp = parent.join(format!(".{stem}.nz-{pid}-{nanos}-{attempt}.tmp"));
-        if let Ok(mut f) = OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("Failed writing temp file: {e}"));
-            }
-            drop(f);
-            if let Some(perms) = existing_perms {
-                let _ = fs::set_permissions(&tmp, perms);
-            }
-            if let Err(e) = fs::rename(&tmp, path) {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("Failed atomic rename: {e}"));
-            }
-            return Ok(());
-        }
-    }
-    Err("Failed to allocate unique temporary file for atomic save".to_string())
 }
 
 fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
@@ -423,8 +391,8 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     if count > 0 {
         let (encoded, _) = encode_bytes(&updated, decoded.encoding, decoded.line_ending);
         let dest = write_target.as_deref().unwrap_or_else(|| Path::new(path));
-        if let Err(e) = atomic_write_bytes(dest, &encoded) {
-            return tool_err(&e);
+        if let Err(e) = crate::core::mcp_jail::atomic_write_export_file(dest, &encoded) {
+            return tool_err(&e.to_string());
         }
     }
     tool_ok(format!("applied: {count} replacement(s) written to {path}"))
@@ -503,11 +471,18 @@ fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     if outline.is_empty() {
         return tool_ok(format!("No outline entries in {path}"));
     }
-    let lines: Vec<String> = outline
-        .iter()
-        .map(|item| format!("L{} (h{}): {}", item.source_line, item.level, item.title))
-        .collect();
-    tool_ok(lines.join("\n"))
+    let mut out = String::new();
+    for (i, item) in outline.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let _ = write!(
+            out,
+            "L{} (h{}): {}",
+            item.source_line, item.level, item.title
+        );
+    }
+    tool_ok(out)
 }
 
 fn arg_usize(args: &JsonValue, key: &str, default: usize) -> usize {

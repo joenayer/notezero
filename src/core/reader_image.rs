@@ -113,14 +113,18 @@ fn hex_val(b: u8) -> Option<u8> {
 
 /// Loads and decodes a local PNG or BMP image referenced by `img_url` relative to `doc_path`.
 pub fn load_local_image(doc_path: Option<&str>, img_url: &str) -> Result<DecodedImage, String> {
-    let path = resolve_local_image_path(doc_path, img_url)
-        .ok_or_else(|| "Image path is not a safe local file".to_owned())?;
-    let meta = fs::metadata(&path).map_err(|_| "Image metadata error".to_owned())?;
-    if meta.len() as usize > MAX_IMAGE_FILE_BYTES {
-        return Err("Image exceeds 16 MiB limit".to_owned());
-    }
-    let bytes = fs::read(&path).map_err(|_| "Image read error".to_owned())?;
+    let bytes = load_local_image_bytes(doc_path, img_url).map_err(str::to_owned)?;
     decode_image_bytes(&bytes)
+}
+
+fn load_local_image_bytes(doc_path: Option<&str>, img_url: &str) -> Result<Vec<u8>, &'static str> {
+    let path =
+        resolve_local_image_path(doc_path, img_url).ok_or("Image path is not a safe local file")?;
+    let meta = fs::metadata(&path).map_err(|_| "Image metadata error")?;
+    if meta.len() as usize > MAX_IMAGE_FILE_BYTES {
+        return Err("Image exceeds 16 MiB limit");
+    }
+    fs::read(&path).map_err(|_| "Image read error")
 }
 
 /// Computes aspect-ratio-preserving display dimensions without upscaling small images.

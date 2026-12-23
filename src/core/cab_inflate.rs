@@ -34,21 +34,17 @@ pub fn is_cab_bytes(bytes: &[u8]) -> bool {
     bytes.len() >= 36 && &bytes[0..4] == b"MSCF"
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> Result<u16, String> {
-    let slice = buf
-        .get(off..off + 2)
-        .ok_or_else(|| "Truncated CAB header".to_string())?;
+fn read_u16_le(buf: &[u8], off: usize) -> Result<u16, &'static str> {
+    let slice = buf.get(off..off + 2).ok_or("Truncated CAB header")?;
     Ok(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
-fn read_u32_le(buf: &[u8], off: usize) -> Result<u32, String> {
-    let slice = buf
-        .get(off..off + 4)
-        .ok_or_else(|| "Truncated CAB header".to_string())?;
+fn read_u32_le(buf: &[u8], off: usize) -> Result<u32, &'static str> {
+    let slice = buf.get(off..off + 4).ok_or("Truncated CAB header")?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn skip_nul_string(buf: &[u8], off: &mut usize) -> Result<(), String> {
+fn skip_nul_string(buf: &[u8], off: &mut usize) -> Result<(), &'static str> {
     while *off < buf.len() {
         let b = buf[*off];
         *off += 1;
@@ -56,16 +52,16 @@ fn skip_nul_string(buf: &[u8], off: &mut usize) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("Unterminated string in CAB header".to_string())
+    Err("Unterminated string in CAB header")
 }
 
-fn read_nul_string(buf: &[u8], off: &mut usize, is_utf8: bool) -> Result<String, String> {
+fn read_nul_string(buf: &[u8], off: &mut usize, is_utf8: bool) -> Result<String, &'static str> {
     let start = *off;
     while *off < buf.len() && buf[*off] != 0 {
         *off += 1;
     }
     if *off >= buf.len() {
-        return Err("Unterminated filename in CAB directory".to_string());
+        return Err("Unterminated filename in CAB directory");
     }
     let raw = &buf[start..*off];
     *off += 1;
@@ -91,17 +87,11 @@ pub fn extract_cab_files(bytes: &[u8]) -> Result<Vec<CabEntry>, String> {
     let mut cb_cfdata = 0usize;
     if (flags & 0x0004) != 0 {
         let cb_cfheader = read_u16_le(bytes, pos)? as usize;
-        cb_cffolder = *bytes
-            .get(pos + 2)
-            .ok_or_else(|| "Truncated CAB reserve header".to_string())?
-            as usize;
-        cb_cfdata = *bytes
-            .get(pos + 3)
-            .ok_or_else(|| "Truncated CAB reserve header".to_string())?
-            as usize;
+        cb_cffolder = *bytes.get(pos + 2).ok_or("Truncated CAB reserve header")? as usize;
+        cb_cfdata = *bytes.get(pos + 3).ok_or("Truncated CAB reserve header")? as usize;
         pos = pos
             .checked_add(4 + cb_cfheader)
-            .ok_or_else(|| "CAB header offset overflow".to_string())?;
+            .ok_or("CAB header offset overflow")?;
     }
     if (flags & 0x0001) != 0 {
         skip_nul_string(bytes, &mut pos)?;
@@ -119,7 +109,7 @@ pub fn extract_cab_files(bytes: &[u8]) -> Result<Vec<CabEntry>, String> {
         let type_compress = read_u16_le(bytes, pos + 6)? & 0x000F;
         pos = pos
             .checked_add(8 + cb_cffolder)
-            .ok_or_else(|| "CAB folder offset overflow".to_string())?;
+            .ok_or("CAB folder offset overflow")?;
         folders.push(CabFolder {
             coff_cab_start,
             c_cfdata,
@@ -134,9 +124,7 @@ pub fn extract_cab_files(bytes: &[u8]) -> Result<Vec<CabEntry>, String> {
         let uoff_folder_start = read_u32_le(bytes, fpos + 4)? as usize;
         let i_folder = read_u16_le(bytes, fpos + 8)? as usize;
         let attribs = read_u16_le(bytes, fpos + 14)?;
-        fpos = fpos
-            .checked_add(16)
-            .ok_or_else(|| "CAB file entry overflow".to_string())?;
+        fpos = fpos.checked_add(16).ok_or("CAB file entry overflow")?;
         let name = read_nul_string(bytes, &mut fpos, (attribs & 0x0080) != 0)?;
         files.push(CabFileMeta {
             cb_file,
@@ -165,7 +153,7 @@ pub fn extract_cab_files(bytes: &[u8]) -> Result<Vec<CabEntry>, String> {
         let end = meta
             .uoff_folder_start
             .checked_add(meta.cb_file)
-            .ok_or_else(|| "CAB file slice overflow".to_string())?;
+            .ok_or("CAB file slice overflow")?;
         let slice = buf
             .get(meta.uoff_folder_start..end)
             .ok_or_else(|| format!("CAB file '{}' exceeds folder bounds", meta.name))?;
@@ -189,13 +177,9 @@ fn decompress_folder(
         let cb_uncomp = read_u16_le(bytes, pos + 6)? as usize;
         pos = pos
             .checked_add(8 + cb_cfdata_reserve)
-            .ok_or_else(|| "CFDATA offset overflow".to_string())?;
-        let end = pos
-            .checked_add(cb_data)
-            .ok_or_else(|| "CFDATA payload overflow".to_string())?;
-        let payload = bytes
-            .get(pos..end)
-            .ok_or_else(|| "Truncated CFDATA block in CAB".to_string())?;
+            .ok_or("CFDATA offset overflow")?;
+        let end = pos.checked_add(cb_data).ok_or("CFDATA payload overflow")?;
+        let payload = bytes.get(pos..end).ok_or("Truncated CFDATA block in CAB")?;
         pos = end;
 
         if out.len().saturating_add(cb_uncomp) > MAX_FOLDER_OUTPUT_BYTES {
@@ -209,7 +193,7 @@ fn decompress_folder(
                     return Err("Invalid MSZIP block signature (expected 'CK')".to_string());
                 }
                 let start_len = out.len();
-                inflate_raw_into(&payload[2..], &mut out, MAX_FOLDER_OUTPUT_BYTES)?;
+                inflate_raw_into_inner(&payload[2..], &mut out, MAX_FOLDER_OUTPUT_BYTES)?;
                 if cb_uncomp > 0 && out.len().saturating_sub(start_len) != cb_uncomp {
                     return Err("MSZIP block uncompressed length mismatch".to_string());
                 }
@@ -225,6 +209,14 @@ fn decompress_folder(
 /// Pure-Rust RFC 1951 raw DEFLATE decompressor that appends into `out`, naturally
 /// preserving the trailing 32 KiB LZ77 sliding window across MSZIP `CFDATA` blocks.
 pub fn inflate_raw_into(input: &[u8], out: &mut Vec<u8>, max_out: usize) -> Result<(), String> {
+    inflate_raw_into_inner(input, out, max_out).map_err(str::to_owned)
+}
+
+fn inflate_raw_into_inner(
+    input: &[u8],
+    out: &mut Vec<u8>,
+    max_out: usize,
+) -> Result<(), &'static str> {
     let mut reader = BitReader::new(input);
     loop {
         let bfinal = reader.read_bits(1)?;
@@ -239,7 +231,7 @@ pub fn inflate_raw_into(input: &[u8], out: &mut Vec<u8>, max_out: usize) -> Resu
                 let (litlen, dist) = read_dynamic_tables(&mut reader)?;
                 inflate_huffman(&mut reader, &litlen, &dist, out, max_out)?;
             }
-            _ => return Err("Invalid DEFLATE block type (3)".to_string()),
+            _ => return Err("Invalid DEFLATE block type (3)"),
         }
         if bfinal == 1 {
             break;
@@ -273,13 +265,13 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    fn read_bits(&mut self, n: u32) -> Result<u32, String> {
+    fn read_bits(&mut self, n: u32) -> Result<u32, &'static str> {
         if n == 0 {
             return Ok(0);
         }
         self.fill(n);
         if self.bit_cnt < n {
-            return Err("Unexpected EOF in DEFLATE stream".to_string());
+            return Err("Unexpected EOF in DEFLATE stream");
         }
         let val = (self.bit_buf & ((1u64 << n) - 1)) as u32;
         self.bit_buf >>= n;
@@ -293,7 +285,7 @@ impl<'a> BitReader<'a> {
         self.bit_cnt -= drop_bits;
     }
 
-    fn read_u16_aligned(&mut self) -> Result<u16, String> {
+    fn read_u16_aligned(&mut self) -> Result<u16, &'static str> {
         let lo = self.read_bits(8)? as u8;
         let hi = self.read_bits(8)? as u8;
         Ok(u16::from_le_bytes([lo, hi]))
@@ -306,12 +298,12 @@ struct HuffTable {
 }
 
 impl HuffTable {
-    fn from_lengths(lengths: &[u8]) -> Result<Self, String> {
+    fn from_lengths(lengths: &[u8]) -> Result<Self, &'static str> {
         let mut counts = [0u16; MAX_HUFF_BITS + 1];
         for &len in lengths {
             let l = len as usize;
             if l > MAX_HUFF_BITS {
-                return Err("Huffman code length exceeds 15 bits".to_string());
+                return Err("Huffman code length exceeds 15 bits");
             }
             if l > 0 {
                 counts[l] = counts[l].saturating_add(1);
@@ -337,7 +329,7 @@ impl HuffTable {
         Ok(Self { counts, symbols })
     }
 
-    fn decode(&self, reader: &mut BitReader<'_>) -> Result<u16, String> {
+    fn decode(&self, reader: &mut BitReader<'_>) -> Result<u16, &'static str> {
         let mut code: i32 = 0;
         let mut first: i32 = 0;
         let mut index: usize = 0;
@@ -350,13 +342,13 @@ impl HuffTable {
                     .symbols
                     .get(sym_idx)
                     .copied()
-                    .ok_or_else(|| "Invalid Huffman symbol index".to_string());
+                    .ok_or("Invalid Huffman symbol index");
             }
             index += count as usize;
             first = (first + count) << 1;
             code <<= 1;
         }
-        Err("Invalid Huffman code in DEFLATE stream".to_string())
+        Err("Invalid Huffman code in DEFLATE stream")
     }
 }
 
@@ -364,15 +356,15 @@ fn inflate_stored(
     reader: &mut BitReader<'_>,
     out: &mut Vec<u8>,
     max_out: usize,
-) -> Result<(), String> {
+) -> Result<(), &'static str> {
     reader.align_byte();
     let len = reader.read_u16_aligned()? as usize;
     let nlen = reader.read_u16_aligned()?;
     if (len as u16) != !nlen {
-        return Err("Corrupt stored DEFLATE block length".to_string());
+        return Err("Corrupt stored DEFLATE block length");
     }
     if out.len().saturating_add(len) > max_out {
-        return Err("DEFLATE output exceeds safety limit".to_string());
+        return Err("DEFLATE output exceeds safety limit");
     }
     for _ in 0..len {
         out.push(reader.read_bits(8)? as u8);
@@ -380,7 +372,7 @@ fn inflate_stored(
     Ok(())
 }
 
-fn build_fixed_tables() -> Result<(HuffTable, HuffTable), String> {
+fn build_fixed_tables() -> Result<(HuffTable, HuffTable), &'static str> {
     let mut lit_lens = [0u8; 288];
     for item in lit_lens.iter_mut().take(144) {
         *item = 8;
@@ -401,7 +393,7 @@ fn build_fixed_tables() -> Result<(HuffTable, HuffTable), String> {
     ))
 }
 
-fn read_dynamic_tables(reader: &mut BitReader<'_>) -> Result<(HuffTable, HuffTable), String> {
+fn read_dynamic_tables(reader: &mut BitReader<'_>) -> Result<(HuffTable, HuffTable), &'static str> {
     const ORDER: [usize; 19] = [
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
     ];
@@ -409,7 +401,7 @@ fn read_dynamic_tables(reader: &mut BitReader<'_>) -> Result<(HuffTable, HuffTab
     let hdist = reader.read_bits(5)? as usize + 1;
     let hclen = reader.read_bits(4)? as usize + 4;
     if hlit > 286 || hdist > 30 {
-        return Err("Invalid dynamic Huffman table header".to_string());
+        return Err("Invalid dynamic Huffman table header");
     }
     let mut cl_lens = [0u8; 19];
     for i in 0..hclen {
@@ -423,9 +415,7 @@ fn read_dynamic_tables(reader: &mut BitReader<'_>) -> Result<(HuffTable, HuffTab
         match sym {
             0..=15 => lens.push(sym as u8),
             16 => {
-                let prev = *lens
-                    .last()
-                    .ok_or_else(|| "Repeat code 16 with no prior length".to_string())?;
+                let prev = *lens.last().ok_or("Repeat code 16 with no prior length")?;
                 let repeat = reader.read_bits(2)? as usize + 3;
                 for _ in 0..repeat {
                     if lens.len() < total {
@@ -449,7 +439,7 @@ fn read_dynamic_tables(reader: &mut BitReader<'_>) -> Result<(HuffTable, HuffTab
                     }
                 }
             }
-            _ => return Err("Invalid code-length symbol".to_string()),
+            _ => return Err("Invalid code-length symbol"),
         }
     }
     let lit = HuffTable::from_lengths(&lens[..hlit])?;
@@ -463,7 +453,7 @@ fn inflate_huffman(
     dist_tbl: &HuffTable,
     out: &mut Vec<u8>,
     max_out: usize,
-) -> Result<(), String> {
+) -> Result<(), &'static str> {
     const LEN_BASE: [u16; 29] = [
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
         131, 163, 195, 227, 258,
@@ -484,7 +474,7 @@ fn inflate_huffman(
         let sym = litlen.decode(reader)?;
         if sym < 256 {
             if out.len() >= max_out {
-                return Err("DEFLATE output exceeds safety limit".to_string());
+                return Err("DEFLATE output exceeds safety limit");
             }
             out.push(sym as u8);
         } else if sym == 256 {
@@ -492,19 +482,19 @@ fn inflate_huffman(
         } else {
             let lidx = (sym as usize).saturating_sub(257);
             if lidx >= LEN_BASE.len() {
-                return Err("Invalid DEFLATE length symbol".to_string());
+                return Err("Invalid DEFLATE length symbol");
             }
             let length = usize::from(LEN_BASE[lidx]) + reader.read_bits(LEN_EXTRA[lidx])? as usize;
             let dsym = dist_tbl.decode(reader)? as usize;
             if dsym >= DIST_BASE.len() {
-                return Err("Invalid DEFLATE distance symbol".to_string());
+                return Err("Invalid DEFLATE distance symbol");
             }
             let dist = usize::from(DIST_BASE[dsym]) + reader.read_bits(DIST_EXTRA[dsym])? as usize;
             if dist == 0 || dist > out.len() {
-                return Err("DEFLATE back-reference exceeds window".to_string());
+                return Err("DEFLATE back-reference exceeds window");
             }
             if out.len().saturating_add(length) > max_out {
-                return Err("DEFLATE output exceeds safety limit".to_string());
+                return Err("DEFLATE output exceeds safety limit");
             }
             for _ in 0..length {
                 let b = out[out.len() - dist];

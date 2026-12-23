@@ -6,40 +6,32 @@ use crate::core::onenote_store::{ExtGuid, PropVal, StoreObject};
 pub const PRID_ELEMENT_CHILD_NODES: u32 = 0x2400_1C20;
 pub const PRID_CONTENT_CHILD_NODES: u32 = 0x2400_1C1F;
 
-pub fn read_u16(buf: &[u8], off: usize) -> Result<u16, String> {
-    let s = buf
-        .get(off..off + 2)
-        .ok_or_else(|| "Unexpected EOF reading u16".to_string())?;
+pub fn read_u16(buf: &[u8], off: usize) -> Result<u16, &'static str> {
+    let s = buf.get(off..off + 2).ok_or("Unexpected EOF reading u16")?;
     Ok(u16::from_le_bytes([s[0], s[1]]))
 }
 
-pub fn read_u32(buf: &[u8], off: usize) -> Result<u32, String> {
-    let s = buf
-        .get(off..off + 4)
-        .ok_or_else(|| "Unexpected EOF reading u32".to_string())?;
+pub fn read_u32(buf: &[u8], off: usize) -> Result<u32, &'static str> {
+    let s = buf.get(off..off + 4).ok_or("Unexpected EOF reading u32")?;
     Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
-pub fn read_u64(buf: &[u8], off: usize) -> Result<u64, String> {
-    let s = buf
-        .get(off..off + 8)
-        .ok_or_else(|| "Unexpected EOF reading u64".to_string())?;
+pub fn read_u64(buf: &[u8], off: usize) -> Result<u64, &'static str> {
+    let s = buf.get(off..off + 8).ok_or("Unexpected EOF reading u64")?;
     Ok(u64::from_le_bytes([
         s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
     ]))
 }
 
-pub fn read_ext_guid(buf: &[u8], off: usize) -> Result<ExtGuid, String> {
-    let slice = buf
-        .get(off..off + 20)
-        .ok_or_else(|| "Truncated ExtendedGUID".to_string())?;
+pub fn read_ext_guid(buf: &[u8], off: usize) -> Result<ExtGuid, &'static str> {
+    let slice = buf.get(off..off + 20).ok_or("Truncated ExtendedGUID")?;
     let mut guid = [0u8; 16];
     guid.copy_from_slice(&slice[0..16]);
     let n = u32::from_le_bytes([slice[16], slice[17], slice[18], slice[19]]);
     Ok(ExtGuid { guid, n })
 }
 
-pub fn read_fcr64x32(buf: &[u8], off: usize) -> Result<(u64, u64), String> {
+pub fn read_fcr64x32(buf: &[u8], off: usize) -> Result<(u64, u64), &'static str> {
     let stp = read_u64(buf, off)?;
     let cb = u64::from(read_u32(buf, off + 8)?);
     Ok((stp, cb))
@@ -54,7 +46,7 @@ pub fn read_fnd_chunk_ref(
     pos: &mut usize,
     stp_fmt: u8,
     cb_fmt: u8,
-) -> Result<(u64, u64), String> {
+) -> Result<(u64, u64), &'static str> {
     let (stp, is_nil) = match stp_fmt {
         0 => {
             let v = read_u64(buf, *pos)?;
@@ -89,7 +81,7 @@ pub fn read_fnd_chunk_ref(
             v
         }
         2 => {
-            let v = *buf.get(*pos).ok_or_else(|| "Truncated cb8".to_string())?;
+            let v = *buf.get(*pos).ok_or("Truncated cb8")?;
             *pos += 1;
             u64::from(v) * 8
         }

@@ -54,7 +54,23 @@ pub enum CliCommand {
 
 /// Formats the canonical `--version` output line.
 pub fn version_line() -> String {
-    format!("notezero {}", env!("CARGO_PKG_VERSION"))
+    concat!("notezero ", env!("CARGO_PKG_VERSION")).to_owned()
+}
+
+#[cold]
+#[inline(never)]
+fn cli_err(msg: &str) -> CliCommand {
+    CliCommand::Error(msg.to_owned())
+}
+
+#[inline(never)]
+fn parse_completions_cmd(shell_raw: &str) -> CliCommand {
+    match CompletionShell::from_name(shell_raw) {
+        Some(sh) => CliCommand::Completions(sh),
+        None => CliCommand::Error(format!(
+            "Unknown shell '{shell_raw}' for --completions (use powershell, bash, or zsh)"
+        )),
+    }
 }
 
 /// Formats concise `--help` usage covering both native Windows GUI and headless CLI modes.
@@ -104,24 +120,12 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
                 .skip_while(|a| a.as_str() != "--completions")
                 .nth(1)
             else {
-                return CliCommand::Error(
-                    "Missing shell for --completions (use powershell, bash, or zsh)".to_string(),
-                );
+                return cli_err("Missing shell for --completions (use powershell, bash, or zsh)");
             };
-            return match CompletionShell::from_name(shell_raw) {
-                Some(sh) => CliCommand::Completions(sh),
-                None => CliCommand::Error(format!(
-                    "Unknown shell '{shell_raw}' for --completions (use powershell, bash, or zsh)"
-                )),
-            };
+            return parse_completions_cmd(shell_raw);
         }
         if let Some(shell_raw) = arg.strip_prefix("--completions=") {
-            return match CompletionShell::from_name(shell_raw) {
-                Some(sh) => CliCommand::Completions(sh),
-                None => CliCommand::Error(format!(
-                    "Unknown shell '{shell_raw}' for --completions (use powershell, bash, or zsh)"
-                )),
-            };
+            return parse_completions_cmd(shell_raw);
         }
         if arg == "--help" || arg == "-h" || arg == "/?" {
             return CliCommand::Help;
@@ -131,10 +135,10 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
     // Pass 2b: check headless `--export-pdf <input> <output>`.
     if let Some(pos) = args.iter().position(|a| a == "--export-pdf") {
         let Some(input) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <input> path for --export-pdf".to_string());
+            return cli_err("Missing <input> path for --export-pdf");
         };
         let Some(output) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <output> path for --export-pdf".to_string());
+            return cli_err("Missing <output> path for --export-pdf");
         };
         return CliCommand::ExportPdf {
             input: input.clone(),
@@ -145,10 +149,10 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
     // Pass 2: check headless `--export-html <input> <output> [--dark | --theme <val>]`.
     if let Some(pos) = args.iter().position(|a| a == "--export-html") {
         let Some(input) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <input> path for --export-html".to_string());
+            return cli_err("Missing <input> path for --export-html");
         };
         let Some(output) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <output> path for --export-html".to_string());
+            return cli_err("Missing <output> path for --export-html");
         };
         let mut theme = ThemeMode::Light;
         let mut i = 0;
@@ -162,7 +166,7 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
                 theme = ThemeMode::Dark;
             } else if a == "--theme" {
                 let Some(val) = args.get(i + 1) else {
-                    return CliCommand::Error("Missing value for --theme".to_string());
+                    return cli_err("Missing value for --theme");
                 };
                 theme = ThemeMode::from_config(val);
                 i += 1;
@@ -181,10 +185,10 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
     // Pass 2b: check headless `--find-in-files <dir> <query> [--include ...] [--exclude ...]`.
     if let Some(pos) = args.iter().position(|a| a == "--find-in-files") {
         let Some(root) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <dir> path for --find-in-files".to_string());
+            return cli_err("Missing <dir> path for --find-in-files");
         };
         let Some(query) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
-            return CliCommand::Error("Missing <query> for --find-in-files".to_string());
+            return cli_err("Missing <query> for --find-in-files");
         };
         let (mut include, mut exclude) = (String::new(), String::new());
         let (mut case_sensitive, mut whole_word, mut regex, mut extended) =
@@ -198,14 +202,14 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             match args[i].as_str() {
                 "--include" => {
                     let Some(v) = args.get(i + 1) else {
-                        return CliCommand::Error("Missing value for --include".to_string());
+                        return cli_err("Missing value for --include");
                     };
                     include = v.clone();
                     i += 1;
                 }
                 "--exclude" => {
                     let Some(v) = args.get(i + 1) else {
-                        return CliCommand::Error("Missing value for --exclude".to_string());
+                        return cli_err("Missing value for --exclude");
                     };
                     exclude = v.clone();
                     i += 1;
@@ -259,7 +263,7 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             opts.portable = true;
         } else if arg == "--theme" {
             let Some(val) = args.get(i + 1) else {
-                return CliCommand::Error("Missing value for --theme".to_string());
+                return cli_err("Missing value for --theme");
             };
             opts.theme_override = Some(ThemeMode::from_config(val));
             i += 1;
@@ -301,7 +305,7 @@ fn parse_mcp_args(args: &[String]) -> CliCommand {
             .or_else(|| a.strip_prefix("--automation-read-root="))
         {
             if v.is_empty() {
-                return CliCommand::Error("Missing directory path for --read-root".to_string());
+                return cli_err("Missing directory path for --read-root");
             }
             read_roots.push(v.to_string());
         } else if let Some(v) = a
@@ -309,7 +313,7 @@ fn parse_mcp_args(args: &[String]) -> CliCommand {
             .or_else(|| a.strip_prefix("--automation-write-root="))
         {
             if v.is_empty() {
-                return CliCommand::Error("Missing directory path for --write-root".to_string());
+                return cli_err("Missing directory path for --write-root");
             }
             write_roots.push(v.to_string());
         }

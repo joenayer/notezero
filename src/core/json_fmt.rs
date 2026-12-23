@@ -25,13 +25,18 @@ impl<'a> JsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    fn err_at(&self, msg: &str) -> String {
-        format!("{msg} at byte {}", self.pos)
+    fn err_at(&self, msg: &'static str) -> (&'static str, usize) {
+        (msg, self.pos)
     }
 
-    fn parse_value(&mut self, out: &mut String, indent: usize, depth: usize) -> Result<(), String> {
+    fn parse_value(
+        &mut self,
+        out: &mut String,
+        indent: usize,
+        depth: usize,
+    ) -> Result<(), (&'static str, usize)> {
         if depth > 128 {
-            return Err("JSON nesting depth exceeds 128".to_owned());
+            return Err(self.err_at("JSON nesting depth exceeds 128"));
         }
         self.skip_ws();
         let Some(b) = self.peek() else {
@@ -45,10 +50,7 @@ impl<'a> JsonParser<'a> {
             b'f' => self.parse_literal(b"false", out),
             b'n' => self.parse_literal(b"null", out),
             b'-' | b'0'..=b'9' => self.parse_number(out),
-            _ => Err(format!(
-                "Unexpected token '{}' at byte {}",
-                b as char, self.pos
-            )),
+            _ => Err(self.err_at("Unexpected token")),
         }
     }
 
@@ -57,7 +59,7 @@ impl<'a> JsonParser<'a> {
         out: &mut String,
         indent: usize,
         depth: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), (&'static str, usize)> {
         self.pos += 1; // '{'
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -99,7 +101,12 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_array(&mut self, out: &mut String, indent: usize, depth: usize) -> Result<(), String> {
+    fn parse_array(
+        &mut self,
+        out: &mut String,
+        indent: usize,
+        depth: usize,
+    ) -> Result<(), (&'static str, usize)> {
         self.pos += 1; // '['
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -131,7 +138,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_string(&mut self, out: &mut String) -> Result<(), String> {
+    fn parse_string(&mut self, out: &mut String) -> Result<(), (&'static str, usize)> {
         let start = self.pos;
         self.pos += 1; // opening '"'
         while self.pos < self.bytes.len() {
@@ -139,14 +146,14 @@ impl<'a> JsonParser<'a> {
             if b == b'"' {
                 self.pos += 1;
                 let s = std::str::from_utf8(&self.bytes[start..self.pos])
-                    .map_err(|_| "Invalid UTF-8 in string".to_owned())?;
+                    .map_err(|_| self.err_at("Invalid UTF-8 in string"))?;
                 out.push_str(s);
                 return Ok(());
             }
             if b == b'\\' {
                 self.pos += 1;
                 let Some(esc) = self.peek() else {
-                    return Err("Unterminated escape in JSON string".to_owned());
+                    return Err(self.err_at("Unterminated escape in JSON string"));
                 };
                 match esc {
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => self.pos += 1,
@@ -161,12 +168,7 @@ impl<'a> JsonParser<'a> {
                         }
                         self.pos += 4;
                     }
-                    _ => {
-                        return Err(format!(
-                            "Invalid escape '\\{}' at byte {}",
-                            esc as char, self.pos
-                        ))
-                    }
+                    _ => return Err(self.err_at("Invalid escape")),
                 }
             } else if b < 0x20 {
                 return Err(self.err_at("Unescaped control character"));
@@ -174,10 +176,10 @@ impl<'a> JsonParser<'a> {
                 self.pos += 1;
             }
         }
-        Err("Unterminated JSON string".to_owned())
+        Err(self.err_at("Unterminated JSON string"))
     }
 
-    fn parse_literal(&mut self, lit: &[u8], out: &mut String) -> Result<(), String> {
+    fn parse_literal(&mut self, lit: &[u8], out: &mut String) -> Result<(), (&'static str, usize)> {
         if self.bytes[self.pos..].starts_with(lit) {
             self.pos += lit.len();
             if let Ok(s) = std::str::from_utf8(lit) {
@@ -189,7 +191,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_number(&mut self, out: &mut String) -> Result<(), String> {
+    fn parse_number(&mut self, out: &mut String) -> Result<(), (&'static str, usize)> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
@@ -241,10 +243,12 @@ fn push_spaces(out: &mut String, count: usize) {
 pub(crate) fn parse_and_format_json(input: &str) -> Result<String, String> {
     let mut parser = JsonParser::new(input);
     let mut out = String::with_capacity(input.len() + 64);
-    parser.parse_value(&mut out, 0, 0)?;
+    parser
+        .parse_value(&mut out, 0, 0)
+        .map_err(|(m, pos)| format!("{m} at byte {pos}"))?;
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
-        return Err(parser.err_at("Trailing characters"));
+        return Err(format!("Trailing characters at byte {}", parser.pos));
     }
     Ok(out)
 }

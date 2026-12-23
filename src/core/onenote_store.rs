@@ -117,7 +117,7 @@ pub fn parse_onestore(bytes: &[u8]) -> Result<OneStore, String> {
         return Err("Unsupported MS-ONESTORE file type GUID".to_string());
     };
 
-    let (root_stp, root_cb) = read_fcr64x32(bytes, 0x0AC)?;
+    let (root_stp, root_cb) = read_fcr64x32(bytes, 0x0AC).map_err(str::to_owned)?;
     if is_fcr_empty(root_stp, root_cb) {
         return Err("MS-ONESTORE header has empty root FileNodeList reference".to_string());
     }
@@ -134,7 +134,8 @@ pub fn parse_onestore(bytes: &[u8]) -> Result<OneStore, String> {
         prev_global_ids: Vec::new(),
     };
     let mut global_ids: Vec<(u32, [u8; 16])> = Vec::new();
-    ctx.walk_fragment_chain(root_stp, root_cb, &mut global_ids, 0)?;
+    ctx.walk_fragment_chain(root_stp, root_cb, &mut global_ids, 0)
+        .map_err(str::to_owned)?;
     Ok(ctx.store)
 }
 
@@ -159,7 +160,7 @@ impl<'a> ParseCtx<'a> {
         mut cb: u64,
         global_ids: &mut Vec<(u32, [u8; 16])>,
         depth: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), &'static str> {
         if depth > MAX_DEPTH {
             return Ok(());
         }
@@ -169,14 +170,12 @@ impl<'a> ParseCtx<'a> {
             }
             self.visited_stps.push(stp);
 
-            let start = usize::try_from(stp).map_err(|_| "Fragment offset overflow".to_string())?;
-            let len = usize::try_from(cb).map_err(|_| "Fragment size overflow".to_string())?;
+            let start = usize::try_from(stp).map_err(|_| "Fragment offset overflow")?;
+            let len = usize::try_from(cb).map_err(|_| "Fragment size overflow")?;
             if len < 36 {
                 break;
             }
-            let end = start
-                .checked_add(len)
-                .ok_or_else(|| "Fragment end overflow".to_string())?;
+            let end = start.checked_add(len).ok_or("Fragment end overflow")?;
             let Some(frag) = self.bytes.get(start..end) else {
                 break;
             };
@@ -226,7 +225,7 @@ impl<'a> ParseCtx<'a> {
         fnd: &[u8],
         global_ids: &mut Vec<(u32, [u8; 16])>,
         depth: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), &'static str> {
         let mut cursor = 0usize;
         let chunk_ref = if meta.base_type == 1 || meta.base_type == 2 {
             Some(read_fnd_chunk_ref(
@@ -359,16 +358,11 @@ impl<'a> ParseCtx<'a> {
         stp: u64,
         cb: u64,
         global_ids: &[(u32, [u8; 16])],
-    ) -> Result<Vec<PropEntry>, String> {
-        let start = usize::try_from(stp).map_err(|_| "PropSet offset overflow".to_string())?;
-        let len = usize::try_from(cb).map_err(|_| "PropSet size overflow".to_string())?;
-        let end = start
-            .checked_add(len)
-            .ok_or_else(|| "PropSet end overflow".to_string())?;
-        let buf = self
-            .bytes
-            .get(start..end)
-            .ok_or_else(|| "PropSet out of bounds".to_string())?;
+    ) -> Result<Vec<PropEntry>, &'static str> {
+        let start = usize::try_from(stp).map_err(|_| "PropSet offset overflow")?;
+        let len = usize::try_from(cb).map_err(|_| "PropSet size overflow")?;
+        let end = start.checked_add(len).ok_or("PropSet end overflow")?;
+        let buf = self.bytes.get(start..end).ok_or("PropSet out of bounds")?;
 
         let mut pos = 0usize;
         let (oids_hdr, oids) = read_compact_id_stream(buf, &mut pos, global_ids)?;
@@ -440,7 +434,7 @@ fn parse_property_set(
     pos: &mut usize,
     streams: &mut IdStreams<'_>,
     depth: usize,
-) -> Result<Vec<PropEntry>, String> {
+) -> Result<Vec<PropEntry>, &'static str> {
     if depth > 8 || *pos + 2 > buf.len() {
         return Ok(Vec::new());
     }
@@ -448,7 +442,7 @@ fn parse_property_set(
     *pos += 2;
     let prids_bytes = c_props.saturating_mul(4);
     if *pos + prids_bytes > buf.len() {
-        return Err("Truncated PropertySet rgPrids".to_string());
+        return Err("Truncated PropertySet rgPrids");
     }
     let mut prids = Vec::with_capacity(c_props.min(256));
     for _ in 0..c_props {
@@ -476,14 +470,12 @@ fn read_prop_value(
     bool_val: bool,
     streams: &mut IdStreams<'_>,
     depth: usize,
-) -> Result<PropVal, String> {
+) -> Result<PropVal, &'static str> {
     match ptype {
         0x01 => Ok(PropVal::NoData),
         0x02 => Ok(PropVal::Bool(bool_val)),
         0x03 => {
-            let v = *buf
-                .get(*pos)
-                .ok_or_else(|| "Truncated u8 prop".to_string())?;
+            let v = *buf.get(*pos).ok_or("Truncated u8 prop")?;
             *pos += 1;
             Ok(PropVal::U8(v))
         }
@@ -505,12 +497,8 @@ fn read_prop_value(
         0x07 => {
             let cb = read_u32(buf, *pos)? as usize;
             *pos += 4;
-            let end = pos
-                .checked_add(cb)
-                .ok_or_else(|| "Prop length overflow".to_string())?;
-            let slice = buf
-                .get(*pos..end)
-                .ok_or_else(|| "Truncated bytes prop".to_string())?;
+            let end = pos.checked_add(cb).ok_or("Prop length overflow")?;
+            let slice = buf.get(*pos..end).ok_or("Truncated bytes prop")?;
             *pos = end;
             Ok(PropVal::Bytes(slice.to_vec()))
         }
@@ -549,7 +537,7 @@ fn read_prop_value(
             let _ = parse_property_set(buf, pos, streams, depth + 1)?;
             Ok(PropVal::NoData)
         }
-        _ => Err(format!("Unknown MS-ONESTORE property type 0x{ptype:02X}")),
+        _ => Err("Unknown MS-ONESTORE property type"),
     }
 }
 
@@ -557,13 +545,13 @@ fn read_compact_id_stream(
     buf: &[u8],
     pos: &mut usize,
     global_ids: &[(u32, [u8; 16])],
-) -> Result<(u32, Vec<ExtGuid>), String> {
+) -> Result<(u32, Vec<ExtGuid>), &'static str> {
     let hdr = read_u32(buf, *pos)?;
     *pos += 4;
     let count = (hdr & 0x00FF_FFFF) as usize;
     let byte_len = count.saturating_mul(4);
     if *pos + byte_len > buf.len() {
-        return Err("Truncated CompactID stream".to_string());
+        return Err("Truncated CompactID stream");
     }
     let mut out = Vec::with_capacity(count.min(256));
     for _ in 0..count {
