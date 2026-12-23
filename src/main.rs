@@ -13,7 +13,7 @@ use notezero::core::cli::{
     export_palette_for_theme, help_text, parse_cli_args, version_line, CliCommand,
 };
 use notezero::core::encoding::decode_bytes;
-use notezero::core::reader::{export_html_with_palette, export_pdf, parse_document};
+use notezero::core::reader::{export_html_with_palette, export_pdf_with_base, parse_document};
 
 #[cfg(windows)]
 fn attach_parent_console() {
@@ -178,7 +178,7 @@ fn run_export_pdf(in_path: &str, out_path: &str) -> ExitCode {
     let Ok(doc) = load_document_for_export(in_path) else {
         return ExitCode::FAILURE;
     };
-    let pdf = export_pdf(&doc, export_title_for_path(in_path));
+    let pdf = export_pdf_with_base(&doc, export_title_for_path(in_path), Some(in_path));
     if let Err(err) = std::fs::write(out_path, pdf) {
         eprintln!("Failed to write {out_path}: {err}");
         return ExitCode::FAILURE;

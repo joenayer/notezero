@@ -17,7 +17,7 @@ pub use crate::core::reader_html::{
     format_cf_html_with_palette,
 };
 pub use crate::core::reader_markdown::parse_markdown;
-pub use crate::core::reader_pdf::export_pdf;
+pub use crate::core::reader_pdf::{export_pdf, export_pdf_with_base};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {

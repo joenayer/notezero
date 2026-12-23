@@ -1,13 +1,11 @@
 //! Block-level GDI layout and rendering for `Document` AST blocks inside `PaintCtx`.
 
 use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-};
+use windows_sys::Win32::Graphics::Gdi::{SelectObject, DT_CENTER, DT_SINGLELINE, DT_VCENTER};
 
+use crate::win32::fluent_draw::draw_text_in;
 use crate::win32::reader_state::ReaderHit;
 use crate::win32::reader_view::PaintCtx;
-use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::inline_diff::{pair_hunk_lines, InlineDiffSpan};
 use notezero::core::reader::{AlertKind, DiffLineKind, DocBlock, DocSpan};
@@ -391,14 +389,13 @@ impl<'a> PaintCtx<'a> {
                                         right: ix + cb_vis,
                                         bottom: sy + cb_vis,
                                     };
-                                    let gw = to_wide(GLYPH_CHECKMARK);
                                     unsafe {
                                         let old_f = SelectObject(self.dc, self.fonts.icon);
-                                        SetTextColor(self.dc, self.palette.accent_fg);
-                                        DrawTextW(
+                                        draw_text_in(
                                             self.dc,
-                                            gw.as_ptr(),
-                                            -1,
+                                            std::ptr::null_mut(),
+                                            self.palette.accent_fg,
+                                            GLYPH_CHECKMARK,
                                             &mut cr,
                                             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                                         );

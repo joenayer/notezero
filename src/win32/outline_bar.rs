@@ -4,16 +4,15 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
+    SelectObject, SetBkMode, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
     TRANSPARENT,
 };
 
-use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::fluent_draw::{
+    draw_line_color, draw_text_in, fill_round_rect, fill_solid_rect, BackBuffer,
+};
 use crate::win32::reader_state::ScrollbarHit;
 use crate::win32::theme::{Palette, UiFonts};
-use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::reader::OutlineEntry;
 
@@ -132,13 +131,10 @@ pub fn paint_outline_bar(
     state.clamp_scroll(h, metrics);
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
+        let bb = BackBuffer::begin(hdc, rect);
+        let mem_dc = bb.dc;
 
-        let bg = CreateSolidBrush(palette.outline_bg);
-        FillRect(mem_dc, &local, bg);
-        DeleteObject(bg);
+        fill_solid_rect(mem_dc, &local, palette.outline_bg);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
         let old_font = SelectObject(mem_dc, fonts.small_semibold);
@@ -146,19 +142,17 @@ pub fn paint_outline_bar(
         let radius = scale_dp(4, dpi);
 
         if entries.is_empty() {
-            SelectObject(mem_dc, fonts.small);
-            SetTextColor(mem_dc, palette.text_muted);
             let mut empty_r = RECT {
                 left: scale_dp(14, dpi),
                 top: hdr_h + scale_dp(12, dpi),
                 right: w - scale_dp(12, dpi),
                 bottom: hdr_h + scale_dp(36, dpi),
             };
-            let empty_w = to_wide("No headings or sections");
-            DrawTextW(
+            draw_text_in(
                 mem_dc,
-                empty_w.as_ptr(),
-                -1,
+                fonts.small,
+                palette.text_muted,
+                "No headings or sections",
                 &mut empty_r,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
@@ -221,17 +215,13 @@ pub fn paint_outline_bar(
                 } else {
                     fonts.small
                 };
-                SelectObject(mem_dc, font);
-                SetTextColor(
-                    mem_dc,
-                    if is_active {
-                        palette.accent
-                    } else if entry.level <= 2 {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    },
-                );
+                let color = if is_active {
+                    palette.accent
+                } else if entry.level <= 2 {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                };
 
                 let mut text_r = RECT {
                     left: row_r.left + scale_dp(10, dpi) + indent,
@@ -240,11 +230,11 @@ pub fn paint_outline_bar(
                     bottom: row_r.bottom,
                 };
                 if text_r.right > text_r.left {
-                    let tw = to_wide(&entry.title);
-                    DrawTextW(
+                    draw_text_in(
                         mem_dc,
-                        tw.as_ptr(),
-                        -1,
+                        font,
+                        color,
+                        &entry.title,
                         &mut text_r,
                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
@@ -272,12 +262,8 @@ pub fn paint_outline_bar(
             right: w,
             bottom: hdr_h,
         };
-        let hdr_bg = CreateSolidBrush(palette.outline_bg);
-        FillRect(mem_dc, &hdr_r, hdr_bg);
-        DeleteObject(hdr_bg);
+        fill_solid_rect(mem_dc, &hdr_r, palette.outline_bg);
 
-        SelectObject(mem_dc, fonts.small_semibold);
-        SetTextColor(mem_dc, palette.text_muted);
         let hdr_label = if entries.is_empty() {
             "OUTLINE".to_owned()
         } else {
@@ -289,23 +275,24 @@ pub fn paint_outline_bar(
             right: w - scale_dp(12, dpi),
             bottom: hdr_h - 1,
         };
-        let hw = to_wide(&hdr_label);
-        DrawTextW(
+        draw_text_in(
             mem_dc,
-            hw.as_ptr(),
-            -1,
+            fonts.small_semibold,
+            palette.text_muted,
+            &hdr_label,
             &mut hdr_text_r,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
 
-        let border_pen = CreatePen(PS_SOLID, 1, palette.border);
-        let old_p = SelectObject(mem_dc, border_pen);
-        MoveToEx(mem_dc, scale_dp(10, dpi), hdr_h - 1, std::ptr::null_mut());
-        LineTo(mem_dc, w - scale_dp(10, dpi), hdr_h - 1);
-        MoveToEx(mem_dc, w - 1, 0, std::ptr::null_mut());
-        LineTo(mem_dc, w - 1, h);
-        SelectObject(mem_dc, old_p);
-        DeleteObject(border_pen);
+        draw_line_color(
+            mem_dc,
+            scale_dp(10, dpi),
+            hdr_h - 1,
+            w - scale_dp(10, dpi),
+            hdr_h - 1,
+            palette.border,
+        );
+        draw_line_color(mem_dc, w - 1, 0, w - 1, h, palette.border);
 
         // Interactive Windows 11 Fluent 2 overlay scrollbar (3dp idle -> 6dp hovered/dragged)
         let body_h = (h - hdr_h).max(1);
@@ -362,9 +349,6 @@ pub fn paint_outline_bar(
         }
 
         SelectObject(mem_dc, old_font);
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
 }

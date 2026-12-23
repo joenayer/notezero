@@ -3,13 +3,12 @@
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, SelectObject, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HFONT,
+    SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, HFONT,
 };
 
-use crate::win32::fluent_draw::fill_round_rect;
+use crate::win32::fluent_draw::{draw_text_in, fill_round_rect};
 use crate::win32::reader_view::PaintCtx;
-use crate::win32::to_wide;
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::reader::{spans_plain_text, Align, DocSpan};
 
@@ -310,12 +309,11 @@ impl<'a> PaintCtx<'a> {
             fill_round_rect(self.dc, pr, pill_bg, pill_rad);
             unsafe {
                 let old_f = SelectObject(self.dc, self.fonts.small);
-                SetTextColor(self.dc, pill_fg);
-                let wtxt = to_wide(text.trim());
-                DrawTextW(
+                draw_text_in(
                     self.dc,
-                    wtxt.as_ptr(),
-                    -1,
+                    std::ptr::null_mut(),
+                    pill_fg,
+                    text.trim(),
                     &mut pr,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
@@ -331,11 +329,16 @@ impl<'a> PaintCtx<'a> {
             | DT_SINGLELINE
             | DT_END_ELLIPSIS
             | DT_NOPREFIX;
-        let tw = to_wide(text);
         unsafe {
             let old = SelectObject(self.dc, font);
-            SetTextColor(self.dc, self.palette.text_primary);
-            DrawTextW(self.dc, tw.as_ptr(), -1, &mut r, flags);
+            draw_text_in(
+                self.dc,
+                std::ptr::null_mut(),
+                self.palette.text_primary,
+                text,
+                &mut r,
+                flags,
+            );
             SelectObject(self.dc, old);
         }
     }

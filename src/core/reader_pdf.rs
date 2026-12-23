@@ -5,9 +5,17 @@
 //! code/math blocks, GFM tables, lists, blockquotes/alerts, page footers, and strict PDF string
 //! literal escaping.
 
+use crate::core::image_codec::DecodedImage;
+use crate::core::mermaid_svg::parse_mermaid_alert_scene;
 use crate::core::reader::{DocBlock, DocSpan, Document};
+use crate::core::reader_image::{
+    downscale_rgba, extract_standalone_image, fit_image_box, load_local_image,
+};
+use crate::core::reader_math_visual::layout_math_scene;
 use crate::core::reader_pdf_ser::{
-    push_i32, push_pdf_escaped, push_usize, serialize_pdf, Bookmark,
+    encode_pdf_image, push_i32, push_math_vector_ops, push_mermaid_vector_ops, push_nums,
+    push_pdf_escaped, push_rect_op, push_seg, push_usize, push_vec_text, serialize_pdf,
+    truncate_chars, wrap_text, Bookmark, PdfImage,
 };
 
 const PAGE_W: i32 = 612;
@@ -15,6 +23,9 @@ const PAGE_H: i32 = 792;
 const MARGIN: i32 = 54;
 const CONTENT_W: i32 = PAGE_W - MARGIN * 2;
 const MAX_BLOCK_DEPTH: u8 = 8;
+const MAX_PDF_IMAGE_DIM: u32 = 960;
+const MAX_PDF_IMAGES: usize = 64;
+const MAX_PDF_IMG_H_PT: i32 = 340;
 
 #[derive(Clone, Copy)]
 enum PdfFont {
@@ -63,20 +74,24 @@ impl TextStyle {
     }
 }
 
-struct PdfBuilder {
+struct PdfBuilder<'a> {
     pages: Vec<String>,
     cur: String,
     y: i32,
     outlines: Vec<Bookmark>,
+    images: Vec<PdfImage>,
+    doc_path: Option<&'a str>,
 }
 
-impl PdfBuilder {
-    fn new() -> Self {
+impl<'a> PdfBuilder<'a> {
+    fn new(doc_path: Option<&'a str>) -> Self {
         Self {
             pages: Vec::new(),
             cur: String::with_capacity(2048),
             y: PAGE_H - MARGIN,
             outlines: Vec::new(),
+            images: Vec::new(),
+            doc_path,
         }
     }
 
@@ -91,50 +106,16 @@ impl PdfBuilder {
         }
     }
 
-    #[inline(never)]
     fn push_text(&mut self, x: i32, y: i32, font: PdfFont, size: i32, gray: &str, text: &str) {
-        self.cur.push_str(gray);
-        self.cur.push_str(" g BT ");
-        self.cur.push_str(font.tag());
-        self.cur.push(' ');
-        push_i32(&mut self.cur, size);
-        self.cur.push_str(" Tf ");
-        push_i32(&mut self.cur, x);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, y);
-        self.cur.push_str(" Td (");
-        push_pdf_escaped(&mut self.cur, text);
-        self.cur.push_str(") Tj ET\n");
+        push_vec_text(&mut self.cur, x, y, font.tag(), size, gray, text);
     }
 
-    #[inline(never)]
     fn push_rect(&mut self, x: i32, y: i32, w: i32, h: i32, gray: &str) {
-        self.cur.push_str(gray);
-        self.cur.push_str(" g ");
-        push_i32(&mut self.cur, x);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, y);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, w);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, h);
-        self.cur.push_str(" re f\n");
+        push_rect_op(&mut self.cur, x, y, w, h, gray, None);
     }
 
-    #[inline(never)]
     fn push_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, width: &str, gray: &str) {
-        self.cur.push_str(gray);
-        self.cur.push_str(" G ");
-        self.cur.push_str(width);
-        self.cur.push_str(" w ");
-        push_i32(&mut self.cur, x1);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, y1);
-        self.cur.push_str(" m ");
-        push_i32(&mut self.cur, x2);
-        self.cur.push(' ');
-        push_i32(&mut self.cur, y2);
-        self.cur.push_str(" l S\n");
+        push_seg(&mut self.cur, x1, y1, x2, y2, width, gray);
     }
 
     #[inline(never)]
@@ -194,6 +175,14 @@ impl PdfBuilder {
                 self.y -= 4;
             }
             DocBlock::Paragraph { spans, .. } => {
+                if let Some((alt, url)) = extract_standalone_image(spans) {
+                    if let Ok(img) = load_local_image(self.doc_path, url) {
+                        let cap = (!alt.trim().is_empty()).then_some(alt);
+                        if self.embed_rgba(&img, x, max_w, MAX_PDF_IMG_H_PT, cap) {
+                            return;
+                        }
+                    }
+                }
                 let text = spans_to_plain(spans);
                 if !text.is_empty() {
                     let font = uniform_span_font(spans);
@@ -210,12 +199,42 @@ impl PdfBuilder {
                 } else {
                     latex.as_str()
                 };
+                if !latex.trim().is_empty() {
+                    let scene = layout_math_scene(latex);
+                    if scene.width > 0
+                        && scene.height > 0
+                        && (!scene.runs.is_empty() || !scene.segs.is_empty())
+                    {
+                        let (bw, bh) =
+                            fit_image_box(scene.width, scene.height, max_w.max(64) as u32, 220);
+                        let (dw, dh) = ((bw as i32).max(1), (bh as i32).max(1));
+                        self.ensure_space(dh + 10);
+                        push_math_vector_ops(&mut self.cur, &scene, src, x, self.y, dw, dh);
+                        self.y -= dh + 8;
+                        return;
+                    }
+                }
                 self.render_shaded_mono("math", src, x, max_w);
             }
             DocBlock::BlockQuote { blocks, .. } => {
                 self.render_accent_box(None, blocks, x, indent + 14, depth + 1);
             }
             DocBlock::Alert { kind, blocks, .. } => {
+                if let Some(scene) = parse_mermaid_alert_scene(blocks) {
+                    if scene.width > 0 && scene.height > 0 && !scene.boxes.is_empty() {
+                        let (bw, bh) = fit_image_box(
+                            scene.width,
+                            scene.height,
+                            max_w.max(64) as u32,
+                            MAX_PDF_IMG_H_PT as u32,
+                        );
+                        let (dw, dh) = ((bw as i32).max(1), (bh as i32).max(1));
+                        self.ensure_space(dh + 10);
+                        push_mermaid_vector_ops(&mut self.cur, &scene, x, self.y, dw, dh);
+                        self.y -= dh + 8;
+                        return;
+                    }
+                }
                 self.render_accent_box(Some(kind.label()), blocks, x, indent + 14, depth + 1);
             }
             DocBlock::List { items } => {
@@ -429,14 +448,72 @@ impl PdfBuilder {
             push_pdf_escaped(page, &footer);
             page.push_str(") Tj ET\n");
         }
-        serialize_pdf(&self.pages, &self.outlines, title)
+        serialize_pdf(&self.pages, &self.outlines, &self.images, title)
+    }
+
+    #[inline(never)]
+    fn embed_rgba(
+        &mut self,
+        img: &DecodedImage,
+        x: i32,
+        max_w: i32,
+        max_h: i32,
+        caption: Option<&str>,
+    ) -> bool {
+        if img.width == 0 || img.height == 0 || self.images.len() >= MAX_PDF_IMAGES {
+            return false;
+        }
+        let scaled = if img.width > MAX_PDF_IMAGE_DIM || img.height > MAX_PDF_IMAGE_DIM {
+            downscale_rgba(img, MAX_PDF_IMAGE_DIM, MAX_PDF_IMAGE_DIM)
+        } else {
+            img.clone()
+        };
+        let (bw, bh) = fit_image_box(
+            scaled.width,
+            scaled.height,
+            max_w.max(32) as u32,
+            max_h.max(32) as u32,
+        );
+        let draw_w = (bw as i32).max(1);
+        let draw_h = (bh as i32).max(1);
+        let cap_h = if caption.is_some() { 16 } else { 0 };
+        self.ensure_space(draw_h + cap_h + 8);
+        self.images.push(encode_pdf_image(&scaled));
+        let idx = self.images.len();
+        let bottom_y = self.y - draw_h;
+        self.cur.push('q');
+        push_nums(
+            &mut self.cur,
+            &[draw_w, 0, 0, draw_h, x, bottom_y],
+            " cm /Im",
+        );
+        push_usize(&mut self.cur, idx);
+        self.cur.push_str(" Do Q\n");
+        self.y = bottom_y - 4;
+        if let Some(cap) = caption {
+            self.render_wrapped(
+                cap,
+                x,
+                max_w,
+                TextStyle::new(PdfFont::Italic, 9, 12, "0.35"),
+            );
+        }
+        self.y -= 4;
+        true
     }
 }
 
 /// Exports a parsed NoteZero `Document` into a standalone PDF 1.4 byte vector.
 #[inline(never)]
 pub fn export_pdf(doc: &Document, title: &str) -> Vec<u8> {
-    let mut builder = PdfBuilder::new();
+    export_pdf_with_base(doc, title, None)
+}
+
+/// Exports a parsed NoteZero `Document` into a standalone PDF 1.4 byte vector, resolving relative
+/// local PNG/BMP images safely against `doc_path` when present.
+#[inline(never)]
+pub fn export_pdf_with_base(doc: &Document, title: &str, doc_path: Option<&str>) -> Vec<u8> {
+    let mut builder = PdfBuilder::new(doc_path);
     builder.render_blocks(&doc.blocks, 0, 0);
     builder.finish(title)
 }
@@ -459,55 +536,4 @@ fn spans_to_plain(spans: &[DocSpan]) -> String {
         out.push_str(&sp.text);
     }
     out
-}
-
-fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
-    let limit = max_chars.max(4);
-    let mut lines = Vec::new();
-    for para in text.split('\n') {
-        let mut cur = String::new();
-        let mut cur_len = 0usize;
-        for word in para.split_whitespace() {
-            let wlen = word.chars().count();
-            if cur_len > 0 && cur_len + 1 + wlen > limit {
-                lines.push(std::mem::take(&mut cur));
-                cur_len = 0;
-            }
-            if wlen > limit {
-                if !cur.is_empty() {
-                    lines.push(std::mem::take(&mut cur));
-                    cur_len = 0;
-                }
-                let mut chunk = String::new();
-                let mut clen = 0;
-                for ch in word.chars() {
-                    chunk.push(ch);
-                    clen += 1;
-                    if clen >= limit {
-                        lines.push(std::mem::take(&mut chunk));
-                        clen = 0;
-                    }
-                }
-                if !chunk.is_empty() {
-                    cur = chunk;
-                    cur_len = clen;
-                }
-            } else {
-                if cur_len > 0 {
-                    cur.push(' ');
-                    cur_len += 1;
-                }
-                cur.push_str(word);
-                cur_len += wlen;
-            }
-        }
-        if !cur.is_empty() {
-            lines.push(cur);
-        }
-    }
-    lines
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    s.chars().take(max_chars).collect()
 }

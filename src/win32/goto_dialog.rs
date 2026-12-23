@@ -3,24 +3,20 @@
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, SetBkColor, SetTextColor,
-    UpdateWindow, HBRUSH, HDC, PAINTSTRUCT,
-};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, UpdateWindow, HBRUSH};
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW,
-    ES_AUTOHSCROLL, GWLP_USERDATA, HMENU, IDC_ARROW, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT,
-    WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE,
+    ES_AUTOHSCROLL, GWLP_USERDATA, IDC_ARROW, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WNDCLASSEXW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -165,91 +161,52 @@ pub(crate) fn show_goto_line_dialog(app: &mut AppState) {
     let btn_h = scale_dp(30, dpi);
     let gap = scale_dp(10, dpi);
 
-    let static_cls = to_wide("STATIC");
-    let label_txt = to_wide(&format!("Line number (1 – {total_ln}):"));
-    let label_hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            static_cls.as_ptr(),
-            label_txt.as_ptr(),
-            WS_CHILD | WS_VISIBLE,
-            pad,
-            pad,
-            client_w - pad * 2,
-            label_h,
-            hwnd,
-            std::ptr::null_mut(),
-            hinst,
-            std::ptr::null(),
-        )
-    };
-
-    let edit_cls = to_wide("EDIT");
-    let init_val = to_wide(&cur_ln.to_string());
+    let label_txt = format!("Line number (1 – {total_ln}):");
+    let init_val = cur_ln.to_string();
     let input_y = pad + label_h + scale_dp(6, dpi);
-    let input_hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            edit_cls.as_ptr(),
-            init_val.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-            pad,
-            input_y,
-            client_w - pad * 2,
-            input_h,
-            hwnd,
-            IDC_GOTO_INPUT as HMENU,
-            hinst,
-            std::ptr::null(),
-        )
-    };
-
-    let btn_cls = to_wide("BUTTON");
-    let ok_txt = to_wide("Go To");
-    let cancel_txt = to_wide("Cancel");
     let btn_y = input_y + input_h + gap + scale_dp(4, dpi);
     let cancel_x = client_w - pad - btn_w;
     let ok_x = cancel_x - gap - btn_w;
-
-    let ok_hwnd = unsafe {
-        CreateWindowExW(
+    let input_hwnd = unsafe {
+        use crate::win32::fluent_draw::create_child_control;
+        create_child_control(
+            ("STATIC", &label_txt),
+            WS_CHILD | WS_VISIBLE,
+            [pad, pad, client_w - pad * 2, label_h],
+            hwnd,
             0,
-            btn_cls.as_ptr(),
-            ok_txt.as_ptr(),
+            hinst,
+            fonts.ui,
+        );
+        let inp = create_child_control(
+            ("EDIT", &init_val),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            [pad, input_y, client_w - pad * 2, input_h],
+            hwnd,
+            IDC_GOTO_INPUT,
+            hinst,
+            fonts.ui,
+        );
+        create_child_control(
+            ("BUTTON", "Go To"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-            ok_x,
-            btn_y,
-            btn_w,
-            btn_h,
+            [ok_x, btn_y, btn_w, btn_h],
             hwnd,
-            IDC_GOTO_OK as HMENU,
+            IDC_GOTO_OK,
             hinst,
-            std::ptr::null(),
-        )
-    };
-    let cancel_hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            btn_cls.as_ptr(),
-            cancel_txt.as_ptr(),
+            fonts.ui,
+        );
+        create_child_control(
+            ("BUTTON", "Cancel"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
-            cancel_x,
-            btn_y,
-            btn_w,
-            btn_h,
+            [cancel_x, btn_y, btn_w, btn_h],
             hwnd,
-            IDC_GOTO_CANCEL as HMENU,
+            IDC_GOTO_CANCEL,
             hinst,
-            std::ptr::null(),
-        )
+            fonts.ui,
+        );
+        inp
     };
-
-    unsafe {
-        SendMessageW(label_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-        SendMessageW(input_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-        SendMessageW(ok_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-        SendMessageW(cancel_hwnd, WM_SETFONT, fonts.ui as WPARAM, 1);
-    }
 
     let bg_brush = unsafe { CreateSolidBrush(app.palette.window_bg) };
     let surface_brush = unsafe { CreateSolidBrush(app.palette.surface_bg) };
@@ -332,38 +289,23 @@ unsafe extern "system" fn goto_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let mut cr = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            unsafe {
-                GetClientRect(hwnd, &mut cr);
-                FillRect(hdc, &cr, st.surface_brush);
-                EndPaint(hwnd, &ps);
-            }
-            0
-        }
-        WM_CTLCOLOREDIT => {
-            let hdc = wparam as HDC;
-            unsafe {
-                SetTextColor(hdc, st.palette.text_primary);
-                SetBkColor(hdc, st.palette.window_bg);
-            }
-            st.bg_brush as LRESULT
-        }
-        WM_CTLCOLORSTATIC => {
-            let hdc = wparam as HDC;
-            unsafe {
-                SetTextColor(hdc, st.palette.text_primary);
-                SetBkColor(hdc, st.palette.surface_bg);
-            }
-            st.surface_brush as LRESULT
-        }
+        WM_PAINT => unsafe { crate::win32::fluent_draw::paint_solid_bg(hwnd, st.surface_brush) },
+        WM_CTLCOLOREDIT => unsafe {
+            crate::win32::fluent_draw::ctl_color(
+                wparam,
+                st.palette.text_primary,
+                st.palette.window_bg,
+                st.bg_brush,
+            )
+        },
+        WM_CTLCOLORSTATIC => unsafe {
+            crate::win32::fluent_draw::ctl_color(
+                wparam,
+                st.palette.text_primary,
+                st.palette.surface_bg,
+                st.surface_brush,
+            )
+        },
         WM_COMMAND => {
             let cmd_id = wparam & 0xFFFF;
             if cmd_id == IDC_GOTO_OK {

@@ -2,9 +2,8 @@
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, FillRect, GetTextMetricsW,
-    LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, PS_SOLID, TEXTMETRICW, TRANSPARENT,
+    GetTextMetricsW, SelectObject, SetBkMode, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    HDC, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINEINDEX};
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
@@ -16,8 +15,8 @@ use notezero::core::design_tokens::scale_dp;
 
 use crate::win32::app::{AppState, StatusNotice};
 use crate::win32::commands_file::copy_text_to_clipboard;
+use crate::win32::fluent_draw::{draw_line_color, draw_text_in, fill_circle, fill_solid_rect};
 use crate::win32::parity_features::mark_content_edited;
-use crate::win32::to_wide;
 
 /// Computes DPI-scaled gutter width for always-on line numbers and bookmarks (#97).
 pub(crate) fn compute_gutter_width(
@@ -261,16 +260,15 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         return;
     }
     unsafe {
-        let bg = CreateSolidBrush(app.palette.surface_bg);
-        FillRect(hdc, &rect, bg);
-        DeleteObject(bg);
-
-        let pen = CreatePen(PS_SOLID, 1, app.palette.border);
-        let old_p = SelectObject(hdc, pen);
-        MoveToEx(hdc, rect.right - 1, rect.top, std::ptr::null_mut());
-        LineTo(hdc, rect.right - 1, rect.bottom);
-        SelectObject(hdc, old_p);
-        DeleteObject(pen);
+        fill_solid_rect(hdc, &rect, app.palette.surface_bg);
+        draw_line_color(
+            hdc,
+            rect.right - 1,
+            rect.top,
+            rect.right - 1,
+            rect.bottom,
+            app.palette.border,
+        );
 
         let line_h = {
             let prev = if !app.editor_font.is_null() {
@@ -308,8 +306,6 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
 
         let old_f = SelectObject(hdc, app.ui_fonts.small);
         SetBkMode(hdc, TRANSPARENT as i32);
-        let accent_br = CreateSolidBrush(app.palette.accent);
-        let accent_pen = CreatePen(PS_SOLID, 1, app.palette.accent);
         let dot_d = scale_dp(8, app.dpi).max(6);
         let pad_x = scale_dp(4, app.dpi);
         let mut last_y: Option<i32> = None;
@@ -342,36 +338,29 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                 let is_bm = app.tab().bookmarks.contains(cur_line0);
                 let is_cur = app.tab().cursor_line == cur_line0 + 1;
                 if is_bm {
-                    let cx = rect.left + pad_x;
-                    let cy = y + (line_h - dot_d) / 2;
-                    let ob = SelectObject(hdc, accent_br);
-                    let op = SelectObject(hdc, accent_pen);
-                    Ellipse(hdc, cx, cy, cx + dot_d, cy + dot_d);
-                    SelectObject(hdc, ob);
-                    SelectObject(hdc, op);
+                    let cx = rect.left + pad_x + dot_d / 2;
+                    let cy = y + line_h / 2;
+                    fill_circle(hdc, cx, cy, dot_d, app.palette.accent);
                 }
                 if app.settings.show_line_numbers {
-                    SetTextColor(
-                        hdc,
-                        if is_bm {
-                            app.palette.accent
-                        } else if is_cur {
-                            app.palette.text_primary
-                        } else {
-                            app.palette.text_muted
-                        },
-                    );
+                    let color = if is_bm {
+                        app.palette.accent
+                    } else if is_cur {
+                        app.palette.text_primary
+                    } else {
+                        app.palette.text_muted
+                    };
                     let mut num_r = RECT {
                         left: rect.left + pad_x + dot_d + 2,
                         top: y,
                         right: rect.right - pad_x,
                         bottom: y + line_h,
                     };
-                    let w = to_wide(&(cur_line0 + 1).to_string());
-                    DrawTextW(
+                    draw_text_in(
                         hdc,
-                        w.as_ptr(),
-                        -1,
+                        std::ptr::null_mut(),
+                        color,
+                        &(cur_line0 + 1).to_string(),
                         &mut num_r,
                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
@@ -390,8 +379,6 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
             }
         }
         SelectObject(hdc, old_f);
-        DeleteObject(accent_br);
-        DeleteObject(accent_pen);
     }
 }
 

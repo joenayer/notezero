@@ -2,13 +2,13 @@
 
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
-    SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DrawTextW, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, TRANSPARENT,
 };
 
-use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::fluent_draw::{
+    draw_line_color, fill_and_stroke_round_rect, fill_solid_rect, BackBuffer,
+};
 use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::to_wide;
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
@@ -63,12 +63,7 @@ fn draw_vsep(hdc: HDC, x: i32, h: i32, color: u32) {
     let y1 = (h / 4).max(4);
     let y2 = (h - y1).max(y1 + 2);
     unsafe {
-        let pen = CreatePen(PS_SOLID, 1, color);
-        let old = SelectObject(hdc, pen);
-        MoveToEx(hdc, x, y1, std::ptr::null_mut());
-        LineTo(hdc, x, y2);
-        SelectObject(hdc, old);
-        DeleteObject(pen);
+        draw_line_color(hdc, x, y1, x, y2, color);
     }
 }
 
@@ -131,20 +126,11 @@ pub fn paint_status_bar(
     };
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
+        let bb = BackBuffer::begin(hdc, rect);
+        let mem_dc = bb.dc;
 
-        let bg = CreateSolidBrush(palette.surface_bg);
-        FillRect(mem_dc, &local, bg);
-        DeleteObject(bg);
-
-        let pen = CreatePen(PS_SOLID, 1, palette.border);
-        let old_p = SelectObject(mem_dc, pen);
-        MoveToEx(mem_dc, 0, 0, std::ptr::null_mut());
-        LineTo(mem_dc, w, 0);
-        SelectObject(mem_dc, old_p);
-        DeleteObject(pen);
+        fill_solid_rect(mem_dc, &local, palette.surface_bg);
+        draw_line_color(mem_dc, 0, 0, w, 0, palette.border);
 
         let old_f = SelectObject(mem_dc, fonts.small);
         SetBkMode(mem_dc, TRANSPARENT as i32);
@@ -331,9 +317,6 @@ pub fn paint_status_bar(
         }
 
         SelectObject(mem_dc, old_f);
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
 }

@@ -5,13 +5,12 @@
 
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, ExtTextOutW, FillRect, GetTextExtentPoint32W, LineTo, MoveToEx, SelectObject,
-    SetBkMode, SetTextColor, HDC, HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    ExtTextOutW, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, HDC, HFONT,
+    TRANSPARENT,
 };
 
 use crate::win32::fluent_draw::{
-    fill_and_stroke_round_rect, fill_clipped_left_accent, fill_round_rect,
+    fill_and_stroke_round_rect, fill_clipped_left_accent, fill_round_rect, BackBuffer,
 };
 use crate::win32::large_file::{visible_block_range, VIEWPORT_CULL_MARGIN_DP};
 use crate::win32::reader_state::{
@@ -115,9 +114,7 @@ impl<'a> PaintCtx<'a> {
             bottom: sb,
         };
         unsafe {
-            let b = CreateSolidBrush(color);
-            FillRect(self.dc, &r, b);
-            DeleteObject(b);
+            crate::win32::fluent_draw::fill_solid_rect(self.dc, &r, color);
         }
     }
 
@@ -370,13 +367,10 @@ pub fn paint_reader_view(
     state.hits.clear();
 
     unsafe {
-        let mem_dc = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
+        let bb = BackBuffer::begin(hdc, rect);
+        let mem_dc = bb.dc;
 
-        let bg_brush = CreateSolidBrush(palette.window_bg);
-        FillRect(mem_dc, &local_rect, bg_brush);
-        DeleteObject(bg_brush);
+        crate::win32::fluent_draw::fill_solid_rect(mem_dc, &local_rect, palette.window_bg);
         SetBkMode(mem_dc, TRANSPARENT as i32);
 
         let side_pad = opts.metrics.reader_side_pad;
@@ -500,9 +494,11 @@ pub fn paint_reader_view(
                             ctx.scroll_y = new_scroll;
                             ctx.hits.clear();
                             ctx.record_anchors = false;
-                            let bg2 = CreateSolidBrush(palette.window_bg);
-                            FillRect(mem_dc, &local_rect, bg2);
-                            DeleteObject(bg2);
+                            crate::win32::fluent_draw::fill_solid_rect(
+                                mem_dc,
+                                &local_rect,
+                                palette.window_bg,
+                            );
                             for idx in visible_block_range(
                                 &state.block_tops,
                                 &state.block_bottoms,
@@ -529,18 +525,10 @@ pub fn paint_reader_view(
 
         // Left border separator when in Split view
         if rect.left > 0 {
-            let pen = CreatePen(PS_SOLID, 1, palette.border);
-            let old_p = SelectObject(mem_dc, pen);
-            MoveToEx(mem_dc, 0, 0, std::ptr::null_mut());
-            LineTo(mem_dc, 0, h);
-            SelectObject(mem_dc, old_p);
-            DeleteObject(pen);
+            crate::win32::fluent_draw::draw_line_color(mem_dc, 0, 0, 0, h, palette.border);
         }
 
-        BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        bb.present();
     }
 }
 

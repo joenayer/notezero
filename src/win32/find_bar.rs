@@ -3,21 +3,20 @@
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, HDC, HFONT, TRANSPARENT,
+    InvalidateRect, SelectObject, SetBkMode, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    HDC, HFONT, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{BST_CHECKED, EM_SETSEL};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, MoveWindow,
-    SendMessageW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX,
-    BS_PUSHBUTTON, ES_AUTOHSCROLL, HMENU, MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_SETFONT, WS_BORDER,
-    WS_CHILD, WS_TABSTOP,
+    DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, MoveWindow, SendMessageW, ShowWindow,
+    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON, ES_AUTOHSCROLL,
+    MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
-use crate::win32::fluent_draw::fill_and_stroke_round_rect;
+use crate::win32::fluent_draw::{create_child_control, draw_text_in, fill_and_stroke_round_rect};
 use crate::win32::theme::{apply_control_theme, Palette, UiFonts};
 use crate::win32::{
     from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
@@ -67,34 +66,19 @@ pub struct FindBar {
 
 impl FindBar {
     pub fn create(parent: HWND, hinst: HINSTANCE, ui_font: HFONT, is_dark: bool) -> Self {
-        let edit_cls = to_wide("EDIT");
-        let btn_cls = to_wide("BUTTON");
-        let static_cls = to_wide("STATIC");
-
-        let make = |cls: &[u16], text: &str, style: u32, id: usize| -> HWND {
-            let tw = to_wide(text);
+        let make = |cls: &str, text: &str, style: u32, id: usize| -> HWND {
             let h = unsafe {
-                CreateWindowExW(
-                    0,
-                    cls.as_ptr(),
-                    tw.as_ptr(),
+                create_child_control(
+                    (cls, text),
                     style,
-                    0,
-                    0,
-                    10,
-                    10,
+                    [0, 0, 10, 10],
                     parent,
-                    id as HMENU,
+                    id,
                     hinst,
-                    std::ptr::null(),
+                    ui_font,
                 )
             };
             if !h.is_null() {
-                if !ui_font.is_null() {
-                    unsafe {
-                        SendMessageW(h, WM_SETFONT, ui_font as WPARAM, 1 as LPARAM);
-                    }
-                }
                 apply_control_theme(h, is_dark);
             }
             h
@@ -103,19 +87,19 @@ impl FindBar {
         let s_edit = WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
         let s_btn = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32;
         let s_chk = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32;
-        let find_edit = make(&edit_cls, "", s_edit, IDC_FIND_INPUT);
-        let replace_edit = make(&edit_cls, "", s_edit, IDC_REPLACE_INPUT);
-        let btn_next = make(&btn_cls, "Next", s_btn, IDC_FIND_NEXT);
-        let btn_prev = make(&btn_cls, "Prev", s_btn, IDC_FIND_PREV);
-        let btn_replace = make(&btn_cls, "Replace", s_btn, IDC_REPLACE_NEXT);
-        let btn_replace_all = make(&btn_cls, "All", s_btn, IDC_REPLACE_ALL);
-        let chk_case = make(&btn_cls, "Aa", s_chk, IDC_MATCH_CASE);
-        let chk_whole_word = make(&btn_cls, "Word", s_chk, IDC_WHOLE_WORD);
-        let chk_wrap = make(&btn_cls, "Wrap", s_chk, IDC_WRAP_AROUND);
-        let chk_regex = make(&btn_cls, ".*", s_chk, IDC_FIND_REGEX);
-        let chk_extended = make(&btn_cls, "\\n", s_chk, IDC_FIND_EXTENDED);
-        let btn_close = make(&btn_cls, "×", s_btn, IDC_FIND_CLOSE);
-        let lbl_count = make(&static_cls, "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
+        let find_edit = make("EDIT", "", s_edit, IDC_FIND_INPUT);
+        let replace_edit = make("EDIT", "", s_edit, IDC_REPLACE_INPUT);
+        let btn_next = make("BUTTON", "Next", s_btn, IDC_FIND_NEXT);
+        let btn_prev = make("BUTTON", "Prev", s_btn, IDC_FIND_PREV);
+        let btn_replace = make("BUTTON", "Replace", s_btn, IDC_REPLACE_NEXT);
+        let btn_replace_all = make("BUTTON", "All", s_btn, IDC_REPLACE_ALL);
+        let chk_case = make("BUTTON", "Aa", s_chk, IDC_MATCH_CASE);
+        let chk_whole_word = make("BUTTON", "Word", s_chk, IDC_WHOLE_WORD);
+        let chk_wrap = make("BUTTON", "Wrap", s_chk, IDC_WRAP_AROUND);
+        let chk_regex = make("BUTTON", ".*", s_chk, IDC_FIND_REGEX);
+        let chk_extended = make("BUTTON", "\\n", s_chk, IDC_FIND_EXTENDED);
+        let btn_close = make("BUTTON", "×", s_btn, IDC_FIND_CLOSE);
+        let lbl_count = make("STATIC", "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
 
         let find_cue = to_wide("Find");
         let rep_cue = to_wide("Replace");
@@ -363,16 +347,15 @@ impl FindBar {
             )
         };
         fill_and_stroke_round_rect(hdc, r, fill, stroke, scale_dp(4, dpi));
-        let wide = to_wide(&self.badge_text);
         let mut tr = r;
         unsafe {
             let old_f = SelectObject(hdc, ui_fonts.small_semibold);
             SetBkMode(hdc, TRANSPARENT as i32);
-            SetTextColor(hdc, fg);
-            DrawTextW(
+            draw_text_in(
                 hdc,
-                wide.as_ptr(),
-                (wide.len().saturating_sub(1)) as i32,
+                std::ptr::null_mut(),
+                fg,
+                &self.badge_text,
                 &mut tr,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );

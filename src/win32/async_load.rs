@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostMessageW, SetTimer, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, WM_APP,
 };
@@ -333,12 +333,7 @@ pub(crate) fn paint_load_bar(
     let track_color = blend_colorref(palette.surface_bg, palette.border, frame.opacity * 0.75);
     let fill_color = blend_colorref(palette.surface_bg, base_fg, frame.opacity);
     unsafe {
-        let track_brush = CreateSolidBrush(track_color);
-        FillRect(hdc, &track_r, track_brush);
-        DeleteObject(track_brush);
-
-        let fill_brush = CreateSolidBrush(fill_color);
-        FillRect(hdc, &fill_r, fill_brush);
-        DeleteObject(fill_brush);
+        crate::win32::fluent_draw::fill_solid_rect(hdc, &track_r, track_color);
+        crate::win32::fluent_draw::fill_solid_rect(hdc, &fill_r, fill_color);
     }
 }

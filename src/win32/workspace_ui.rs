@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, FillRect, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PS_SOLID, SRCCOPY,
+    SelectObject, SetBkMode, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
     TRANSPARENT,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -83,19 +81,16 @@ impl WorkspaceUiState {
         self.hits.clear();
 
         unsafe {
-            let mem_dc = CreateCompatibleDC(hdc);
-            let bmp = CreateCompatibleBitmap(hdc, w, h);
-            let old_bmp = SelectObject(mem_dc, bmp);
+            let bb = crate::win32::fluent_draw::BackBuffer::begin(hdc, rect);
+            let mem_dc = bb.dc;
 
-            let bg = CreateSolidBrush(palette.outline_bg);
             let full = RECT {
                 left: 0,
                 top: 0,
                 right: w,
                 bottom: h,
             };
-            FillRect(mem_dc, &full, bg);
-            DeleteObject(bg);
+            crate::win32::fluent_draw::fill_solid_rect(mem_dc, &full, palette.outline_bg);
             SetBkMode(mem_dc, TRANSPARENT as i32);
 
             // Header bar showing workspace folder name & file count.
@@ -115,26 +110,26 @@ impl WorkspaceUiState {
                 right: w - scale_dp(8, dpi),
                 bottom: header_h,
             };
-            let hw = to_wide(&header_text);
             let old_f = SelectObject(mem_dc, fonts.small);
-            SetTextColor(mem_dc, palette.text_muted);
-            DrawTextW(
+            crate::win32::fluent_draw::draw_text_in(
                 mem_dc,
-                hw.as_ptr(),
-                -1,
+                std::ptr::null_mut(),
+                palette.text_muted,
+                &header_text,
                 &mut hr,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
 
             // Hairline divider under header.
-            let pen = CreatePen(PS_SOLID, 1, palette.border);
-            let old_p = SelectObject(mem_dc, pen);
-            MoveToEx(mem_dc, 0, header_h - 1, std::ptr::null_mut());
-            LineTo(mem_dc, w, header_h - 1);
-            MoveToEx(mem_dc, w - 1, 0, std::ptr::null_mut());
-            LineTo(mem_dc, w - 1, h);
-            SelectObject(mem_dc, old_p);
-            DeleteObject(pen);
+            crate::win32::fluent_draw::draw_line_color(
+                mem_dc,
+                0,
+                header_h - 1,
+                w,
+                header_h - 1,
+                palette.border,
+            );
+            crate::win32::fluent_draw::draw_line_color(mem_dc, w - 1, 0, w - 1, h, palette.border);
 
             let row_h = scale_dp(26, dpi);
             let body_top = header_h + scale_dp(4, dpi);
@@ -166,25 +161,21 @@ impl WorkspaceUiState {
                         "  "
                     };
                     let label = format!("{glyph}{}", row.name);
-                    let lw = to_wide(&label);
                     let mut tr = RECT {
                         left: indent,
                         top: row_rect.top,
                         right: row_rect.right - scale_dp(4, dpi),
                         bottom: row_rect.bottom,
                     };
-                    SetTextColor(
+                    crate::win32::fluent_draw::draw_text_in(
                         mem_dc,
+                        std::ptr::null_mut(),
                         if row.is_dir {
                             palette.accent
                         } else {
                             palette.text_primary
                         },
-                    );
-                    DrawTextW(
-                        mem_dc,
-                        lw.as_ptr(),
-                        -1,
+                        &label,
                         &mut tr,
                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
@@ -202,10 +193,7 @@ impl WorkspaceUiState {
             }
 
             SelectObject(mem_dc, old_f);
-            BitBlt(hdc, rect.left, rect.top, w, h, mem_dc, 0, 0, SRCCOPY);
-            SelectObject(mem_dc, old_bmp);
-            DeleteObject(bmp);
-            DeleteDC(mem_dc);
+            bb.present();
         }
     }
 }
