@@ -5,6 +5,7 @@
 //! agent can confine NoteZero with zero config changes.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 fn err_io(prefix: &str, target: &str, e: &std::io::Error) -> String {
@@ -182,4 +183,119 @@ pub fn ensure_writable_target(path: &Path) -> std::io::Result<Option<fs::Permiss
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+fn reject_non_regular_target(path: &Path) -> std::io::Result<Option<fs::Permissions>> {
+    if path.as_os_str().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target path is empty",
+        ));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to overwrite symbolic link",
+        )),
+        Ok(meta) if meta.is_dir() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is a directory",
+        )),
+        Ok(meta) if !meta.file_type().is_file() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is not a regular file",
+        )),
+        Ok(meta) => Ok(Some(meta.permissions())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn probe_regular_writable(path: &Path) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o100000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    let f = opts.open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is not a regular file",
+        ));
+    }
+    Ok(())
+}
+
+/// Atomically writes export bytes to `path` via an exclusive sibling temp file + `sync_all` +
+/// `rename`, refusing live or dangling symbolic links, directories, non-regular and read-only
+/// targets.
+pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let existing_perms = reject_non_regular_target(path)?;
+    if let Some(ref perms) = existing_perms {
+        if perms.readonly() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "export target is read-only",
+            ));
+        }
+        probe_regular_writable(path)?;
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0u64, |d| d.as_nanos() as u64);
+    for attempt in 0u32..32 {
+        let tmp = parent.join(format!(".notezero.tmp.{pid}.{nanos}.{attempt}"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                if let Some(perms) = existing_perms {
+                    if let Err(e) = f.set_permissions(perms) {
+                        drop(f);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(e);
+                    }
+                }
+                drop(f);
+                if let Err(e) = reject_non_regular_target(path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                if let Err(e) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to allocate unique export temp file",
+    ))
 }
