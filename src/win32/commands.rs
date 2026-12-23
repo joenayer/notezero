@@ -33,8 +33,7 @@ use crate::win32::compare_ui::{
     exit_compare_or_clone, jump_diff_hunk, start_clone_other_view, start_compare_tabs,
 };
 use crate::win32::dialogs::{
-    atomic_write_file, choose_font_dialog, format_local_timestamp, open_file_dialog,
-    save_file_dialog, show_info,
+    choose_font_dialog, format_local_timestamp, open_file_dialog, save_file_dialog, show_info,
 };
 use crate::win32::find_in_files_dialog::show_find_in_files_dialog;
 use crate::win32::focus_ui::{
@@ -60,6 +59,7 @@ use crate::win32::text_actions::{
     toggle_read_only, TextAction,
 };
 use crate::win32::*;
+use notezero::core::mcp_jail::atomic_write_export_file;
 
 impl TabState {
     pub(crate) fn reparse(&mut self, parse_now: bool) {
@@ -272,8 +272,8 @@ impl AppState {
                     } else {
                         export_html_with_palette(doc, &title, &semantic).into_bytes()
                     };
-                    if let Err(err) = atomic_write_file(&out_path, &bytes) {
-                        show_info(self.hwnd, "Export Failed", &err);
+                    if let Err(err) = atomic_write_export_file(out_path.as_ref(), &bytes) {
+                        show_info(self.hwnd, "Export Failed", &err.to_string());
                     }
                 }
             }

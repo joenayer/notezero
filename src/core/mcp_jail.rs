@@ -5,6 +5,7 @@
 //! agent can confine NoteZero with zero config changes.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 fn err_io(prefix: &str, target: &str, e: &std::io::Error) -> String {
@@ -182,4 +183,70 @@ pub fn ensure_writable_target(path: &Path) -> std::io::Result<Option<fs::Permiss
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+fn reject_symlink_or_dir(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to overwrite symbolic link",
+        )),
+        Ok(meta) if meta.is_dir() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is a directory",
+        )),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Atomically writes export bytes to `path` via an exclusive sibling temp file + `sync_all` +
+/// `rename`, refusing live or dangling symbolic link targets and directories.
+pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    reject_symlink_or_dir(path)?;
+    let existing_perms = ensure_writable_target(path)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0u64, |d| d.as_nanos() as u64);
+    for attempt in 0u32..32 {
+        let tmp = parent.join(format!(".notezero.tmp.{pid}.{nanos}.{attempt}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                drop(f);
+                if let Some(perms) = existing_perms {
+                    let _ = fs::set_permissions(&tmp, perms);
+                }
+                if let Err(e) = reject_symlink_or_dir(path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                if let Err(e) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to allocate unique export temp file",
+    ))
 }

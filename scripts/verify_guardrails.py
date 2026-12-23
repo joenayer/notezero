@@ -761,6 +761,7 @@ def main() -> int:
     check_v084_linux_pdf_html_export_guard(errors)
     check_v084_pdf_symbol_font_guard(errors)
     check_v084_code_folding_guard(errors)
+    check_v084_cli_atomic_export_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -770,7 +771,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (69/69): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (70/70): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1863,7 +1864,7 @@ def check_v084_linux_pdf_html_export_guard(errors: list[str]) -> None:
     required_tokens = [
         ("src/linux/export_ui.rs", "export_pdf_with_base("),
         ("src/linux/export_ui.rs", "export_html_with_palette("),
-        ("src/linux/export_ui.rs", "atomic_write_file("),
+        ("src/linux/export_ui.rs", "atomic_write_export_file("),
         ("src/linux/export_ui.rs", "gtk_file_chooser_set_do_overwrite_confirmation"),
         ("src/linux/export_ui.rs", "build_export_pdf_button("),
         ("src/linux/export_ui.rs", "export_document_to_path_writes_atomically_and_rejects_symlinks"),
@@ -1934,6 +1935,26 @@ def check_v084_code_folding_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 69: {rel} must contain {token!r}")
+
+
+def check_v084_cli_atomic_export_guard(errors: list[str]) -> None:
+    """Rule 70: Lock shared symlink-refusing atomic export across CLI, Linux & Win32 (#119)."""
+    required_tokens = [
+        ("src/core/mcp_jail.rs", "pub fn atomic_write_export_file("),
+        ("src/core/mcp_jail.rs", "file_type().is_symlink()"),
+        ("src/main.rs", "atomic_write_export_file("),
+        ("src/linux/export_ui.rs", "atomic_write_export_file("),
+        ("src/win32/commands.rs", "atomic_write_export_file("),
+        ("tests/cli_export_safety_tests.rs", "cli_export_pdf_and_html_refuse_live_and_dangling_symlinks"),
+        ("tests/cli_export_safety_tests.rs", "cli_export_pdf_and_html_write_regular_files_atomically_and_reject_directory"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 70: {rel} must contain {token!r}")
+    main_src = (ROOT / "src/main.rs").read_text(encoding="utf-8")
+    if "std::fs::write(" in main_src:
+        errors.append("Rule 70: src/main.rs must not call raw std::fs::write() for CLI exports")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ use crate::linux::gtk_ffi::{
     cstr, GPointer, GtkLib, GtkWidget, GTK_FILE_CHOOSER_ACTION_SAVE, GTK_RESPONSE_ACCEPT,
     GTK_RESPONSE_CANCEL,
 };
-use crate::linux::{reader_interactive, session_io, LinuxApp};
+use crate::linux::{reader_interactive, LinuxApp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExportKind {
@@ -135,11 +135,9 @@ pub(crate) fn export_document_to_path(
     kind: ExportKind,
     out_path: &Path,
 ) -> Result<usize, String> {
-    if std::fs::symlink_metadata(out_path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("refusing to overwrite symbolic link".to_owned());
-    }
     let bytes = build_export_bytes(text, doc_path, title, theme, kind);
-    session_io::atomic_write_file(out_path, &bytes).map_err(|e| e.to_string())?;
+    notezero::core::mcp_jail::atomic_write_export_file(out_path, &bytes)
+        .map_err(|e| e.to_string())?;
     Ok(bytes.len())
 }
 

@@ -167,7 +167,9 @@ fn run_export_html(
     };
     let palette = export_palette_for_theme(theme);
     let html = export_html_with_palette(&doc, export_title_for_path(in_path), &palette);
-    if let Err(err) = std::fs::write(out_path, html) {
+    if let Err(err) =
+        notezero::core::mcp_jail::atomic_write_export_file(Path::new(out_path), html.as_bytes())
+    {
         eprintln!("Failed to write {out_path}: {err}");
         return ExitCode::FAILURE;
     }
@@ -179,7 +181,8 @@ fn run_export_pdf(in_path: &str, out_path: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let pdf = export_pdf_with_base(&doc, export_title_for_path(in_path), Some(in_path));
-    if let Err(err) = std::fs::write(out_path, pdf) {
+    if let Err(err) = notezero::core::mcp_jail::atomic_write_export_file(Path::new(out_path), &pdf)
+    {
         eprintln!("Failed to write {out_path}: {err}");
         return ExitCode::FAILURE;
     }
