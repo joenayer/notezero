@@ -7,10 +7,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT,
 };
 
-use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, LineEnding};
+use notezero::core::encoding::{convert_line_ending, Encoding, LineEnding};
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, export_html_with_palette, export_pdf_with_base,
-    extract_outline, Document,
+    clean_llm_paste, export_html_with_palette, export_pdf_with_base, Document,
 };
 use notezero::core::search::{find_next_mode, find_prev_mode};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
@@ -60,40 +59,14 @@ use crate::win32::*;
 use notezero::core::mcp_jail::atomic_write_export_file;
 
 impl TabState {
-    pub(crate) fn reparse(&mut self, parse_now: bool) {
-        self.format = detect_format(self.path.as_deref(), &self.text);
-        self.stats = compute_stats(&self.text);
-        self.doc_gen = self.doc_gen.wrapping_add(1);
-        self.reader.invalidate_layout();
-        if parse_now {
-            let mask = !self.reader.unmask_secrets;
-            let p = &mut self.reader.ast_cache;
-            let parsed =
-                parse_reader_document_cached_opts(p, &self.text, self.path.as_deref(), mask);
-            self.outline = extract_outline(&parsed);
-            self.doc = Some(parsed);
-        } else {
-            self.doc = None;
-            self.outline.clear();
-        }
-    }
-
-    pub(crate) fn ensure_doc(&mut self) -> &Document {
-        if self.doc.is_none() {
-            let mask = !self.reader.unmask_secrets;
-            let p = &mut self.reader.ast_cache;
-            let parsed =
-                parse_reader_document_cached_opts(p, &self.text, self.path.as_deref(), mask);
-            self.format = parsed.format;
-            self.outline = extract_outline(&parsed);
-            self.doc_gen = self.doc_gen.wrapping_add(1);
-            self.reader.invalidate_layout();
-            return self.doc.insert(parsed);
-        }
-        self.doc.get_or_insert_with(|| Document {
-            format: self.format,
-            blocks: Vec::new(),
-        })
+    pub(crate) fn parse_doc(&mut self) -> Document {
+        let m = !self.reader.unmask_secrets;
+        parse_reader_document_cached_opts(
+            &mut self.reader.ast_cache,
+            &self.text,
+            self.path.as_deref(),
+            m,
+        )
     }
 }
 
@@ -469,7 +442,8 @@ impl AppState {
             | IDM_MC_PASTE_COLUMN
             | IDM_MC_CLEAR
             | IDM_MC_COL_RIGHT
-            | IDM_MC_COL_LEFT => handle_multicursor_cmd(self, cmd_id),
+            | IDM_MC_COL_LEFT
+            | IDM_MC_SELECT_ALL_OCCURRENCES => handle_multicursor_cmd(self, cmd_id),
             IDM_VIEW_COMPARE_TABS => start_compare_tabs(self),
             IDM_VIEW_CLONE_OTHER_VIEW => start_clone_other_view(self),
             IDM_VIEW_DIFF_NEXT => jump_diff_hunk(self, true),
@@ -557,6 +531,7 @@ impl AppState {
         tab.text = text;
         tab.dirty = !tab.undo.is_at_saved();
         tab.reparse(parse_now);
+        crate::win32::multicursor_ui::clear_multicursor_silent(self);
         crate::win32::fold_ui::reconcile_active_tab_folds(self);
         self.load_active_tab_into_editor();
         self.invalidate();

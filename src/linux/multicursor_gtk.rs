@@ -4,14 +4,13 @@
 use std::ffi::c_uint;
 
 use notezero::core::code_fold::visible_source_line_map;
-use notezero::core::multi_cursor::{caret_to_byte_offset, Caret};
+use notezero::core::multi_cursor::{caret_to_byte_offset, word_at_caret, Caret, McEditKind};
 
 use crate::linux::actions::byte_to_char;
 use crate::linux::fold_gutter_gtk::{
     queue_gutter_redraw, read_gtk_clipboard, reload_projected_buffer, tab_fold_regions,
 };
 use crate::linux::gtk_ffi::GtkTextIter;
-use crate::linux::reader_interactive;
 use crate::linux::LinuxApp;
 
 const GDK_KEY_BACKSPACE: c_uint = 0xff08;
@@ -25,6 +24,7 @@ const GDK_KEY_RIGHT: c_uint = 0xff53;
 const GDK_KEY_DOWN: c_uint = 0xff54;
 const GDK_KEY_END: c_uint = 0xff57;
 const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
+const GDK_KEY_F3: c_uint = 0xffc0;
 const GDK_KEY_DELETE: c_uint = 0xffff;
 
 unsafe fn current_caret(app: &LinuxApp, idx: usize) -> Caret {
@@ -84,13 +84,23 @@ unsafe fn position_primary_caret(app: &LinuxApp, idx: usize) {
     (app.gtk.gtk_text_buffer_select_range)(buf, &iter, &iter);
 }
 
-unsafe fn apply_mc_text(app: &mut LinuxApp, idx: usize, updated: String) {
+unsafe fn apply_mc_text(
+    app: &mut LinuxApp,
+    idx: usize,
+    updated: String,
+    edit_kind: Option<McEditKind>,
+) {
     if updated != app.tabs[idx].full_text {
         if !app.tabs[idx].fold.collapsed_lines().is_empty() {
             app.tabs[idx].fold.unfold_all();
         }
-        app.tabs[idx].full_text = updated.clone();
-        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &updated);
+        let coalesce = app.tabs[idx].multi_cursor.begin_undo_step(edit_kind);
+        let before = std::mem::replace(&mut app.tabs[idx].full_text, updated.clone());
+        if coalesce {
+            app.tabs[idx].undo.push_coalesced(updated, true);
+        } else {
+            app.tabs[idx].undo.record_transition(&before, updated);
+        }
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
         reload_projected_buffer(app, idx);
     }
@@ -120,6 +130,56 @@ pub(crate) unsafe fn handle_key_press(
         .is_none_or(|ffi| (ffi.gtk_widget_has_focus)(app.tabs[idx].src_view) != 0);
     if !focused {
         return false;
+    }
+
+    // Alt+F3: Select All Occurrences of selection or word under caret
+    if alt && !ctrl && !shift && keyval == GDK_KEY_F3 {
+        let was_folded = !app.tabs[idx].fold.collapsed_lines().is_empty();
+        let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+        let mut s_it = GtkTextIter::zeroed();
+        let mut e_it = GtkTextIter::zeroed();
+        let sel_query = if !was_folded
+            && (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0
+        {
+            let raw = (app.gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 1);
+            if raw.is_null() {
+                None
+            } else {
+                let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+                (app.gtk.g_free)(raw.cast());
+                (!s.is_empty()).then_some(s)
+            }
+        } else {
+            None
+        };
+        ensure_primary(app, idx);
+        let primary = app.tabs[idx]
+            .multi_cursor
+            .carets()
+            .first()
+            .copied()
+            .unwrap_or_default();
+        let query = sel_query
+            .or_else(|| word_at_caret(&app.tabs[idx].full_text, primary).map(str::to_owned));
+        let Some(q) = query else {
+            app.status_notice =
+                Some("Place caret on a word or select text first (Alt+F3)".to_owned());
+            app.refresh_reader_and_status(idx);
+            return true;
+        };
+        let src = app.tabs[idx].full_text.clone();
+        let count = app.tabs[idx].multi_cursor.select_all_occurrences(&src, &q);
+        position_primary_caret(app, idx);
+        app.status_notice = Some(if count > 1 {
+            format!("Multi-cursor: {count} carets at end of '{q}' (Esc to exit)")
+        } else if count == 1 {
+            format!("Only 1 occurrence of '{q}'")
+        } else {
+            format!("No occurrences of '{q}'")
+        });
+        queue_gutter_redraw(app, idx);
+        app.refresh_reader_and_status(idx);
+        return true;
     }
 
     // Alt+Shift+Arrows / C / V / Esc
@@ -200,7 +260,7 @@ pub(crate) unsafe fn handle_key_press(
                         ensure_primary(app, idx);
                         let src = app.tabs[idx].full_text.clone();
                         let updated = app.tabs[idx].multi_cursor.paste_column_block(&src, &clip);
-                        apply_mc_text(app, idx, updated);
+                        apply_mc_text(app, idx, updated, None);
                     }
                     return true;
                 }
@@ -240,7 +300,7 @@ pub(crate) unsafe fn handle_key_press(
                 if !app.tabs[idx].read_only {
                     let src = app.tabs[idx].full_text.clone();
                     let updated = app.tabs[idx].multi_cursor.apply_backspace_or_rect(&src);
-                    apply_mc_text(app, idx, updated);
+                    apply_mc_text(app, idx, updated, Some(McEditKind::Backspace));
                 }
                 return true;
             }
@@ -248,7 +308,7 @@ pub(crate) unsafe fn handle_key_press(
                 if !app.tabs[idx].read_only {
                     let src = app.tabs[idx].full_text.clone();
                     let updated = app.tabs[idx].multi_cursor.apply_delete_or_rect(&src);
-                    apply_mc_text(app, idx, updated);
+                    apply_mc_text(app, idx, updated, Some(McEditKind::Delete));
                 }
                 return true;
             }
@@ -268,7 +328,7 @@ pub(crate) unsafe fn handle_key_press(
                     let updated = app.tabs[idx]
                         .multi_cursor
                         .apply_replace_or_insert(&src, "\t");
-                    apply_mc_text(app, idx, updated);
+                    apply_mc_text(app, idx, updated, Some(McEditKind::Insert));
                 }
                 return true;
             }
@@ -283,7 +343,7 @@ pub(crate) unsafe fn handle_key_press(
                         let s = ch.encode_utf8(&mut buf);
                         let src = app.tabs[idx].full_text.clone();
                         let updated = app.tabs[idx].multi_cursor.apply_replace_or_insert(&src, s);
-                        apply_mc_text(app, idx, updated);
+                        apply_mc_text(app, idx, updated, Some(McEditKind::Insert));
                     }
                     return true;
                 }

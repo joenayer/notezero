@@ -3,8 +3,20 @@
 //! Pure-Rust, zero-dependency, UTF-8-safe multi-caret editing and rectangular column
 //! selection copy/paste with zero panics and zero `unsafe`.
 
+pub use crate::core::multi_cursor_ops::{
+    byte_offset_to_caret, caret_to_byte_offset, word_at_caret, MAX_MULTI_CARETS,
+};
+
 /// Upper bound on lines in a single rectangular column selection to prevent OOM caret allocation.
 pub const MAX_COLUMN_RECT_LINES: usize = 100_000;
+
+/// Coalescing category for grouped single-step multi-caret undo/redo bursts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McEditKind {
+    Insert,
+    Backspace,
+    Delete,
+}
 
 /// 0-based `(line, col)` caret position where `col` is a Unicode scalar (`char`) index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -29,6 +41,7 @@ pub struct MultiCursorState {
     column_rect: Option<ColumnRect>,
     column_anchor_col: Option<usize>,
     column_active_col: Option<usize>,
+    undo_edit_kind: Option<McEditKind>,
 }
 
 impl MultiCursorState {
@@ -38,7 +51,22 @@ impl MultiCursorState {
             column_rect: None,
             column_anchor_col: None,
             column_active_col: None,
+            undo_edit_kind: None,
         }
+    }
+
+    /// Starts or continues a grouped multi-caret undo burst. Returns `true` when `kind` matches
+    /// the immediately preceding multi-caret edit so `UndoStack::push_coalesced` can fold it into
+    /// a single undo step; passing `None` breaks the group.
+    pub fn begin_undo_step(&mut self, kind: Option<McEditKind>) -> bool {
+        let coalesce = kind.is_some() && self.undo_edit_kind == kind;
+        self.undo_edit_kind = kind;
+        coalesce
+    }
+
+    /// Breaks any active grouped multi-caret undo burst.
+    pub fn reset_undo_group(&mut self) {
+        self.undo_edit_kind = None;
     }
 
     pub fn carets(&self) -> &[Caret] {
@@ -67,6 +95,7 @@ impl MultiCursorState {
         self.carets.clear();
         self.carets.push(c);
         self.clear_rect();
+        self.reset_undo_group();
     }
 
     /// Collapses back to the first caret (or `(0, 0)` if empty).
@@ -75,6 +104,7 @@ impl MultiCursorState {
         self.carets.clear();
         self.carets.push(first);
         self.clear_rect();
+        self.reset_undo_group();
     }
 
     /// Compact status-bar indicator when multi-cursor or column selection is active.
@@ -114,6 +144,7 @@ impl MultiCursorState {
         self.set_column_rect(top, left, bottom, right);
         self.column_anchor_col = Some(anchor);
         self.column_active_col = Some(next);
+        self.reset_undo_group();
         for c in &mut self.carets {
             c.col = next;
         }
@@ -133,6 +164,22 @@ impl MultiCursorState {
         crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         self.carets.dedup();
         self.clear_rect();
+        self.reset_undo_group();
+    }
+
+    /// Places carets at the end of every non-overlapping occurrence of `query` in `text`
+    /// (`Alt+F3` / Select All Occurrences), capped at `MAX_MULTI_CARETS`. Returns the number of
+    /// occurrences matched (`0` leaves existing carets unchanged).
+    pub fn select_all_occurrences(&mut self, text: &str, query: &str) -> usize {
+        let found = crate::core::multi_cursor_ops::find_all_occurrence_carets(text, query);
+        if found.is_empty() {
+            return 0;
+        }
+        let count = found.len();
+        self.carets = found;
+        self.clear_rect();
+        self.reset_undo_group();
+        count
     }
 
     /// Finds the next occurrence of `query` after the last caret (wrapping once) and adds a caret
@@ -156,6 +203,7 @@ impl MultiCursorState {
                     self.carets.push(candidate);
                     crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
                     self.clear_rect();
+                    self.reset_undo_group();
                     return true;
                 }
                 search_pos = end_byte;
@@ -176,7 +224,8 @@ impl MultiCursorState {
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
             self.carets.dedup();
         }
-        self.column_rect = None;
+        self.clear_rect();
+        self.reset_undo_group();
     }
 
     /// Adds a caret one line below the lowest caret at the same visual column (`Alt+Shift+Down`).
@@ -198,7 +247,8 @@ impl MultiCursorState {
             self.carets.push(next);
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
-        self.column_rect = None;
+        self.clear_rect();
+        self.reset_undo_group();
         true
     }
 
@@ -220,7 +270,8 @@ impl MultiCursorState {
             self.carets.push(prev);
             crate::core::compact_sort_by(&mut self.carets, |a, b| a.cmp(b));
         }
-        self.column_rect = None;
+        self.clear_rect();
+        self.reset_undo_group();
         true
     }
 
@@ -239,6 +290,7 @@ impl MultiCursorState {
             left_col,
             right_col,
         });
+        self.reset_undo_group();
         self.carets.clear();
         for line in top_line..=bottom_line {
             self.carets.push(Caret {
@@ -275,6 +327,13 @@ impl MultiCursorState {
                     line: c.line,
                     col: col.saturating_add(insert_chars),
                 };
+                for later in &mut updated[(idx + 1)..] {
+                    if later.line == c.line {
+                        later.col = later.col.saturating_add(insert_chars);
+                    } else {
+                        break;
+                    }
+                }
             }
         }
         self.carets = updated;
@@ -306,9 +365,17 @@ impl MultiCursorState {
                         line: c.line,
                         col: col - 1,
                     };
+                    for later in &mut updated[(idx + 1)..] {
+                        if later.line == c.line {
+                            later.col = later.col.saturating_sub(1);
+                        } else {
+                            break;
+                        }
+                    }
                 }
             }
         }
+        updated.dedup();
         self.carets = updated;
         lines.join("\n")
     }
@@ -333,9 +400,17 @@ impl MultiCursorState {
                     let sb = char_to_byte(line_str, c.col);
                     let eb = char_to_byte(line_str, c.col + 1);
                     line_str.replace_range(sb..eb, "");
+                    for later in &mut self.carets[(idx + 1)..] {
+                        if later.line == c.line {
+                            later.col = later.col.saturating_sub(1);
+                        } else {
+                            break;
+                        }
+                    }
                 }
             }
         }
+        self.carets.dedup();
         lines.join("\n")
     }
 
@@ -447,6 +522,7 @@ impl MultiCursorState {
             return text.to_owned();
         }
         let single_row = paste_rows.len() == 1;
+        self.undo_edit_kind = None;
 
         if let Some(rect) = self.column_rect {
             for (row_offset, line_idx) in (rect.top_line..=rect.bottom_line).enumerate() {
@@ -488,14 +564,14 @@ impl MultiCursorState {
     }
 }
 
-fn split_lines_keep_empty(text: &str) -> Vec<&str> {
+pub(crate) fn split_lines_keep_empty(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return vec![""];
     }
     text.split('\n').map(|l| l.trim_end_matches('\r')).collect()
 }
 
-fn char_to_byte(s: &str, char_idx: usize) -> usize {
+pub(crate) fn char_to_byte(s: &str, char_idx: usize) -> usize {
     s.char_indices()
         .nth(char_idx)
         .map(|(b, _)| b)
@@ -508,34 +584,7 @@ fn char_slice(s: &str, start_col: usize, end_col: usize) -> &str {
     &s[sb..eb]
 }
 
-/// Converts a 0-based `(line, char_col)` caret into a UTF-8 byte offset in `text`.
-pub fn caret_to_byte_offset(text: &str, caret: Caret) -> usize {
-    let mut byte_off = 0usize;
-    for (idx, seg) in text.split('\n').enumerate() {
-        let clean = seg.trim_end_matches('\r');
-        if idx == caret.line {
-            return byte_off + char_to_byte(clean, caret.col);
-        }
-        byte_off = byte_off.saturating_add(seg.len()).saturating_add(1);
-    }
-    text.len()
-}
-
-/// Converts a UTF-8 byte offset in `text` into a 0-based `(line, char_col)` caret.
-pub fn byte_offset_to_caret(text: &str, byte_idx: usize) -> Caret {
-    let mut clamped = byte_idx.min(text.len());
-    while clamped > 0 && !text.is_char_boundary(clamped) {
-        clamped -= 1;
-    }
-    let prefix = &text[..clamped];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count();
-    let line_start = prefix.rfind('\n').map_or(0, |p| p + 1);
-    let col = prefix[line_start..].trim_end_matches('\r').chars().count();
-    Caret { line, col }
-}
-
-/// Bounded column-edit entrypoint used by MCP `notezero_column_edit` to prevent unbounded
-/// caret allocation or output expansion (#90).
+/// Bounded column-edit entrypoint used by MCP `notezero_column_edit` (#90).
 pub fn run_column_edit_checked(
     text: &str,
     op: &str,
@@ -543,57 +592,5 @@ pub fn run_column_edit_checked(
     value: &str,
     max_output_bytes: usize,
 ) -> Result<String, String> {
-    let top = rect.top_line.min(rect.bottom_line);
-    let bottom = rect.top_line.max(rect.bottom_line);
-    let span = bottom.saturating_sub(top).saturating_add(1);
-    if span > MAX_COLUMN_RECT_LINES {
-        return Err(format!(
-            "Column selection span ({span} lines) exceeds the {MAX_COLUMN_RECT_LINES}-line safety limit."
-        ));
-    }
-    let line_count = split_lines_keep_empty(text).len();
-    let affected = if top >= line_count {
-        0
-    } else {
-        bottom.min(line_count - 1) - top + 1
-    };
-    if matches!(op, "insert" | "paste_block") {
-        let single_row = !value.contains('\n');
-        let added = if op == "insert" || single_row {
-            affected.checked_mul(value.len())
-        } else {
-            Some(value.len())
-        };
-        let est = added.and_then(|add| text.len().checked_add(add));
-        if est.is_none_or(|n| n > max_output_bytes) {
-            return Err(format!(
-                "Column edit output would exceed the {max_output_bytes}-byte safety limit."
-            ));
-        }
-    }
-    let mut mc = MultiCursorState::default();
-    mc.set_column_rect(
-        rect.top_line,
-        rect.left_col,
-        rect.bottom_line,
-        rect.right_col,
-    );
-    let out = match op {
-        "insert" => mc.apply_insert(text, value),
-        "backspace" => mc.apply_backspace(text),
-        "copy_block" => mc.copy_column_block(text),
-        "paste_block" => mc.paste_column_block(text, value),
-        other => {
-            return Err(format!(
-                "Unsupported column op '{other}'. Use insert, backspace, copy_block, or paste_block."
-            ));
-        }
-    };
-    if out.len() > max_output_bytes {
-        return Err(format!(
-            "Column edit output ({} bytes) exceeds the {max_output_bytes}-byte safety limit.",
-            out.len()
-        ));
-    }
-    Ok(out)
+    crate::core::multi_cursor_ops::run_column_edit_checked(text, op, rect, value, max_output_bytes)
 }

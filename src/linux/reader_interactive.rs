@@ -55,6 +55,7 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
         return;
     };
     app.tabs[idx].fold.unfold_all();
+    app.tabs[idx].multi_cursor.clear();
     app.tabs[idx].full_text = prev;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
@@ -78,6 +79,7 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
         return;
     };
     app.tabs[idx].fold.unfold_all();
+    app.tabs[idx].multi_cursor.clear();
     app.tabs[idx].full_text = next;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.status_notice = None;
