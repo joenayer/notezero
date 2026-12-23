@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::focus_mode::{active_paragraph_range, typewriter_scroll_delta};
 use notezero::core::settings::ReaderMode;
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::to_wide;
 
 const FOCUS_BAND_ALPHA: u8 = 148;
@@ -149,11 +149,15 @@ pub(crate) fn refresh_band_brushes(app: &AppState) {
 
 pub(crate) fn toggle_focus_mode(app: &mut AppState) {
     app.focus.focus_enabled = !app.focus.focus_enabled;
-    app.status_notice = Some(StatusNotice::info(if app.focus.focus_enabled {
-        "Focus Mode ON (F8)"
-    } else {
-        "Focus Mode OFF"
-    }));
+    app.set_notice(
+        if app.focus.focus_enabled {
+            "Focus Mode ON (F8)"
+        } else {
+            "Focus Mode OFF"
+        }
+        .into(),
+        false,
+    );
     app.refresh_menus();
     update_focus_overlays(app);
     app.invalidate();
@@ -161,11 +165,15 @@ pub(crate) fn toggle_focus_mode(app: &mut AppState) {
 
 pub(crate) fn toggle_typewriter_mode(app: &mut AppState) {
     app.focus.typewriter_enabled = !app.focus.typewriter_enabled;
-    app.status_notice = Some(StatusNotice::info(if app.focus.typewriter_enabled {
-        "Typewriter Mode ON (F9)"
-    } else {
-        "Typewriter Mode OFF"
-    }));
+    app.set_notice(
+        if app.focus.typewriter_enabled {
+            "Typewriter Mode ON (F9)"
+        } else {
+            "Typewriter Mode OFF"
+        }
+        .into(),
+        false,
+    );
     app.refresh_menus();
     if app.focus.typewriter_enabled {
         center_editor_typewriter(app);

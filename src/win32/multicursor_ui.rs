@@ -51,11 +51,9 @@ pub(crate) fn copy_column_block_ui(app: &mut AppState) {
     let block = app.parity.multi_cursor.copy_column_block(&app.tab().text);
     let rows = app.parity.multi_cursor.caret_count();
     if copy_text_to_clipboard(app.hwnd, &block) {
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Copied column block ({rows} row(s))"
-        )));
+        app.set_notice(format!("Copied column block ({rows} row(s))"), false);
     } else {
-        app.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+        app.set_notice_str("Clipboard busy — try again", true);
     }
     app.invalidate();
 }
@@ -63,13 +61,11 @@ pub(crate) fn copy_column_block_ui(app: &mut AppState) {
 /// Pastes clipboard text as a rectangular column block across all active carets/rows.
 pub(crate) fn paste_column_block_ui(app: &mut AppState) {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Document is read-only"));
-        app.invalidate();
+        app.notify_str("Document is read-only", true);
         return;
     }
     let Some(clip) = read_text_from_clipboard(app.hwnd) else {
-        app.status_notice = Some(StatusNotice::warn("Clipboard is empty"));
-        app.invalidate();
+        app.notify_str("Clipboard is empty", true);
         return;
     };
     app.sync_from_editor();
@@ -97,15 +93,11 @@ pub(crate) fn paste_column_block_ui(app: &mut AppState) {
         app.load_active_tab_into_editor();
         mark_content_edited(app);
     }
-    app.status_notice = Some(StatusNotice::info(format!(
-        "Column-pasted across {count} caret(s)"
-    )));
-    app.invalidate();
+    app.notify_owned(format!("Column-pasted across {count} caret(s)"), false);
 }
 
 /// Clears multi-cursor selection back to a single caret.
 pub(crate) fn clear_multicursor_ui(app: &mut AppState) {
     app.parity.multi_cursor.clear();
-    app.status_notice = Some(StatusNotice::info("Multi-cursor cleared"));
-    app.invalidate();
+    app.notify_str("Multi-cursor cleared", false);
 }

@@ -13,7 +13,7 @@ use notezero::core::bookmarks::{
 };
 use notezero::core::design_tokens::scale_dp;
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::fluent_draw::{draw_line_color, draw_text_in, fill_circle, fill_solid_rect};
 use crate::win32::parity_features::mark_content_edited;
@@ -56,11 +56,14 @@ pub(crate) fn toggle_bookmark_current_line(app: &mut AppState) {
     let added = app.tab_mut().bookmarks.toggle(line0);
     let is_empty = app.tab().bookmarks.is_empty();
     let total = app.tab().bookmarks.len();
-    app.status_notice = Some(StatusNotice::info(if added {
-        format!("Bookmarked line {} ({total} total)", line0 + 1)
-    } else {
-        format!("Removed bookmark on line {} ({total} left)", line0 + 1)
-    }));
+    app.set_notice(
+        if added {
+            format!("Bookmarked line {} ({total} total)", line0 + 1)
+        } else {
+            format!("Removed bookmark on line {} ({total} left)", line0 + 1)
+        },
+        false,
+    );
     if was_empty != is_empty {
         app.layout_children();
     }
@@ -78,9 +81,9 @@ pub(crate) fn jump_bookmark(app: &mut AppState, forward: bool) {
     };
     if let Some(line0) = target {
         app.jump_to_source_line(line0 + 1);
-        app.status_notice = Some(StatusNotice::info(format!("Bookmark: line {}", line0 + 1)));
+        app.set_notice(format!("Bookmark: line {}", line0 + 1), false);
     } else {
-        app.status_notice = Some(StatusNotice::warn("No bookmarks in this tab"));
+        app.set_notice_str("No bookmarks in this tab", true);
     }
     app.invalidate();
 }
@@ -91,8 +94,7 @@ pub(crate) fn clear_bookmarks(app: &mut AppState) {
     if count > 0 {
         app.layout_children();
     }
-    app.status_notice = Some(StatusNotice::info(format!("Cleared {count} bookmarks")));
-    app.invalidate();
+    app.notify_owned(format!("Cleared {count} bookmarks"), false);
 }
 
 pub(crate) fn invert_bookmarks(app: &mut AppState) {
@@ -104,39 +106,37 @@ pub(crate) fn invert_bookmarks(app: &mut AppState) {
     if was_empty != (now == 0) {
         app.layout_children();
     }
-    app.status_notice = Some(StatusNotice::info(format!(
-        "Inverted bookmarks ({now} lines bookmarked)"
-    )));
-    app.invalidate();
+    app.notify_owned(
+        format!("Inverted bookmarks ({now} lines bookmarked)"),
+        false,
+    );
 }
 
 pub(crate) fn copy_bookmarks(app: &mut AppState) {
     app.sync_from_editor();
     let text = copy_bookmarked_lines(&app.tab().text, &app.tab().bookmarks);
     if text.is_empty() {
-        app.status_notice = Some(StatusNotice::warn("No bookmarked lines to copy"));
+        app.set_notice_str("No bookmarked lines to copy", true);
     } else if copy_text_to_clipboard(app.hwnd, &text) {
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Copied {} bookmarked lines",
-            app.tab().bookmarks.len()
-        )));
+        app.set_notice(
+            format!("Copied {} bookmarked lines", app.tab().bookmarks.len()),
+            false,
+        );
     } else {
-        app.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+        app.set_notice_str("Clipboard busy — try again", true);
     }
     app.invalidate();
 }
 
 pub(crate) fn cut_bookmarks(app: &mut AppState) {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Document is read-only"));
-        app.invalidate();
+        app.notify_str("Document is read-only", true);
         return;
     }
     app.sync_from_editor();
     let count = app.tab().bookmarks.len();
     if count == 0 {
-        app.status_notice = Some(StatusNotice::warn("No bookmarked lines to cut"));
-        app.invalidate();
+        app.notify_str("No bookmarked lines to cut", true);
         return;
     }
     let old_text = app.tab().text.clone();
@@ -148,8 +148,7 @@ pub(crate) fn cut_bookmarks(app: &mut AppState) {
 
 pub(crate) fn delete_bookmarks(app: &mut AppState, unbookmarked: bool) {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Document is read-only"));
-        app.invalidate();
+        app.notify_str("Document is read-only", true);
         return;
     }
     app.sync_from_editor();
@@ -184,7 +183,7 @@ fn apply_bookmark_buffer_edit(
     app.load_active_tab_into_editor();
     mark_content_edited(app);
     app.layout_children();
-    app.status_notice = Some(StatusNotice::info(notice));
+    app.set_notice(notice, false);
     app.invalidate();
 }
 
@@ -308,6 +307,7 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         SetBkMode(hdc, TRANSPARENT as i32);
         let dot_d = scale_dp(8, app.dpi).max(6);
         let pad_x = scale_dp(4, app.dpi);
+        let fold_regions = crate::win32::fold_ui::active_fold_regions(app);
         let mut last_y: Option<i32> = None;
 
         for _ in 0..(max_rows + 2) {
@@ -341,6 +341,30 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                     let cx = rect.left + pad_x + dot_d / 2;
                     let cy = y + line_h / 2;
                     fill_circle(hdc, cx, cy, dot_d, app.palette.accent);
+                } else if let Some(marker) = crate::win32::fold_ui::fold_marker_for_line(
+                    &fold_regions,
+                    &app.tab().fold,
+                    cur_line0,
+                ) {
+                    let mut mr = RECT {
+                        left: rect.left + pad_x,
+                        top: y,
+                        right: rect.left + pad_x + dot_d + 2,
+                        bottom: y + line_h,
+                    };
+                    let col = if marker == "+" {
+                        app.palette.accent
+                    } else {
+                        app.palette.text_muted
+                    };
+                    draw_text_in(
+                        hdc,
+                        std::ptr::null_mut(),
+                        col,
+                        marker,
+                        &mut mr,
+                        DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
                 }
                 if app.settings.show_line_numbers {
                     let color = if is_bm {

@@ -31,7 +31,7 @@ use notezero::core::settings::ReaderMode;
 use notezero::core::sync_scroll::SyncScrollGuard;
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, TabState};
+use crate::win32::app::{AppState, TabState};
 use crate::win32::dialogs::{atomic_write_file, show_info};
 use crate::win32::large_file::{fast_decode_owned, is_large_file};
 use crate::win32::reader_view::ReaderViewState;
@@ -252,8 +252,7 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
         state.tab().line_ending,
     );
     if let Err(err) = atomic_write_file(&path, &bytes) {
-        state.status_notice = Some(StatusNotice::warn(format!("Auto-save failed: {err}")));
-        state.invalidate();
+        state.notify_owned(format!("Auto-save failed: {err}"), true);
         return;
     }
     let tab = state.tab_mut();
@@ -261,7 +260,7 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
     tab.file_stamp = FileStamp::read_from_path(&path);
     tab.conflict_notified_stamp = None;
     tab.missing_notified = false;
-    state.status_notice = Some(StatusNotice::info("Auto-saved"));
+    state.set_notice_str("Auto-saved", false);
     state.parity.recovery.mark_dirty(now_ms());
     state.session_dirty = true;
     state.update_window_title();
@@ -318,9 +317,9 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
     }
     if state.tab().follow_tail {
         crate::win32::agent_ui::scroll_active_tab_to_bottom(state);
-        state.status_notice = Some(StatusNotice::info("Tailed external changes"));
+        state.set_notice_str("Tailed external changes", false);
     } else {
-        state.status_notice = Some(StatusNotice::info("Reloaded external changes"));
+        state.set_notice_str("Reloaded external changes", false);
     }
     state.invalidate();
 }
@@ -330,8 +329,7 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
 pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
     state.sync_from_editor();
     let Some(path) = state.tab().path.clone() else {
-        state.status_notice = Some(StatusNotice::warn("Save file first to compare with disk"));
-        state.invalidate();
+        state.notify_str("Save file first to compare with disk", true);
         return;
     };
     let Ok(bytes) = std::fs::read(&path) else {
@@ -349,7 +347,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
     let local_text = state.tab().text.clone();
     let summary = compute_unified_diff(&local_text, &disk_text, 3);
     if summary.is_identical {
-        state.status_notice = Some(StatusNotice::info("No differences — buffer matches disk"));
+        state.set_notice_str("No differences — buffer matches disk", false);
         state.parity.modal_open = true;
         show_info(
             state.hwnd,
@@ -386,6 +384,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         follow_tail: false,
         read_only: false,
         bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
+        fold: notezero::core::code_fold::FoldState::default(),
         cursor_byte: 0,
         cursor_line: 1,
         cursor_col: 1,
@@ -397,11 +396,13 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
     state.parity.sync_guard.reset();
     state.load_active_tab_into_editor();
     state.layout_children();
-    state.status_notice = Some(StatusNotice::info(format!(
-        "Diff opened: +{} added · -{} removed",
-        summary.added, summary.removed
-    )));
-    state.invalidate();
+    state.notify_owned(
+        format!(
+            "Diff opened: +{} added · -{} removed",
+            summary.added, summary.removed
+        ),
+        false,
+    );
 }
 
 /// Prompts the user when an open dirty file is modified externally, offering:
@@ -414,9 +415,7 @@ pub(crate) fn prompt_external_conflict(state: &mut AppState, path: &str, new_sta
         tab.missing_notified = false;
     }
     if state.parity.modal_open {
-        state.status_notice = Some(StatusNotice::warn(
-            "File changed on disk — use File → Compare with Disk",
-        ));
+        state.set_notice_str("File changed on disk — use File → Compare with Disk", true);
         state.invalidate();
         return;
     }
@@ -442,9 +441,10 @@ pub(crate) fn prompt_external_conflict(state: &mut AppState, path: &str, new_sta
         IDYES => reload_active_tab_from_disk(state, path, new_stamp),
         IDNO => compare_active_tab_with_disk(state),
         _ => {
-            state.status_notice = Some(StatusNotice::warn(
+            state.set_notice_str(
                 "File changed on disk — unsaved edits kept (File → Compare with Disk)",
-            ));
+                true,
+            );
             state.invalidate();
         }
     }
@@ -532,8 +532,7 @@ pub(crate) fn print_active_tab(state: &mut AppState) {
         }
     }
     let Some((out_path, mut file)) = created else {
-        state.status_notice = Some(StatusNotice::warn("Could not allocate print file"));
-        state.invalidate();
+        state.notify_str("Could not allocate print file", true);
         return;
     };
     if let Err(err) = file
@@ -553,8 +552,7 @@ pub(crate) fn print_active_tab(state: &mut AppState) {
     }
     drop(file);
     let Some(path_str) = out_path.to_str() else {
-        state.status_notice = Some(StatusNotice::warn("Could not resolve print path"));
-        state.invalidate();
+        state.notify_str("Could not resolve print path", true);
         return;
     };
     let verb = to_wide("open");
@@ -569,6 +567,5 @@ pub(crate) fn print_active_tab(state: &mut AppState) {
             SW_SHOW,
         );
     }
-    state.status_notice = Some(StatusNotice::info("Opened Print / Save as PDF"));
-    state.invalidate();
+    state.notify_str("Opened Print / Save as PDF", false);
 }

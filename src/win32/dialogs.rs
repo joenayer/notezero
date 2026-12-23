@@ -227,11 +227,9 @@ pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
             }
         }
     }
-    let (tmp_path, mut file) = created.ok_or_else(|| {
-        format!(
-            "Failed to allocate unique temporary file for {path}: {:?}",
-            last_err
-        )
+    let (tmp_path, mut file) = created.ok_or_else(|| match last_err {
+        Some(e) => format!("Failed to allocate unique temporary file for {path}: {e}"),
+        None => format!("Failed to allocate unique temporary file for {path}"),
     })?;
 
     let write_res = file

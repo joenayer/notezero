@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN,
 };
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::commands_file::copy_text_to_clipboard;
 use crate::win32::to_wide;
 use notezero::core::secret_shield::redact_text;
@@ -54,9 +54,9 @@ pub(crate) fn handle_secret_pill_click(
     match cmd {
         1 => {
             if copy_text_to_clipboard(app.hwnd, raw) {
-                app.status_notice = Some(StatusNotice::info("Copied secret to clipboard"));
+                app.set_notice_str("Copied secret to clipboard", false);
             } else {
-                app.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+                app.set_notice_str("Clipboard busy — try again", true);
             }
             app.invalidate();
         }
@@ -86,9 +86,9 @@ pub(crate) fn copy_redacted_active_tab(app: &mut AppState) {
         } else {
             format!("Copied redacted text ({count} secrets masked)")
         };
-        app.status_notice = Some(StatusNotice::info(msg));
+        app.set_notice(msg, false);
     } else {
-        app.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+        app.set_notice_str("Clipboard busy — try again", true);
     }
     app.invalidate();
 }
@@ -112,11 +112,14 @@ pub(crate) fn toggle_mask_secrets(app: &mut AppState) {
         }
     }
     app.refresh_menus();
-    app.status_notice = Some(StatusNotice::info(if mask {
-        "Secret Shield: ON (detected secrets masked)"
-    } else {
-        "Secret Shield: OFF (showing raw secrets)"
-    }));
+    app.set_notice_str(
+        if mask {
+            "Secret Shield: ON (detected secrets masked)"
+        } else {
+            "Secret Shield: OFF (showing raw secrets)"
+        },
+        false,
+    );
     app.invalidate();
 }
 
@@ -185,8 +188,7 @@ fn jump_to_heading_anchor(app: &mut AppState, heading: &str) -> bool {
 pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
     if let Some(anchor) = url.strip_prefix('#') {
         if !jump_to_heading_anchor(app, anchor) {
-            app.status_notice = Some(StatusNotice::warn(format!("Heading not found: #{anchor}")));
-            app.invalidate();
+            app.notify_owned(format!("Heading not found: #{anchor}"), true);
         }
         return;
     }
@@ -198,10 +200,7 @@ pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
         if note_target.is_empty() {
             if let Some(heading) = heading_opt.filter(|h| !h.is_empty()) {
                 if !jump_to_heading_anchor(app, heading) {
-                    app.status_notice = Some(StatusNotice::warn(format!(
-                        "Heading not found: [[#{heading}]]"
-                    )));
-                    app.invalidate();
+                    app.notify_owned(format!("Heading not found: [[#{heading}]]"), true);
                 }
             }
             return;
@@ -219,8 +218,7 @@ pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
                 }
             }
         } else {
-            app.status_notice = Some(StatusNotice::warn(format!("Note not found: [[{target}]]")));
-            app.invalidate();
+            app.notify_owned(format!("Note not found: [[{target}]]"), true);
         }
     } else if notezero::core::security::is_safe_link(url) {
         let verb = crate::win32::to_wide("open");
@@ -236,9 +234,7 @@ pub(crate) fn handle_reader_link_click(app: &mut AppState, url: &str) {
             );
         }
     } else {
-        app.status_notice = Some(StatusNotice::warn(
-            "Blocked untrusted link (CVE-2026-20841)",
-        ));
+        app.set_notice_str("Blocked untrusted link (CVE-2026-20841)", true);
         app.invalidate();
     }
 }

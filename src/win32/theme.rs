@@ -135,62 +135,53 @@ impl Palette {
 
     /// Returns `(bg, fg)` Fluent status pill colors when a table cell matches a status label.
     pub fn status_pill_colors(&self, text: &str) -> Option<(u32, u32)> {
-        match text.trim().to_ascii_uppercase().as_str() {
-            "DONE" | "PASS" | "PASSED" | "OK" | "ACTIVE" | "SHIPPED" | "READY" | "COMPLETE"
-            | "COMPLETED" | "GREEN" | "ON TRACK" => Some((self.pill_ok_bg, self.pill_ok_fg)),
-            "IN PROGRESS" | "PENDING" | "WARN" | "WARNING" | "WIP" | "REVIEW" | "AT RISK"
-            | "AMBER" | "DEGRADED" => Some((self.pill_warn_bg, self.pill_warn_fg)),
-            "BLOCKED" | "FAIL" | "FAILED" | "ERROR" | "CRITICAL" | "RED" | "DELAYED" => {
-                Some((self.pill_err_bg, self.pill_err_fg))
-            }
-            "INFO" | "DRAFT" | "PLANNED" | "NEW" | "TODO" | "OPEN" | "BLUE" => {
-                Some((self.pill_info_bg, self.pill_info_fg))
-            }
-            _ => None,
+        let t = text.trim();
+        let has = |list: &str| list.split('|').any(|k| k.eq_ignore_ascii_case(t));
+        if has("DONE|PASS|PASSED|OK|ACTIVE|SHIPPED|READY|COMPLETE|COMPLETED|GREEN|ON TRACK") {
+            Some((self.pill_ok_bg, self.pill_ok_fg))
+        } else if has("IN PROGRESS|PENDING|WARN|WARNING|WIP|REVIEW|AT RISK|AMBER|DEGRADED") {
+            Some((self.pill_warn_bg, self.pill_warn_fg))
+        } else if has("BLOCKED|FAIL|FAILED|ERROR|CRITICAL|RED|DELAYED") {
+            Some((self.pill_err_bg, self.pill_err_fg))
+        } else if has("INFO|DRAFT|PLANNED|NEW|TODO|OPEN|BLUE") {
+            Some((self.pill_info_bg, self.pill_info_fg))
+        } else {
+            None
         }
     }
 }
 
-/// Reads Windows 10/11 `AppsUseLightTheme` registry DWORD to determine system dark mode.
-pub fn is_system_dark_mode() -> bool {
-    let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    let value_name = to_wide("AppsUseLightTheme");
-    let mut data: u32 = 1;
-    let mut data_size: u32 = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value_name.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&mut data as *mut u32).cast::<c_void>(),
-            &mut data_size,
-        )
-    };
-    status == 0 && data == 0
-}
-
-/// Reads Windows DWM `AccentColor` DWORD (`0xAABBGGRR`) from `HKCU\Software\Microsoft\Windows\DWM`.
-pub fn read_system_accent() -> Option<Rgb> {
-    let subkey = to_wide("Software\\Microsoft\\Windows\\DWM");
-    let value_name = to_wide("AccentColor");
+#[inline(never)]
+fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
+    let sk = to_wide(subkey);
+    let vn = to_wide(value_name);
     let mut data: u32 = 0;
     let mut data_size: u32 = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value_name.as_ptr(),
+            sk.as_ptr(),
+            vn.as_ptr(),
             RRF_RT_REG_DWORD,
             std::ptr::null_mut(),
             (&mut data as *mut u32).cast::<c_void>(),
             &mut data_size,
         )
     };
-    if status != 0 {
-        return None;
-    }
+    (status == 0).then_some(data)
+}
+
+/// Reads Windows 10/11 `AppsUseLightTheme` registry DWORD to determine system dark mode.
+pub fn is_system_dark_mode() -> bool {
+    read_hkcu_dword(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "AppsUseLightTheme",
+    ) == Some(0)
+}
+
+/// Reads Windows DWM `AccentColor` DWORD (`0xAABBGGRR`) from `HKCU\Software\Microsoft\Windows\DWM`.
+pub fn read_system_accent() -> Option<Rgb> {
+    let data = read_hkcu_dword("Software\\Microsoft\\Windows\\DWM", "AccentColor")?;
     let r = (data & 0xFF) as u8;
     let g = ((data >> 8) & 0xFF) as u8;
     let b = ((data >> 16) & 0xFF) as u8;

@@ -36,24 +36,26 @@ impl std::fmt::Display for Hex {
 /// Exports a parsed `Document` to a self-contained, XSS-safe HTML5 page using
 /// an arbitrary `SemanticPalette` (Light Mica, Dark Mica, Warm Paper, or dynamic accent).
 pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticPalette) -> String {
-    let vars = [
-        ("--bg", palette.canvas_bg),
-        ("--fg", palette.text_primary),
-        ("--mu", palette.text_secondary),
-        ("--cd", palette.pane_bg),
-        ("--co", palette.callout_bg),
-        ("--bd", palette.divider),
-        ("--ac", palette.accent),
-        ("--cb", palette.code_bg),
-        ("--an", palette.alert_note),
-        ("--at", palette.alert_tip),
-        ("--ai", palette.alert_important),
-        ("--aw", palette.alert_warning),
-        ("--ax", palette.alert_caution),
-        ("--ok", palette.pill_ok_fg),
-        ("--er", palette.pill_err_fg),
-        ("--da", palette.diff_add_bg),
-        ("--dd", palette.diff_del_bg),
+    const VAR_KEYS: &str =
+        "--bg --fg --mu --cd --co --bd --ac --cb --an --at --ai --aw --ax --ok --er --da --dd";
+    let var_vals = [
+        palette.canvas_bg,
+        palette.text_primary,
+        palette.text_secondary,
+        palette.pane_bg,
+        palette.callout_bg,
+        palette.divider,
+        palette.accent,
+        palette.code_bg,
+        palette.alert_note,
+        palette.alert_tip,
+        palette.alert_important,
+        palette.alert_warning,
+        palette.alert_caution,
+        palette.pill_ok_fg,
+        palette.pill_err_fg,
+        palette.diff_add_bg,
+        palette.diff_del_bg,
     ];
 
     let mut out = String::with_capacity(4096);
@@ -65,7 +67,7 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
     out.push_str("<title>");
     out.push_str(&escape_html(title));
     out.push_str("</title>\n<style>\n:root{");
-    for (k, c) in vars {
+    for (k, c) in VAR_KEYS.split(' ').zip(var_vals) {
         let _ = write!(out, "{k}:{};", Hex(c));
     }
     out.push_str("}\n");

@@ -264,6 +264,7 @@ impl AppState {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn layout_children(&mut self) {
         let cr = self.client_rect();
         let slots = visible_tab_slots(self.tab_bar_rect(), self.tabs.len(), &self.metrics);
@@ -301,6 +302,7 @@ impl AppState {
         crate::win32::focus_ui::update_focus_overlays(self);
     }
 
+    #[inline(never)]
     pub(crate) fn invalidate(&self) {
         unsafe {
             InvalidateRect(self.hwnd, std::ptr::null(), 0);

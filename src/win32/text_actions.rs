@@ -68,8 +68,7 @@ pub(crate) fn editor_selection_utf8(app: &mut AppState) -> (usize, usize) {
 
 pub(crate) fn reject_if_read_only(app: &mut AppState) -> bool {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Read-only document — Save As to edit."));
-        app.invalidate();
+        app.notify_str("Read-only document — Save As to edit.", true);
         return true;
     }
     false
@@ -258,33 +257,35 @@ pub(crate) fn toggle_read_only(app: &mut AppState) {
             SendMessageW(app.editor, EM_SETREADONLY, usize::from(next), 0);
         }
     }
-    app.status_notice = Some(StatusNotice::info(if next {
-        "Read-Only mode enabled"
-    } else {
-        "Read-Only mode disabled"
-    }));
+    app.set_notice(
+        if next {
+            "Read-Only mode enabled"
+        } else {
+            "Read-Only mode disabled"
+        }
+        .into(),
+        false,
+    );
     app.refresh_menus();
     app.invalidate();
 }
 
 pub(crate) fn copy_tab_path(app: &mut AppState, idx: usize) {
     let Some(path) = app.tabs.get(idx).and_then(|t| t.path.clone()) else {
-        app.status_notice = Some(StatusNotice::warn("Untitled tab has no file path"));
-        app.invalidate();
+        app.notify_str("Untitled tab has no file path", true);
         return;
     };
     if copy_text_to_clipboard(app.hwnd, &path) {
-        app.status_notice = Some(StatusNotice::info("Copied file path"));
+        app.set_notice_str("Copied file path", false);
     } else {
-        app.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+        app.set_notice_str("Clipboard busy — try again", true);
     }
     app.invalidate();
 }
 
 pub(crate) fn open_tab_folder(app: &mut AppState, idx: usize) {
     let Some(path) = app.tabs.get(idx).and_then(|t| t.path.clone()) else {
-        app.status_notice = Some(StatusNotice::warn("Untitled tab has no folder"));
-        app.invalidate();
+        app.notify_str("Untitled tab has no folder", true);
         return;
     };
     let verb = to_wide("open");
@@ -363,8 +364,7 @@ pub(crate) fn open_tab_in_new_window(app: &mut AppState, idx: usize) {
         if is_clean_detachable {
             app.close_tab(idx);
         } else {
-            app.status_notice = Some(StatusNotice::info("Opened tab in a new window"));
-            app.invalidate();
+            app.notify_str("Opened tab in a new window", false);
         }
     }
 }

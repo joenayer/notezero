@@ -205,8 +205,8 @@ pub(crate) fn slice_reader_prefix(text: &str, max_bytes: usize) -> &str {
 /// Formats a byte count cleanly for the large-file Reader preview banner (e.g., `"5.2 MB"`).
 pub(crate) fn format_file_size(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
-        let mib = 1024u128 * 1024u128;
-        let tenths = (bytes as u128 * 10 + mib / 2) / mib;
+        let mib = 1024u64 * 1024u64;
+        let tenths = (bytes as u64).saturating_mul(10).saturating_add(mib / 2) / mib;
         format!("{}.{} MB", tenths / 10, tenths % 10)
     } else {
         format!("{} KB", bytes.div_ceil(1024))

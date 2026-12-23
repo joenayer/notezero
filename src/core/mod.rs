@@ -6,6 +6,7 @@ pub(crate) mod cab_inflate;
 pub mod checkbox;
 pub mod cli;
 pub mod code_assist;
+pub mod code_fold;
 pub mod command_palette;
 pub mod command_spec;
 pub mod design_tokens;
@@ -70,36 +71,38 @@ pub mod undo;
 pub mod wikilinks;
 pub mod workspace;
 
-/// Tiny, zero-allocation, guaranteed $O(n \log n)$ in-place heapsort that avoids
-/// stamping out ~6 KiB of `core::slice::sort` (`driftsort`/`ipnsort`) per monomorphized type.
+/// Tiny, zero-allocation, guaranteed $O(n \log n)$ in-place heapsort backed by a
+/// single non-generic core so sorting distinct types adds zero monomorphized heapsort bloat.
 pub fn compact_sort_by<T, F: FnMut(&T, &T) -> std::cmp::Ordering>(slice: &mut [T], mut cmp: F) {
-    heapsort_dyn(slice, &mut cmp);
+    heapsort_indices(slice.len(), &mut |a, b, do_swap| {
+        if do_swap {
+            slice.swap(a, b);
+            false
+        } else {
+            cmp(&slice[a], &slice[b]) == std::cmp::Ordering::Less
+        }
+    });
 }
 
-fn heapsort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ordering) {
-    let n = slice.len();
+#[inline(never)]
+fn heapsort_indices(n: usize, op: &mut dyn FnMut(usize, usize, bool) -> bool) {
     if n < 2 {
         return;
     }
-    fn sift<T>(
-        s: &mut [T],
-        mut root: usize,
-        end: usize,
-        cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ordering,
-    ) {
+    fn sift(mut root: usize, end: usize, op: &mut dyn FnMut(usize, usize, bool) -> bool) {
         loop {
             let left = root * 2 + 1;
             if left >= end {
                 break;
             }
             let right = left + 1;
-            let child = if right < end && cmp(&s[left], &s[right]) == std::cmp::Ordering::Less {
+            let child = if right < end && op(left, right, false) {
                 right
             } else {
                 left
             };
-            if cmp(&s[root], &s[child]) == std::cmp::Ordering::Less {
-                s.swap(root, child);
+            if op(root, child, false) {
+                op(root, child, true);
                 root = child;
             } else {
                 break;
@@ -107,10 +110,10 @@ fn heapsort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ord
         }
     }
     for start in (0..n / 2).rev() {
-        sift(slice, start, n, cmp);
+        sift(start, n, op);
     }
     for end in (1..n).rev() {
-        slice.swap(0, end);
-        sift(slice, 0, end, cmp);
+        op(0, end, true);
+        sift(0, end, op);
     }
 }

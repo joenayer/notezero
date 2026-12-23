@@ -29,7 +29,7 @@ use notezero::core::design_tokens::scale_dp;
 use notezero::core::find_in_files::{FileMatch, FindInFilesOptions};
 use notezero::core::search::SearchMode;
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::find_in_files_worker::{
     drain_stale_fif_messages, format_fif_status, is_ctrl_checked, populate_fif_listbox,
     read_ctrl_text, register_fif_window_class, set_ctrl_text, spawn_fif_search, FifWorkerResult,
@@ -514,11 +514,7 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
             let path_str = m.path.to_string_lossy().into_owned();
             app.open_file(&path_str, None);
             app.jump_to_source_line(m.line_1based);
-            app.status_notice = Some(StatusNotice::info(format!(
-                "Opened {}:{}",
-                m.rel_path, m.line_1based
-            )));
-            app.invalidate();
+            app.notify_owned(format!("Opened {}:{}", m.rel_path, m.line_1based), false);
         }
     }
 }
