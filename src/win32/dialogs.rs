@@ -198,6 +198,12 @@ pub fn choose_font_dialog(
 
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cold]
+#[inline(never)]
+fn atomic_io_err(verb: &str, path: &str, e: &std::io::Error) -> String {
+    format!("Failed to {verb} {path}: {e}")
+}
+
 /// Crash-safe atomic file write: creates an exclusive (`create_new(true)`) PID+sequence sibling
 /// temporary file, flushes buffers with `sync_all()`, and atomically replaces the target with
 /// `MoveFileExW`. Cleans up the temporary file on any error to avoid orphaned `.tmp` files.
@@ -223,21 +229,21 @@ pub fn atomic_write_file(path: &str, data: &[u8]) -> Result<(), String> {
                 last_err = Some(e);
             }
             Err(e) => {
-                return Err(format!("Failed to create temporary file {candidate}: {e}"));
+                return Err(atomic_io_err("create temporary file", &candidate, &e));
             }
         }
     }
     let (tmp_path, mut file) = created.ok_or_else(|| match last_err {
-        Some(e) => format!("Failed to allocate unique temporary file for {path}: {e}"),
+        Some(e) => atomic_io_err("allocate unique temporary file for", path, &e),
         None => format!("Failed to allocate unique temporary file for {path}"),
     })?;
 
     let write_res = file
         .write_all(data)
-        .map_err(|e| format!("Failed to write temporary file {tmp_path}: {e}"))
+        .map_err(|e| atomic_io_err("write temporary file", &tmp_path, &e))
         .and_then(|()| {
             file.sync_all()
-                .map_err(|e| format!("Failed to flush temporary file {tmp_path}: {e}"))
+                .map_err(|e| atomic_io_err("flush temporary file", &tmp_path, &e))
         });
     drop(file);
     if let Err(err) = write_res {

@@ -1432,7 +1432,8 @@ def check_v084_readonly_atomic_write_guard(errors: list[str]) -> None:
         ("src/core/mcp_jail.rs", "pub fn ensure_writable_target(path: &Path)"),
         ("src/core/mcp_jail.rs", "if perms.readonly()"),
         ("src/core/mcp_jail.rs", "fs::OpenOptions::new().write(true).open(path)?"),
-        ("src/core/mcp_server.rs", "ensure_writable_target(path)"),
+        ("src/core/mcp_jail.rs", "probe_regular_writable(path)?"),
+        ("src/core/mcp_server.rs", "atomic_write_export_file("),
         ("src/linux/session_io.rs", "ensure_writable_target(path)?"),
         ("src/win32/dialogs.rs", "ensure_writable_target(std::path::Path::new(path))"),
         (

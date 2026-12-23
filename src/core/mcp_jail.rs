@@ -8,10 +8,14 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
+#[cold]
+#[inline(never)]
 fn err_io(prefix: &str, target: &str, e: &std::io::Error) -> String {
     format!("{prefix} '{target}': {e}")
 }
 
+#[cold]
+#[inline(never)]
 fn err_msg(prefix: &str, target: &str, suffix: &str) -> String {
     let mut s = String::with_capacity(prefix.len() + target.len() + suffix.len() + 4);
     s.push_str(prefix);
@@ -20,6 +24,12 @@ fn err_msg(prefix: &str, target: &str, suffix: &str) -> String {
     s.push('\'');
     s.push_str(suffix);
     s
+}
+
+#[cold]
+#[inline(never)]
+fn io_err(kind: std::io::ErrorKind, msg: &'static str) -> std::io::Error {
+    std::io::Error::new(kind, msg)
 }
 
 /// Root-confinement policy enforced by the MCP server for file reads and writes.
@@ -187,21 +197,21 @@ pub fn ensure_writable_target(path: &Path) -> std::io::Result<Option<fs::Permiss
 
 fn reject_non_regular_target(path: &Path) -> std::io::Result<Option<fs::Permissions>> {
     if path.as_os_str().is_empty() {
-        return Err(std::io::Error::new(
+        return Err(io_err(
             std::io::ErrorKind::InvalidInput,
             "export target path is empty",
         ));
     }
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
+        Ok(meta) if meta.file_type().is_symlink() => Err(io_err(
             std::io::ErrorKind::PermissionDenied,
             "refusing to overwrite symbolic link",
         )),
-        Ok(meta) if meta.is_dir() => Err(std::io::Error::new(
+        Ok(meta) if meta.is_dir() => Err(io_err(
             std::io::ErrorKind::InvalidInput,
             "export target is a directory",
         )),
-        Ok(meta) if !meta.file_type().is_file() => Err(std::io::Error::new(
+        Ok(meta) if !meta.file_type().is_file() => Err(io_err(
             std::io::ErrorKind::InvalidInput,
             "export target is not a regular file",
         )),
@@ -226,7 +236,7 @@ fn probe_regular_writable(path: &Path) -> std::io::Result<()> {
     }
     let f = opts.open(path)?;
     if !f.metadata()?.is_file() {
-        return Err(std::io::Error::new(
+        return Err(io_err(
             std::io::ErrorKind::InvalidInput,
             "export target is not a regular file",
         ));
@@ -241,7 +251,7 @@ pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
     let existing_perms = reject_non_regular_target(path)?;
     if let Some(ref perms) = existing_perms {
         if perms.readonly() {
-            return Err(std::io::Error::new(
+            return Err(io_err(
                 std::io::ErrorKind::PermissionDenied,
                 "export target is read-only",
             ));
@@ -294,7 +304,7 @@ pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::new(
+    Err(io_err(
         std::io::ErrorKind::AlreadyExists,
         "failed to allocate unique export temp file",
     ))

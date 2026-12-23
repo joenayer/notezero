@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Foundation::{HMODULE, HWND, LPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontW, DeleteObject, EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, HFONT,
     LOGFONTW, TEXTMETRICW,
@@ -61,7 +61,8 @@ pub struct Palette {
 
 impl Palette {
     /// Builds a Win32 `Palette` directly from a pure-Rust `SemanticPalette`.
-    pub const fn from_semantic(s: SemanticPalette) -> Self {
+    #[inline(never)]
+    pub fn from_semantic(s: SemanticPalette) -> Self {
         Self {
             dark: s.dark,
             semantic: s,
@@ -188,13 +189,18 @@ pub fn read_system_accent() -> Option<Rgb> {
     Some(Rgb::new(r, g, b))
 }
 
+#[inline(never)]
+fn load_dll(name: &str) -> HMODULE {
+    let dll = to_wide(name);
+    unsafe { LoadLibraryW(dll.as_ptr()) }
+}
+
 /// Applies DWM immersive dark mode, Windows 11 Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`),
 /// and rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`) via dynamic `dwmapi.dll` lookup.
 pub fn apply_dark_titlebar(hwnd: HWND, dark: bool) {
     type DwmSetWindowAttributeFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
 
-    let dll = to_wide("dwmapi.dll");
-    let hmod = unsafe { LoadLibraryW(dll.as_ptr()) };
+    let hmod = load_dll("dwmapi.dll");
     if hmod.is_null() {
         return;
     }
@@ -226,8 +232,7 @@ pub fn apply_control_theme(hwnd: HWND, is_dark: bool) {
     }
     type SetWindowThemeFn = unsafe extern "system" fn(HWND, *const u16, *const u16) -> i32;
 
-    let dll = to_wide("uxtheme.dll");
-    let hmod = unsafe { LoadLibraryW(dll.as_ptr()) };
+    let hmod = load_dll("uxtheme.dll");
     if hmod.is_null() {
         return;
     }
@@ -252,8 +257,7 @@ pub fn enable_dark_mode_menus(is_dark: bool) {
     type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
     type FlushMenuThemesFn = unsafe extern "system" fn();
 
-    let dll = to_wide("uxtheme.dll");
-    let hmod = unsafe { LoadLibraryW(dll.as_ptr()) };
+    let hmod = load_dll("uxtheme.dll");
     if hmod.is_null() {
         return;
     }
@@ -322,6 +326,7 @@ fn resolve_font_face<'a>(primary: &'a str, fallback: &'a str) -> Vec<u16> {
     }
 }
 
+#[inline(never)]
 fn make_font(face: &[u16], px_height: i32, weight: i32, italic: u32, strike: u32) -> HFONT {
     let h = -(px_height.max(8));
     unsafe {
@@ -398,23 +403,28 @@ impl UiFonts {
     }
 }
 
-impl Drop for UiFonts {
-    fn drop(&mut self) {
-        unsafe {
-            for f in [
-                self.ui,
-                self.ui_semibold,
-                self.small,
-                self.small_semibold,
-                self.icon,
-                self.icon_small,
-                self.mono,
-            ] {
-                if !f.is_null() {
-                    DeleteObject(f);
-                }
+#[inline(never)]
+fn delete_fonts(fonts: &[HFONT]) {
+    unsafe {
+        for &f in fonts {
+            if !f.is_null() {
+                DeleteObject(f);
             }
         }
+    }
+}
+
+impl Drop for UiFonts {
+    fn drop(&mut self) {
+        delete_fonts(&[
+            self.ui,
+            self.ui_semibold,
+            self.small,
+            self.small_semibold,
+            self.icon,
+            self.icon_small,
+            self.mono,
+        ]);
     }
 }
 
@@ -497,25 +507,19 @@ impl ReaderFonts {
 
 impl Drop for ReaderFonts {
     fn drop(&mut self) {
-        unsafe {
-            for f in [
-                self.body,
-                self.bold,
-                self.italic,
-                self.bold_italic,
-                self.strike,
-                self.code,
-                self.h1,
-                self.h2,
-                self.h3,
-                self.h4,
-                self.small,
-                self.icon,
-            ] {
-                if !f.is_null() {
-                    DeleteObject(f);
-                }
-            }
-        }
+        delete_fonts(&[
+            self.body,
+            self.bold,
+            self.italic,
+            self.bold_italic,
+            self.strike,
+            self.code,
+            self.h1,
+            self.h2,
+            self.h3,
+            self.h4,
+            self.small,
+            self.icon,
+        ]);
     }
 }

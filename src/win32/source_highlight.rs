@@ -403,6 +403,7 @@ pub(crate) fn collect_utf16_spans(path: Option<&str>, text: &str) -> Vec<Utf16Hi
 }
 
 /// Applies `EM_SETBKGNDCOLOR` + `EM_SETCHARFORMAT(SCF_ALL)` to `RICHEDIT50W`.
+#[inline(never)]
 pub(crate) unsafe fn apply_richedit_all_format(editor: HWND, bg: u32, cf: &CharFormat2W) {
     SendMessageW(editor, EM_SETBKGNDCOLOR, 0, bg as LPARAM);
     SendMessageW(
@@ -414,6 +415,7 @@ pub(crate) unsafe fn apply_richedit_all_format(editor: HWND, bg: u32, cf: &CharF
 }
 
 /// Applies a custom `CharFormat2W` to UTF-16 range `[start, end)` in `RICHEDIT50W`.
+#[inline(never)]
 pub(crate) unsafe fn apply_richedit_range_format(
     editor: HWND,
     start: i32,
@@ -433,6 +435,7 @@ pub(crate) unsafe fn apply_richedit_range_format(
     );
 }
 
+#[inline(never)]
 unsafe fn set_range_color(editor: HWND, start: i32, end: i32, mask: u32, fg: u32, bg: u32) {
     let mut cf = CharFormat2W::zeroed();
     cf.dw_mask = mask;
