@@ -1,6 +1,7 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
 
 mod actions;
+mod export_ui;
 mod find_bar;
 mod find_in_files_dialog;
 mod gtk_ffi;
@@ -447,6 +448,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         (gtk.gtk_header_bar_pack_start)(header, btn_open);
         (gtk.gtk_header_bar_pack_start)(header, btn_save);
         (gtk.gtk_header_bar_pack_start)(header, btn_find);
+        let btn_export = export_ui::build_export_pdf_button(&gtk, header);
 
         let theme_btn = (gtk.gtk_button_new_with_label)(cstr("Light").as_ptr());
         let mode_btn = (gtk.gtk_button_new_with_label)(cstr("View: Split").as_ptr());
@@ -544,6 +546,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             .connect(btn_save, "clicked", cb(actions::on_save), app_ptr);
         app.gtk
             .connect(btn_find, "clicked", cb(find_bar::on_toggle_find), app_ptr);
+        app.gtk
+            .connect(btn_export, "clicked", cb(export_ui::on_export_pdf), app_ptr);
         find_bar::connect_signals(&app, app_ptr);
         app.gtk
             .connect(mode_btn, "clicked", cb(actions::on_toggle_mode), app_ptr);
