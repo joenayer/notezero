@@ -2,6 +2,11 @@
 //! Supports brace-delimited code (`{...}` / `[...]`), indentation-based languages
 //! (Python / YAML), and Markdown headings + fenced code blocks.
 
+pub use crate::core::code_fold_edit::{
+    hidden_line_mask, project_editable_view, reconcile_projected_edit, visible_source_line_map,
+    FoldProjection,
+};
+
 const MAX_FOLD_DEPTH: usize = 64;
 
 /// Structural category of a foldable region.
@@ -115,10 +120,25 @@ impl FoldState {
             .map(|r| r.end_line.saturating_sub(r.start_line))
     }
 
-    /// Drops collapsed start lines that no longer match any region after edits.
+    /// Returns the sorted slice of currently collapsed 0-based header start lines.
+    pub fn collapsed_lines(&self) -> &[usize] {
+        &self.collapsed
+    }
+
+    /// Replaces the collapsed start-line set (normalized sorted & deduplicated in O(C log C)).
+    pub(crate) fn set_collapsed(&mut self, mut lines: Vec<usize>) {
+        crate::core::compact_sort_by(&mut lines, |a, b| a.cmp(b));
+        lines.dedup();
+        self.collapsed = lines;
+    }
+
+    /// Drops collapsed start lines that no longer match any region after edits (O(C log R)).
     pub fn reconcile_on_edit(&mut self, regions: &[FoldRegion]) {
-        self.collapsed
-            .retain(|&line| regions.iter().any(|r| r.start_line == line));
+        self.collapsed.retain(|&line| {
+            regions
+                .binary_search_by_key(&line, |r| r.start_line)
+                .is_ok()
+        });
     }
 
     /// Projects `text` into visible lines, omitting lines inside collapsed regions.

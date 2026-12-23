@@ -192,6 +192,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             read_only: format == notezero::core::reader::DocFormat::OneNote,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             fold: notezero::core::code_fold::FoldState::default(),
+            fold_cache: std::cell::RefCell::default(),
             cursor_byte,
             cursor_line: 1,
             cursor_col: 1,

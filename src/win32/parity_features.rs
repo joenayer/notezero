@@ -386,6 +386,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         read_only: false,
         bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
         fold: notezero::core::code_fold::FoldState::default(),
+        fold_cache: std::cell::RefCell::default(),
         cursor_byte: 0,
         cursor_line: 1,
         cursor_col: 1,

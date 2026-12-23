@@ -7,6 +7,7 @@ pub mod checkbox;
 pub mod cli;
 pub mod code_assist;
 pub mod code_fold;
+pub mod code_fold_edit;
 pub mod command_palette;
 pub mod command_spec;
 pub mod design_tokens;

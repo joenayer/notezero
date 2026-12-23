@@ -389,6 +389,9 @@ impl AppState {
             return;
         }
 
+        if crate::win32::fold_ui::handle_gutter_click(self, x, y) {
+            return;
+        }
         if self.parity.workspace.show_files_sidebar
             && crate::win32::workspace_ui::handle_workspace_click(self, x, y)
         {
