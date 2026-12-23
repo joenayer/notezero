@@ -73,6 +73,7 @@ pub const IDM_FILE_MOVE_TAB_NEW_WINDOW: usize = 1018;
 pub const IDM_FILE_OPEN_WORKSPACE: usize = 1019;
 pub const IDM_FILE_QUICK_OPEN: usize = 1020;
 pub const IDM_FILE_ZERO_PROMPT_SESSION: usize = 1021;
+pub const IDM_FILE_EXPORT_PDF: usize = 1022;
 
 pub const IDM_EDIT_UNDO: usize = 2001;
 pub const IDM_EDIT_REDO: usize = 2002;
@@ -205,6 +206,7 @@ pub struct LaunchOptions {
 }
 
 /// Converts a Rust `&str` to a NUL-terminated UTF-16 vector for Win32 `*W` APIs.
+#[inline(never)]
 pub fn to_wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);

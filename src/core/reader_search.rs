@@ -84,7 +84,7 @@ pub fn find_in_document(doc: &Document, query: &str, case_sensitive: bool) -> Ve
     let needle = if case_sensitive {
         query.to_owned()
     } else {
-        query.to_lowercase()
+        query.chars().flat_map(char::to_lowercase).collect()
     };
     let needle_len = needle.len();
     if needle_len == 0 {
@@ -113,7 +113,7 @@ pub fn find_in_document(doc: &Document, query: &str, case_sensitive: bool) -> Ve
                 offset = end;
             }
         } else {
-            let hay = buf.to_lowercase();
+            let hay: String = buf.chars().flat_map(char::to_lowercase).collect();
             let mut offset = 0usize;
             while let Some(rel) = hay[offset..].find(&needle) {
                 let start = offset + rel;

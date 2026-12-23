@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use notezero::core::encoding::{compute_stats, convert_line_ending, Encoding, LineEnding};
 use notezero::core::reader::{
-    clean_llm_paste, detect_format, export_html_with_palette, extract_outline, Document,
+    clean_llm_paste, detect_format, export_html_with_palette, export_pdf, extract_outline, Document,
 };
 use notezero::core::search::{find_next_mode, find_prev_mode};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
@@ -256,6 +256,18 @@ impl AppState {
                     let doc = self.tab_mut().ensure_doc();
                     let html = export_html_with_palette(doc, &title, &semantic);
                     if let Err(err) = atomic_write_file(&out_path, html.as_bytes()) {
+                        show_info(self.hwnd, "Export Failed", &err);
+                    }
+                }
+            }
+            IDM_FILE_EXPORT_PDF => {
+                self.sync_from_editor();
+                let default_name = format!("{}.pdf", self.tab().title);
+                if let Some(out_path) = super::dialogs::save_pdf_dialog(self.hwnd, &default_name) {
+                    let title = self.tab().title.clone();
+                    let doc = self.tab_mut().ensure_doc();
+                    let pdf = export_pdf(doc, &title);
+                    if let Err(err) = atomic_write_file(&out_path, &pdf) {
                         show_info(self.hwnd, "Export Failed", &err);
                     }
                 }

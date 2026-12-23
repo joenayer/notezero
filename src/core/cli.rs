@@ -29,6 +29,10 @@ pub enum CliCommand {
         output: String,
         theme: ThemeMode,
     },
+    ExportPdf {
+        input: String,
+        output: String,
+    },
     FindInFiles {
         root: String,
         query: String,
@@ -61,6 +65,7 @@ pub fn help_text() -> String {
          USAGE:\n\
            notezero [OPTIONS] [FILES...]\n\
            notezero --export-html <INPUT> <OUTPUT> [--dark | --theme <light|dark|paper>]\n\
+           notezero --export-pdf <INPUT> <OUTPUT>\n\
            notezero --mcp [--read-root <DIR>] [--write-root <DIR>]\n\
            notezero --completions <powershell|bash|zsh>\n\
          \n\
@@ -121,6 +126,20 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
         if arg == "--help" || arg == "-h" || arg == "/?" {
             return CliCommand::Help;
         }
+    }
+
+    // Pass 2b: check headless `--export-pdf <input> <output>`.
+    if let Some(pos) = args.iter().position(|a| a == "--export-pdf") {
+        let Some(input) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
+            return CliCommand::Error("Missing <input> path for --export-pdf".to_string());
+        };
+        let Some(output) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
+            return CliCommand::Error("Missing <output> path for --export-pdf".to_string());
+        };
+        return CliCommand::ExportPdf {
+            input: input.clone(),
+            output: output.clone(),
+        };
     }
 
     // Pass 2: check headless `--export-html <input> <output> [--dark | --theme <val>]`.

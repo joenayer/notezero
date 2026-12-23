@@ -13,7 +13,7 @@ use notezero::core::cli::{
     export_palette_for_theme, help_text, parse_cli_args, version_line, CliCommand,
 };
 use notezero::core::encoding::decode_bytes;
-use notezero::core::reader::{export_html_with_palette, parse_document};
+use notezero::core::reader::{export_html_with_palette, export_pdf, parse_document};
 
 #[cfg(windows)]
 fn attach_parent_console() {
@@ -51,6 +51,10 @@ fn main() -> ExitCode {
         } => {
             attach_parent_console();
             run_export_html(&input, &output, theme)
+        }
+        CliCommand::ExportPdf { input, output } => {
+            attach_parent_console();
+            run_export_pdf(&input, &output)
         }
         CliCommand::FindInFiles {
             root,
@@ -127,34 +131,55 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_export_html(
-    in_path: &str,
-    out_path: &str,
-    theme: notezero::core::settings::ThemeMode,
-) -> ExitCode {
+fn load_document_for_export(in_path: &str) -> Result<notezero::core::reader::Document, ExitCode> {
     let bytes = match std::fs::read(in_path) {
         Ok(b) => b,
         Err(err) => {
             eprintln!("Failed to read {in_path}: {err}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
     };
     let text = match notezero::core::onenote::try_extract_onenote(Some(in_path), &bytes) {
         Some(Ok(md)) => md,
         Some(Err(err)) => {
             eprintln!("Failed to parse OneNote file {in_path}: {err}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
         None => decode_bytes(&bytes).text,
     };
-    let doc = parse_document(&text, Some(in_path));
-    let title = Path::new(in_path)
+    Ok(parse_document(&text, Some(in_path)))
+}
+
+fn export_title_for_path(in_path: &str) -> &str {
+    Path::new(in_path)
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("NoteZero Document");
+        .unwrap_or("NoteZero Document")
+}
+
+fn run_export_html(
+    in_path: &str,
+    out_path: &str,
+    theme: notezero::core::settings::ThemeMode,
+) -> ExitCode {
+    let Ok(doc) = load_document_for_export(in_path) else {
+        return ExitCode::FAILURE;
+    };
     let palette = export_palette_for_theme(theme);
-    let html = export_html_with_palette(&doc, title, &palette);
+    let html = export_html_with_palette(&doc, export_title_for_path(in_path), &palette);
     if let Err(err) = std::fs::write(out_path, html) {
+        eprintln!("Failed to write {out_path}: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_export_pdf(in_path: &str, out_path: &str) -> ExitCode {
+    let Ok(doc) = load_document_for_export(in_path) else {
+        return ExitCode::FAILURE;
+    };
+    let pdf = export_pdf(&doc, export_title_for_path(in_path));
+    if let Err(err) = std::fs::write(out_path, pdf) {
         eprintln!("Failed to write {out_path}: {err}");
         return ExitCode::FAILURE;
     }

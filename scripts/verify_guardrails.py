@@ -756,6 +756,7 @@ def main() -> int:
     check_v084_md_syntax_hiding_guard(errors)
     check_v084_mermaid_visual_guard(errors)
     check_v084_math_visual_guard(errors)
+    check_v084_pdf_export_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -765,7 +766,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (64/64): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (65/65): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1803,6 +1804,29 @@ def check_v084_math_visual_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 64: {rel} must contain {token!r}")
+
+
+def check_v084_pdf_export_guard(errors: list[str]) -> None:
+    """Rule 65: Lock native pure-Rust standalone PDF 1.4 export (CLI + Win32 File menu/palette)."""
+    required_tokens = [
+        ("src/core/reader_pdf.rs", "pub fn export_pdf("),
+        ("src/core/reader_pdf_ser.rs", "pub(crate) fn serialize_pdf("),
+        ("src/core/reader_pdf_ser.rs", "pub(crate) fn push_pdf_escaped("),
+        ("src/core/cli.rs", "ExportPdf {"),
+        ("src/core/cli.rs", '"--export-pdf"'),
+        ("src/main.rs", "fn run_export_pdf("),
+        ("src/win32/mod.rs", "pub const IDM_FILE_EXPORT_PDF: usize"),
+        ("src/win32/commands.rs", "IDM_FILE_EXPORT_PDF =>"),
+        ("src/win32/dialogs.rs", "pub fn save_pdf_dialog("),
+        ("src/win32/menu.rs", "IDM_FILE_EXPORT_PDF"),
+        ("src/win32/palette_dialog.rs", "IDM_FILE_EXPORT_PDF"),
+        ("tests/pdf_export_tests.rs", "pdf_export_produces_valid_structure_and_blocks"),
+        ("tests/pdf_export_tests.rs", "cli_export_pdf_writes_valid_pdf_file_end_to_end"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 65: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

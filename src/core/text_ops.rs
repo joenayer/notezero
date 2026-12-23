@@ -358,8 +358,8 @@ pub fn convert_case(
     let (start, end) = if a < b { (a, b) } else { (0, text.len()) };
     let slice = &text[start..end];
     let converted = match mode {
-        TextCase::Upper => slice.to_uppercase(),
-        TextCase::Lower => slice.to_lowercase(),
+        TextCase::Upper => slice.chars().flat_map(char::to_uppercase).collect(),
+        TextCase::Lower => slice.chars().flat_map(char::to_lowercase).collect(),
         TextCase::Title => to_title_case(slice),
     };
     let changed = converted != slice;
