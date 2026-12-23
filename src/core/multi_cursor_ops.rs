@@ -1,0 +1,171 @@
+//! Auxiliary pure-Rust helpers for multi-cursor byte/word mapping and bounded MCP column edits.
+
+use crate::core::multi_cursor::{
+    char_to_byte, split_lines_keep_empty, Caret, ColumnRect, MultiCursorState,
+    MAX_COLUMN_RECT_LINES,
+};
+
+/// Upper bound on carets created by `select_all_occurrences` to prevent OOM on huge buffers.
+pub const MAX_MULTI_CARETS: usize = 10_000;
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Returns the identifier/word slice under (or immediately left of) `caret`, if any.
+pub fn word_at_caret(text: &str, caret: Caret) -> Option<&str> {
+    let line = text
+        .split('\n')
+        .nth(caret.line)
+        .map(|l| l.trim_end_matches('\r'))?;
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    if chars.is_empty() {
+        return None;
+    }
+    let anchor = if caret.col < chars.len() && is_word_char(chars[caret.col].1) {
+        caret.col
+    } else if caret.col > 0 && caret.col <= chars.len() && is_word_char(chars[caret.col - 1].1) {
+        caret.col - 1
+    } else {
+        return None;
+    };
+    let mut start = anchor;
+    while start > 0 && is_word_char(chars[start - 1].1) {
+        start -= 1;
+    }
+    let mut end = anchor + 1;
+    while end < chars.len() && is_word_char(chars[end].1) {
+        end += 1;
+    }
+    let start_b = chars[start].0;
+    let end_b = if end < chars.len() {
+        chars[end].0
+    } else {
+        line.len()
+    };
+    (start_b < end_b).then_some(&line[start_b..end_b])
+}
+
+/// Finds all non-overlapping occurrences of `query` in `text` in a single `O(N)` pass and
+/// returns carets at the end of each match (capped at `MAX_MULTI_CARETS`, deduped).
+pub(crate) fn find_all_occurrence_carets(text: &str, query: &str) -> Vec<Caret> {
+    if query.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut line = 0usize;
+    let mut line_start = 0usize;
+    let mut last_byte = 0usize;
+    let mut pos = 0usize;
+    while pos < text.len() && found.len() < MAX_MULTI_CARETS {
+        let Some(rel) = text[pos..].find(query) else {
+            break;
+        };
+        let end_byte = pos + rel + query.len();
+        let seg = &text[last_byte..end_byte];
+        let nl_count = seg.bytes().filter(|&b| b == b'\n').count();
+        if nl_count > 0 {
+            line = line.saturating_add(nl_count);
+            line_start = last_byte + seg.rfind('\n').map_or(0, |p| p + 1);
+        }
+        let col = text[line_start..end_byte]
+            .trim_end_matches('\r')
+            .chars()
+            .count();
+        found.push(Caret { line, col });
+        last_byte = end_byte;
+        pos = end_byte;
+    }
+    found.dedup();
+    found
+}
+
+/// Converts a 0-based `(line, char_col)` caret into a UTF-8 byte offset in `text`.
+pub fn caret_to_byte_offset(text: &str, caret: Caret) -> usize {
+    let mut byte_off = 0usize;
+    for (idx, seg) in text.split('\n').enumerate() {
+        let clean = seg.trim_end_matches('\r');
+        if idx == caret.line {
+            return byte_off + char_to_byte(clean, caret.col);
+        }
+        byte_off = byte_off.saturating_add(seg.len()).saturating_add(1);
+    }
+    text.len()
+}
+
+/// Converts a UTF-8 byte offset in `text` into a 0-based `(line, char_col)` caret.
+pub fn byte_offset_to_caret(text: &str, byte_idx: usize) -> Caret {
+    let mut clamped = byte_idx.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    let prefix = &text[..clamped];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count();
+    let line_start = prefix.rfind('\n').map_or(0, |p| p + 1);
+    let col = prefix[line_start..].trim_end_matches('\r').chars().count();
+    Caret { line, col }
+}
+
+/// Bounded column-edit entrypoint used by MCP `notezero_column_edit` to prevent unbounded
+/// caret allocation or output expansion (#90).
+pub fn run_column_edit_checked(
+    text: &str,
+    op: &str,
+    rect: ColumnRect,
+    value: &str,
+    max_output_bytes: usize,
+) -> Result<String, String> {
+    let top = rect.top_line.min(rect.bottom_line);
+    let bottom = rect.top_line.max(rect.bottom_line);
+    let span = bottom.saturating_sub(top).saturating_add(1);
+    if span > MAX_COLUMN_RECT_LINES {
+        return Err(format!(
+            "Column selection span ({span} lines) exceeds the {MAX_COLUMN_RECT_LINES}-line safety limit."
+        ));
+    }
+    let line_count = split_lines_keep_empty(text).len();
+    let affected = if top >= line_count {
+        0
+    } else {
+        bottom.min(line_count - 1) - top + 1
+    };
+    if matches!(op, "insert" | "paste_block") {
+        let single_row = !value.contains('\n');
+        let added = if op == "insert" || single_row {
+            affected.checked_mul(value.len())
+        } else {
+            Some(value.len())
+        };
+        let est = added.and_then(|add| text.len().checked_add(add));
+        if est.is_none_or(|n| n > max_output_bytes) {
+            return Err(format!(
+                "Column edit output would exceed the {max_output_bytes}-byte safety limit."
+            ));
+        }
+    }
+    let mut mc = MultiCursorState::default();
+    mc.set_column_rect(
+        rect.top_line,
+        rect.left_col,
+        rect.bottom_line,
+        rect.right_col,
+    );
+    let out = match op {
+        "insert" => mc.apply_insert(text, value),
+        "backspace" => mc.apply_backspace(text),
+        "copy_block" => mc.copy_column_block(text),
+        "paste_block" => mc.paste_column_block(text, value),
+        other => {
+            return Err(format!(
+                "Unsupported column op '{other}'. Use insert, backspace, copy_block, or paste_block."
+            ));
+        }
+    };
+    if out.len() > max_output_bytes {
+        return Err(format!(
+            "Column edit output ({} bytes) exceeds the {max_output_bytes}-byte safety limit.",
+            out.len()
+        ));
+    }
+    Ok(out)
+}

@@ -138,6 +138,7 @@ pub const IDM_EDIT_MD_FORMAT_TABLE: usize = 2069;
 pub const IDM_EDIT_MD_TABLE_ALIGN: usize = 2070;
 pub const IDM_MC_COL_RIGHT: usize = 2071;
 pub const IDM_MC_COL_LEFT: usize = 2072;
+pub const IDM_MC_SELECT_ALL_OCCURRENCES: usize = 2073;
 
 pub const IDM_VIEW_ZOOM_IN: usize = 3001;
 pub const IDM_VIEW_ZOOM_OUT: usize = 3002;

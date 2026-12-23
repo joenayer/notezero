@@ -114,6 +114,57 @@ impl UndoStack {
         true
     }
 
+    /// Pushes `text` as a new snapshot, or—when `coalesce` is `true` and we are at a non-saved
+    /// tip (`index > 0`, no redo tail, `saved_index != Some(index)`)—replaces the current tip in
+    /// place so consecutive multi-caret edits undo/redo in a single step.
+    pub fn push_coalesced(&mut self, text: String, coalesce: bool) -> bool {
+        if !coalesce
+            || self.index == 0
+            || self.index + 1 != self.snapshots.len()
+            || self.saved_index == Some(self.index)
+        {
+            return self.push(text);
+        }
+        if text.len() > self.max_bytes / 2 {
+            self.skipped_large = true;
+            return false;
+        }
+        if self
+            .snapshots
+            .get(self.index - 1)
+            .is_some_and(|prev| *prev == text)
+        {
+            if let Some(dropped) = self.snapshots.pop() {
+                self.total_bytes = self.total_bytes.saturating_sub(dropped.len());
+            }
+            self.index -= 1;
+            self.skipped_large = false;
+            return true;
+        }
+        if let Some(cur) = self.snapshots.get_mut(self.index) {
+            if *cur == text {
+                self.skipped_large = false;
+                return true;
+            }
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(cur.len())
+                .saturating_add(text.len());
+            *cur = text;
+        }
+        while self.snapshots.len() > 2 && self.total_bytes > self.max_bytes {
+            let removed = self.snapshots.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            self.saved_index = match self.saved_index {
+                Some(0) | None => None,
+                Some(s) => Some(s - 1),
+            };
+        }
+        self.index = self.snapshots.len().saturating_sub(1);
+        self.skipped_large = false;
+        true
+    }
+
     /// Marks the current snapshot as matching the last saved state on disk.
     pub fn mark_saved(&mut self) {
         self.saved_index = Some(self.index);

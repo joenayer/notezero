@@ -30,6 +30,7 @@ pub mod md_table_edit;
 pub mod mermaid_raster;
 pub mod mermaid_svg;
 pub mod multi_cursor;
+pub(crate) mod multi_cursor_ops;
 pub mod onenote;
 pub(crate) mod onenote_store;
 pub(crate) mod onenote_util;

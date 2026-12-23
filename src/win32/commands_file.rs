@@ -11,8 +11,11 @@ use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, 
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
 
-use notezero::core::encoding::{convert_line_ending, encode_bytes, Encoding, LineEnding};
+use notezero::core::encoding::{
+    compute_stats, convert_line_ending, encode_bytes, Encoding, LineEnding,
+};
 use notezero::core::file_watch::FileStamp;
+use notezero::core::reader::{detect_format, extract_outline, Document};
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{AppState, TabState};
@@ -469,5 +472,37 @@ impl AppState {
             tab.cursor_col = 1;
         }
         self.invalidate();
+    }
+}
+
+impl TabState {
+    pub(crate) fn reparse(&mut self, parse_now: bool) {
+        self.format = detect_format(self.path.as_deref(), &self.text);
+        self.stats = compute_stats(&self.text);
+        self.doc_gen = self.doc_gen.wrapping_add(1);
+        self.reader.invalidate_layout();
+        if parse_now {
+            let parsed = self.parse_doc();
+            self.outline = extract_outline(&parsed);
+            self.doc = Some(parsed);
+        } else {
+            self.doc = None;
+            self.outline.clear();
+        }
+    }
+
+    pub(crate) fn ensure_doc(&mut self) -> &Document {
+        if self.doc.is_none() {
+            let parsed = self.parse_doc();
+            self.format = parsed.format;
+            self.outline = extract_outline(&parsed);
+            self.doc_gen = self.doc_gen.wrapping_add(1);
+            self.reader.invalidate_layout();
+            return self.doc.insert(parsed);
+        }
+        self.doc.get_or_insert_with(|| Document {
+            format: self.format,
+            blocks: Vec::new(),
+        })
     }
 }

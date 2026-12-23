@@ -16,15 +16,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::code_fold::visible_source_line_map;
-use notezero::core::multi_cursor::{caret_to_byte_offset, Caret};
+use notezero::core::multi_cursor::{caret_to_byte_offset, word_at_caret, Caret, McEditKind};
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
 use crate::win32::commands_file::{copy_text_to_clipboard, read_text_from_clipboard};
 use crate::win32::parity_features::mark_content_edited;
+use crate::win32::text_actions::editor_selection_utf8;
 use crate::win32::{
     IDM_MC_ADD_ABOVE, IDM_MC_ADD_BELOW, IDM_MC_CLEAR, IDM_MC_COL_LEFT, IDM_MC_COL_RIGHT,
-    IDM_MC_COPY_COLUMN, IDM_MC_PASTE_COLUMN,
+    IDM_MC_COPY_COLUMN, IDM_MC_PASTE_COLUMN, IDM_MC_SELECT_ALL_OCCURRENCES,
 };
 
 pub(crate) const WM_APP_MULTI_CURSOR: u32 = WM_APP + 44;
@@ -130,6 +131,7 @@ pub(crate) fn handle_multicursor_cmd(app: &mut AppState, cmd_id: usize) {
         IDM_MC_ADD_ABOVE => add_caret_vertical(app, false),
         IDM_MC_COL_RIGHT => extend_column_ui(app, 1),
         IDM_MC_COL_LEFT => extend_column_ui(app, -1),
+        IDM_MC_SELECT_ALL_OCCURRENCES => select_all_occurrences_ui(app),
         IDM_MC_COPY_COLUMN => copy_column_block_ui(app),
         IDM_MC_PASTE_COLUMN => paste_column_block_ui(app),
         IDM_MC_CLEAR => clear_multicursor_ui(app),
@@ -194,18 +196,23 @@ fn position_primary_caret_in_editor(app: &AppState) {
     }
 }
 
-fn apply_mc_text_update(app: &mut AppState, updated: String) {
+fn apply_mc_text_update(app: &mut AppState, updated: String, edit_kind: Option<McEditKind>) {
     if updated != app.tab().text {
         let first_vis = if app.editor.is_null() {
             0
         } else {
             unsafe { SendMessageW(app.editor, EM_GETFIRSTVISIBLELINE, 0, 0) as isize }
         };
+        let coalesce = app.parity.multi_cursor.begin_undo_step(edit_kind);
         let parse_now = app.settings.reader_mode != ReaderMode::Source;
         let tab = app.tab_mut();
-        tab.text = updated;
+        let before = std::mem::replace(&mut tab.text, updated);
         if tab.text.len() <= LARGE_FILE_THRESHOLD {
-            tab.undo.push(tab.text.clone());
+            if coalesce {
+                tab.undo.push_coalesced(tab.text.clone(), true);
+            } else {
+                tab.undo.record_transition(&before, tab.text.clone());
+            }
         }
         tab.dirty = true;
         tab.reparse(parse_now);
@@ -268,7 +275,7 @@ pub(crate) fn handle_multicursor_app_msg(
                     .parity
                     .multi_cursor
                     .apply_replace_or_insert(&app.tabs[app.active].text, s);
-                apply_mc_text_update(app, updated);
+                apply_mc_text_update(app, updated, Some(McEditKind::Insert));
             }
         }
         MC_BACKSPACE => {
@@ -276,14 +283,14 @@ pub(crate) fn handle_multicursor_app_msg(
                 .parity
                 .multi_cursor
                 .apply_backspace_or_rect(&app.tabs[app.active].text);
-            apply_mc_text_update(app, updated);
+            apply_mc_text_update(app, updated, Some(McEditKind::Backspace));
         }
         MC_DELETE => {
             let updated = app
                 .parity
                 .multi_cursor
                 .apply_delete_or_rect(&app.tabs[app.active].text);
-            apply_mc_text_update(app, updated);
+            apply_mc_text_update(app, updated, Some(McEditKind::Delete));
         }
         MC_MOVE_LEFT | MC_MOVE_RIGHT => {
             let delta = if code == MC_MOVE_RIGHT { 1 } else { -1 };
@@ -388,6 +395,55 @@ pub(crate) fn extend_column_ui(app: &mut AppState, delta: isize) {
     app.invalidate();
 }
 
+/// Selects all occurrences of the current selection (or word under caret) with multi-carets (`Alt+F3`).
+pub(crate) fn select_all_occurrences_ui(app: &mut AppState) {
+    app.sync_from_editor();
+    let was_folded = !app.tab().fold.collapsed_lines().is_empty();
+    let sel_query = if !was_folded {
+        let (s, e) = editor_selection_utf8(app);
+        (s < e)
+            .then(|| app.tab().text.get(s..e).map(str::to_owned))
+            .flatten()
+    } else {
+        None
+    };
+    ensure_primary_caret(app);
+    let primary = app
+        .parity
+        .multi_cursor
+        .carets()
+        .first()
+        .copied()
+        .unwrap_or_default();
+    let query = sel_query
+        .filter(|q| !q.is_empty())
+        .or_else(|| word_at_caret(&app.tab().text, primary).map(str::to_owned));
+    let Some(q) = query else {
+        app.notify_str("Place caret on a word or select text first (Alt+F3)", true);
+        return;
+    };
+    let count = app
+        .parity
+        .multi_cursor
+        .select_all_occurrences(&app.tabs[app.active].text, &q);
+    if let Some(first) = app.parity.multi_cursor.carets().first().copied() {
+        app.tabs[app.active].cursor_line = first.line.saturating_add(1);
+        app.tabs[app.active].cursor_col = first.col.saturating_add(1);
+    }
+    position_primary_caret_in_editor(app);
+    sync_editor_mc_prop(app);
+    if count > 1 {
+        app.notify_owned(
+            format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)"),
+            false,
+        );
+    } else if count == 1 {
+        app.notify_owned(format!("Only 1 occurrence of '{q}'"), false);
+    } else {
+        app.notify_owned(format!("No occurrences of '{q}'"), true);
+    }
+}
+
 /// Copies the rectangular column block (or slices at all active carets) to the clipboard.
 pub(crate) fn copy_column_block_ui(app: &mut AppState) {
     app.sync_from_editor();
@@ -419,8 +475,14 @@ pub(crate) fn paste_column_block_ui(app: &mut AppState) {
         .multi_cursor
         .paste_column_block(&app.tabs[app.active].text, &clip);
     let count = app.parity.multi_cursor.caret_count();
-    apply_mc_text_update(app, updated);
+    apply_mc_text_update(app, updated, None);
     app.notify_owned(format!("Column-pasted across {count} caret(s)"), false);
+}
+
+/// Clears multi-cursor state without clobbering an active status notice (e.g. Undo/Redo).
+pub(crate) fn clear_multicursor_silent(app: &mut AppState) {
+    app.parity.multi_cursor.clear();
+    sync_editor_mc_prop(app);
 }
 
 /// Clears multi-cursor selection back to a single caret.
