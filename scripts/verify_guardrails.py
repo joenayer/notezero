@@ -755,6 +755,7 @@ def main() -> int:
     check_v084_md_table_editing_guard(errors)
     check_v084_md_syntax_hiding_guard(errors)
     check_v084_mermaid_visual_guard(errors)
+    check_v084_math_visual_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -764,7 +765,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (63/63): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (64/64): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1066,11 +1067,20 @@ def check_wave_a_html_secret_shield_and_installer_sync(errors: list[str]) -> Non
             errors.append(f"Rule 35: {rel} must contain {token!r}")
 
     reader_rs = (ROOT / "src" / "core" / "reader.rs").read_text(encoding="utf-8")
-    m = re.search(r"match ext \{(.*?)\n\s*_\s*=>\s*\{\}", reader_rs, re.S)
+    m = re.search(r"const EXT_FMTS:.*?=\s*&\[(.*?)\];", reader_rs, re.S)
     if not m:
-        errors.append("Rule 35: could not locate `match ext` block in src/core/reader.rs")
+        errors.append("Rule 35: could not locate `const EXT_FMTS` table in src/core/reader.rs")
         return
-    exts = sorted(set(re.findall(r'"([a-z0-9]+)"', m.group(1))))
+    exts = sorted(
+        {
+            tok
+            for grp in re.findall(r'"([a-z0-9 ]+)"', m.group(1))
+            for tok in grp.split()
+        }
+    )
+    if len(exts) < 35:
+        errors.append(f"Rule 35: expected >= 35 extensions in EXT_FMTS, found {len(exts)}")
+        return
     for script_rel in ("scripts/install_notezero.ps1", "scripts/install_context_menu.ps1"):
         txt = (ROOT / script_rel).read_text(encoding="utf-8")
         missing = [f".{e}" for e in exts if f'".{e}"' not in txt]
@@ -1774,6 +1784,25 @@ def check_v084_mermaid_visual_guard(errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 63: {rel} must contain {token!r}")
+
+
+def check_v084_math_visual_guard(errors: list[str]) -> None:
+    """Rule 64: Lock pure-Rust visual LaTeX display math (2D layout + MathML + Win32/GTK, #98 Slice 6)."""
+    required_tokens = [
+        ("src/core/reader_math_ast.rs", "pub fn render_mathml("),
+        ("src/core/reader_math_visual.rs", "pub fn layout_math_scene("),
+        ("src/core/mermaid_raster.rs", "pub fn render_math_rgba("),
+        ("src/core/reader_html.rs", "render_mathml(latex)"),
+        ("src/win32/reader_image.rs", "pub(crate) fn render_math_block("),
+        ("src/win32/reader_blocks.rs", "render_math_block("),
+        ("src/linux/reader_tags.rs", "layout_math_scene(latex)"),
+        ("src/linux/reader_image_gtk.rs", "try_insert_math_pixbuf("),
+        ("tests/math_visual_tests.rs", "math_visual_stacked_fraction_layout_and_mathml"),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file() or token not in p.read_text(encoding="utf-8"):
+            errors.append(f"Rule 64: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

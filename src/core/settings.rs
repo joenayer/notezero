@@ -16,11 +16,15 @@ pub enum ThemeMode {
 
 impl ThemeMode {
     pub fn from_config(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "light" => Self::Light,
-            "dark" => Self::Dark,
-            "paper" => Self::Paper,
-            _ => Self::System,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("light") {
+            Self::Light
+        } else if t.eq_ignore_ascii_case("dark") {
+            Self::Dark
+        } else if t.eq_ignore_ascii_case("paper") {
+            Self::Paper
+        } else {
+            Self::System
         }
     }
 
@@ -42,9 +46,10 @@ pub enum AccentMode {
 
 impl AccentMode {
     pub fn from_config(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "preset" => Self::Preset,
-            _ => Self::System,
+        if s.trim().eq_ignore_ascii_case("preset") {
+            Self::Preset
+        } else {
+            Self::System
         }
     }
 
@@ -65,10 +70,13 @@ pub enum ReaderMode {
 
 impl ReaderMode {
     pub fn from_config(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "reader" => Self::Reader,
-            "split" => Self::Split,
-            _ => Self::Source,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("reader") {
+            Self::Reader
+        } else if t.eq_ignore_ascii_case("split") {
+            Self::Split
+        } else {
+            Self::Source
         }
     }
 
@@ -327,10 +335,21 @@ pub fn step_zoom(current: i32, wheel_delta: i16) -> i32 {
 }
 
 fn parse_bool(val: &str, default: bool) -> bool {
-    match val.trim().to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" | "on" => true,
-        "false" | "0" | "no" | "off" => false,
-        _ => default,
+    let t = val.trim();
+    if t.eq_ignore_ascii_case("true")
+        || t == "1"
+        || t.eq_ignore_ascii_case("yes")
+        || t.eq_ignore_ascii_case("on")
+    {
+        true
+    } else if t.eq_ignore_ascii_case("false")
+        || t == "0"
+        || t.eq_ignore_ascii_case("no")
+        || t.eq_ignore_ascii_case("off")
+    {
+        false
+    } else {
+        default
     }
 }
 

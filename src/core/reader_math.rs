@@ -7,6 +7,16 @@ pub use crate::core::reader_mermaid::parse_mermaid_card;
 /// into crisp native Unicode math while skipping fenced/inline code and currency amounts
 /// (e.g. `$19.99` and `$49.99`). Preserves exact line counts for accurate `source_line` mapping.
 pub fn preprocess_markdown_math(markdown: &str) -> String {
+    preprocess_math_inner(markdown, true)
+}
+
+/// Pre-processes inline `$...$` LaTeX math while leaving display `$$...$$` blocks intact for
+/// `parse_display_math_block` so Reader Mode and HTML export can typeset 2D visual math & MathML.
+pub(crate) fn preprocess_inline_math_only(markdown: &str) -> String {
+    preprocess_math_inner(markdown, false)
+}
+
+fn preprocess_math_inner(markdown: &str, convert_display: bool) -> String {
     if !markdown.contains('$') {
         return markdown.to_owned();
     }
@@ -41,7 +51,11 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
         if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
             let inner = trimmed[2..trimmed.len() - 2].trim();
             if !inner.is_empty() {
-                out_lines.push(render_latex_math(inner));
+                if convert_display {
+                    out_lines.push(render_latex_math(inner));
+                } else {
+                    out_lines.push(line.to_owned());
+                }
                 i += 1;
                 continue;
             }
@@ -58,18 +72,24 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
                 }
             }
             if let Some(close) = end_idx {
-                let mut inner_parts = Vec::new();
-                for inner_line in &lines[i + 1..close] {
-                    let clean = inner_line.strip_suffix('\r').unwrap_or(inner_line).trim();
-                    if !clean.is_empty() {
-                        inner_parts.push(clean);
+                if convert_display {
+                    let mut inner_parts = Vec::new();
+                    for inner_line in &lines[i + 1..close] {
+                        let clean = inner_line.strip_suffix('\r').unwrap_or(inner_line).trim();
+                        if !clean.is_empty() {
+                            inner_parts.push(clean);
+                        }
                     }
-                }
-                let rendered = render_latex_math(&inner_parts.join(" "));
-                out_lines.push(rendered);
-                // Emit empty lines to preserve exact line numbering for downstream headings.
-                for _ in i + 1..=close {
-                    out_lines.push(String::new());
+                    let rendered = render_latex_math(&inner_parts.join(" "));
+                    out_lines.push(rendered);
+                    // Emit empty lines to preserve exact line numbering for downstream headings.
+                    for _ in i + 1..=close {
+                        out_lines.push(String::new());
+                    }
+                } else {
+                    for raw in &lines[i..=close] {
+                        out_lines.push(raw.strip_suffix('\r').unwrap_or(raw).to_owned());
+                    }
                 }
                 i = close + 1;
                 continue;
@@ -81,6 +101,56 @@ pub fn preprocess_markdown_math(markdown: &str) -> String {
     }
 
     out_lines.join("\n")
+}
+
+/// Parses a single-line (`$$ ... $$`) or multi-line (`$$\n...\n$$`) display math block at `lines[i]`.
+pub(crate) fn parse_display_math_block(
+    lines: &[&str],
+    i: usize,
+    src_line: usize,
+) -> Option<(crate::core::reader::DocBlock, usize)> {
+    let trimmed = lines[i].trim();
+    if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
+        let inner = trimmed[2..trimmed.len() - 2].trim();
+        if !inner.is_empty() {
+            return Some((
+                crate::core::reader::DocBlock::MathBlock {
+                    latex: inner.to_owned(),
+                    fallback: render_latex_math(inner),
+                    source_line: src_line,
+                },
+                i + 1,
+            ));
+        }
+    }
+    if trimmed == "$$" {
+        for (offset, candidate) in lines[i + 1..].iter().enumerate() {
+            if candidate.trim() == "$$" {
+                let close = i + 1 + offset;
+                let mut parts = Vec::new();
+                for l in &lines[i + 1..close] {
+                    let c = l.trim();
+                    if !c.is_empty() {
+                        parts.push(c);
+                    }
+                }
+                if !parts.is_empty() {
+                    let latex = parts.join(" ");
+                    let fallback = render_latex_math(&latex);
+                    return Some((
+                        crate::core::reader::DocBlock::MathBlock {
+                            latex,
+                            fallback,
+                            source_line: src_line,
+                        },
+                        close + 1,
+                    ));
+                }
+                return None;
+            }
+        }
+    }
+    None
 }
 
 /// Maximum recursion depth for nested LaTeX groups (`^{...}`, `\frac`, `\sqrt`) to prevent
@@ -130,32 +200,19 @@ fn render_latex_math_inner(latex: &str, depth: usize) -> String {
                     i += 1;
                 }
             }
-            '^' => {
+            '^' | '_' => {
                 i += 1;
                 if let Some(arg) = consume_math_arg(&chars, &mut i) {
                     let rendered_arg = render_latex_math_inner(&arg, depth + 1);
-                    if let Some(sup) = to_superscript(&rendered_arg) {
-                        out.push_str(&sup);
+                    let mapped = if ch == '^' {
+                        to_superscript(&rendered_arg)
                     } else {
-                        out.push('^');
-                        if rendered_arg.chars().count() > 1 {
-                            out.push('(');
-                            out.push_str(&rendered_arg);
-                            out.push(')');
-                        } else {
-                            out.push_str(&rendered_arg);
-                        }
-                    }
-                }
-            }
-            '_' => {
-                i += 1;
-                if let Some(arg) = consume_math_arg(&chars, &mut i) {
-                    let rendered_arg = render_latex_math_inner(&arg, depth + 1);
-                    if let Some(sub) = to_subscript(&rendered_arg) {
-                        out.push_str(&sub);
+                        to_subscript(&rendered_arg)
+                    };
+                    if let Some(script) = mapped {
+                        out.push_str(&script);
                     } else {
-                        out.push('_');
+                        out.push(ch);
                         if rendered_arg.chars().count() > 1 {
                             out.push('(');
                             out.push_str(&rendered_arg);
@@ -338,13 +395,7 @@ fn handle_latex_command(cmd: &str, chars: &[char], i: &mut usize, out: &mut Stri
             out.push('√');
             if let Some(arg) = consume_math_arg(chars, i) {
                 let rendered = render_latex_math_inner(&arg, depth + 1);
-                if is_simple_token(&rendered) {
-                    out.push_str(&rendered);
-                } else {
-                    out.push('(');
-                    out.push_str(&rendered);
-                    out.push(')');
-                }
+                push_grouped(&rendered, out);
             }
             return;
         }
@@ -369,22 +420,20 @@ fn handle_latex_command(cmd: &str, chars: &[char], i: &mut usize, out: &mut Stri
     }
 }
 
+fn push_grouped(s: &str, out: &mut String) {
+    if is_simple_token(s) {
+        out.push_str(s);
+    } else {
+        out.push('(');
+        out.push_str(s);
+        out.push(')');
+    }
+}
+
 fn format_fraction(num: &str, den: &str, out: &mut String) {
-    if is_simple_token(num) {
-        out.push_str(num);
-    } else {
-        out.push('(');
-        out.push_str(num);
-        out.push(')');
-    }
+    push_grouped(num, out);
     out.push('/');
-    if is_simple_token(den) {
-        out.push_str(den);
-    } else {
-        out.push('(');
-        out.push_str(den);
-        out.push(')');
-    }
+    push_grouped(den, out);
 }
 
 fn is_simple_token(s: &str) -> bool {

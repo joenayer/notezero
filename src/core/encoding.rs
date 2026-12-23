@@ -23,12 +23,29 @@ impl Encoding {
     }
 
     pub fn from_config(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "utf8bom" | "utf-8-bom" | "utf-8 with bom" => Self::Utf8Bom,
-            "utf16le" | "utf-16le" | "utf-16 le" => Self::Utf16Le,
-            "utf16be" | "utf-16be" | "utf-16 be" => Self::Utf16Be,
-            "ansi" | "windows-1252" | "cp1252" => Self::Ansi,
-            _ => Self::Utf8,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("utf8bom")
+            || t.eq_ignore_ascii_case("utf-8-bom")
+            || t.eq_ignore_ascii_case("utf-8 with bom")
+        {
+            Self::Utf8Bom
+        } else if t.eq_ignore_ascii_case("utf16le")
+            || t.eq_ignore_ascii_case("utf-16le")
+            || t.eq_ignore_ascii_case("utf-16 le")
+        {
+            Self::Utf16Le
+        } else if t.eq_ignore_ascii_case("utf16be")
+            || t.eq_ignore_ascii_case("utf-16be")
+            || t.eq_ignore_ascii_case("utf-16 be")
+        {
+            Self::Utf16Be
+        } else if t.eq_ignore_ascii_case("ansi")
+            || t.eq_ignore_ascii_case("windows-1252")
+            || t.eq_ignore_ascii_case("cp1252")
+        {
+            Self::Ansi
+        } else {
+            Self::Utf8
         }
     }
 
@@ -69,10 +86,13 @@ impl LineEnding {
     }
 
     pub fn from_config(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "lf" | "unix" => Self::Lf,
-            "cr" | "mac" => Self::Cr,
-            _ => Self::Crlf,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("lf") || t.eq_ignore_ascii_case("unix") {
+            Self::Lf
+        } else if t.eq_ignore_ascii_case("cr") || t.eq_ignore_ascii_case("mac") {
+            Self::Cr
+        } else {
+            Self::Crlf
         }
     }
 

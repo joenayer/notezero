@@ -131,6 +131,15 @@ pub fn write_escaped_str(s: &str, out: &mut String) {
     out.push('"');
 }
 
+#[inline(never)]
+fn err_at(msg: &str, pos: usize) -> String {
+    let mut s = String::with_capacity(msg.len() + 16);
+    s.push_str(msg);
+    s.push_str(" at byte ");
+    let _ = write!(s, "{pos}");
+    s
+}
+
 /// Parses a JSON value from `input`, rejecting trailing garbage or nesting deeper than `MAX_JSON_DEPTH`.
 pub fn parse_json(input: &str) -> Result<JsonValue, String> {
     let mut parser = Parser {
@@ -140,7 +149,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, String> {
     let val = parser.parse_value(0)?;
     parser.skip_ws();
     if parser.pos < parser.bytes.len() {
-        return Err(format!("trailing characters at byte {}", parser.pos));
+        return Err(err_at("trailing characters", parser.pos));
     }
     Ok(val)
 }
@@ -178,7 +187,7 @@ impl<'a> Parser<'a> {
             Some(b'[') => self.parse_array(depth + 1),
             Some(b'{') => self.parse_object(depth + 1),
             Some(b'-') | Some(b'0'..=b'9') => self.parse_number(),
-            _ => Err(format!("unexpected token at byte {}", self.pos)),
+            _ => Err(err_at("unexpected token", self.pos)),
         }
     }
 
@@ -187,7 +196,7 @@ impl<'a> Parser<'a> {
             self.pos += lit.len();
             Ok(val)
         } else {
-            Err(format!("invalid literal at byte {}", self.pos))
+            Err(err_at("invalid literal", self.pos))
         }
     }
 
@@ -201,7 +210,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         if self.pos == digit_start {
-            return Err(format!("invalid number at byte {start}"));
+            return Err(err_at("invalid number", start));
         }
         let int_end = self.pos;
         // Accept fractional/exponent parts syntactically without pulling dec2flt.
@@ -224,13 +233,13 @@ impl<'a> Parser<'a> {
             .map_err(|_| "invalid utf-8 in number".to_string())?;
         let n = int_slice
             .parse::<i64>()
-            .map_err(|_| format!("integer out of range at byte {start}"))?;
+            .map_err(|_| err_at("integer out of range", start))?;
         Ok(JsonValue::Int(n))
     }
 
     fn parse_string(&mut self) -> Result<String, String> {
         if self.peek() != Some(b'"') {
-            return Err(format!("expected '\"' at byte {}", self.pos));
+            return Err(err_at("expected '\"'", self.pos));
         }
         self.pos += 1;
         let mut out = String::new();
@@ -273,10 +282,10 @@ impl<'a> Parser<'a> {
                             out.push(char::from_u32(u32::from(code)).unwrap_or('\u{FFFD}'));
                         }
                     }
-                    _ => return Err(format!("invalid escape at byte {}", self.pos)),
+                    _ => return Err(err_at("invalid escape", self.pos)),
                 }
             } else if b < 0x20 {
-                return Err(format!("unescaped control char at byte {}", self.pos));
+                return Err(err_at("unescaped control char", self.pos));
             } else {
                 let rest = std::str::from_utf8(&self.bytes[self.pos..])
                     .map_err(|_| "invalid utf-8 in string".to_string())?;
@@ -317,7 +326,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     return Ok(JsonValue::Array(items));
                 }
-                _ => return Err(format!("expected ',' or ']' at byte {}", self.pos)),
+                _ => return Err(err_at("expected ',' or ']'", self.pos)),
             }
         }
     }
@@ -335,7 +344,7 @@ impl<'a> Parser<'a> {
             let key = self.parse_string()?;
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return Err(format!("expected ':' at byte {}", self.pos));
+                return Err(err_at("expected ':'", self.pos));
             }
             self.pos += 1;
             let val = self.parse_value(depth)?;
@@ -347,7 +356,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     return Ok(JsonValue::Object(entries));
                 }
-                _ => return Err(format!("expected ',' or '}}' at byte {}", self.pos)),
+                _ => return Err(err_at("expected ',' or '}'", self.pos)),
             }
         }
     }

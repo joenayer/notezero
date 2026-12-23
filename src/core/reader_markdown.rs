@@ -18,7 +18,7 @@ pub fn parse_markdown(text: &str) -> Document {
     if let Some(entries) = frontmatter {
         blocks.push(DocBlock::Frontmatter { entries });
     }
-    let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
+    let processed_body = crate::core::reader_math::preprocess_inline_math_only(body);
     let lines: Vec<&str> = processed_body
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
@@ -40,7 +40,7 @@ pub(crate) fn parse_markdown_body_slice(
     line_bias: usize,
     defs: &[(String, String)],
 ) -> Vec<DocBlock> {
-    let processed_body = crate::core::reader_math::preprocess_markdown_math(body);
+    let processed_body = crate::core::reader_math::preprocess_inline_math_only(body);
     let lines: Vec<&str> = processed_body
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
@@ -376,6 +376,14 @@ fn parse_blocks(
                 }
             };
             blocks.push(blk);
+            continue;
+        }
+        // Display LaTeX math block (`$$...$$`)
+        if let Some((blk, next_i)) =
+            crate::core::reader_math::parse_display_math_block(lines, i, src_line)
+        {
+            blocks.push(blk);
+            i = next_i;
             continue;
         }
         // ATX Heading

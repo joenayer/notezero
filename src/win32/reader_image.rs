@@ -390,6 +390,71 @@ pub(crate) fn try_render_mermaid_block(
     Some(y + sh + pad6 * 2)
 }
 
+/// Renders a 2D visual LaTeX display math block (`$$...$$`) via native Win32 GDI.
+pub(crate) fn render_math_block(
+    ctx: &mut PaintCtx<'_>,
+    latex: &str,
+    left: i32,
+    y: i32,
+    max_w: i32,
+) -> i32 {
+    let scene = notezero::core::reader_math_visual::layout_math_scene(latex);
+    let dpi = ctx.dpi;
+    let pad6 = scale_dp(6, dpi);
+    let raw_w = scale_dp(scene.width as i32, dpi).max(1);
+    let raw_h = scale_dp(scene.height as i32, dpi).max(1);
+    let sw = raw_w.min(max_w.max(1));
+    let sh = (raw_h.saturating_mul(sw) / raw_w).max(1);
+    let box_left = left + ((max_w - sw) / 2).max(0);
+    let sc = SceneScale {
+        l: box_left,
+        t: y,
+        w: sw,
+        h: sh,
+        dw: (scene.width as i32).max(1),
+        dh: (scene.height as i32).max(1),
+    };
+    if !ctx.dry_run && y - ctx.scroll_y + sh >= 0 && y - ctx.scroll_y <= ctx.view_h {
+        ctx.draw_round_card(
+            box_left,
+            y,
+            box_left + sw,
+            y + sh,
+            ctx.palette.code_bg,
+            ctx.palette.border,
+        );
+        unsafe {
+            let pen = CreatePen(PS_SOLID, 1, ctx.palette.text_primary);
+            let old = SelectObject(ctx.dc, pen);
+            for seg in &scene.segs {
+                let (x1, y1) = sc.pt(seg.x1, seg.y1);
+                let (x2, y2) = sc.pt(seg.x2, seg.y2);
+                gdi_seg(ctx.dc, x1, y1 - ctx.scroll_y, x2, y2 - ctx.scroll_y);
+            }
+            SelectObject(ctx.dc, old);
+            DeleteObject(pen);
+        }
+        for run in &scene.runs {
+            let (rx, ry) = sc.pt(run.x, run.y);
+            let col = if run.small {
+                ctx.palette.text_muted
+            } else {
+                ctx.palette.text_primary
+            };
+            draw_mermaid_text(
+                ctx,
+                rx,
+                ry,
+                &run.text,
+                (box_left + sw - rx).max(8),
+                false,
+                col,
+            );
+        }
+    }
+    y + sh + pad6 * 2
+}
+
 /// If the active tab is a writable Markdown file and the Win32 clipboard holds a `CF_DIB`
 /// image (without `CF_UNICODETEXT`), saves it to `<doc_dir>/assets/pasted-<ts>.png` and
 /// inserts `![pasted image](assets/...)` at the caret. Returns `true` if handled.

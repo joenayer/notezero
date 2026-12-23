@@ -65,6 +65,10 @@ fn collect_all_block_text(blocks: &[DocBlock]) -> String {
                     out.push('\n');
                 }
             }
+            DocBlock::MathBlock { fallback, .. } => {
+                out.push_str(fallback);
+                out.push('\n');
+            }
             DocBlock::ThematicBreak => {}
         }
     }

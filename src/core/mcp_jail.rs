@@ -7,6 +7,20 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+fn err_io(prefix: &str, target: &str, e: &std::io::Error) -> String {
+    format!("{prefix} '{target}': {e}")
+}
+
+fn err_msg(prefix: &str, target: &str, suffix: &str) -> String {
+    let mut s = String::with_capacity(prefix.len() + target.len() + suffix.len() + 4);
+    s.push_str(prefix);
+    s.push_str(" '");
+    s.push_str(target);
+    s.push('\'');
+    s.push_str(suffix);
+    s
+}
+
 /// Root-confinement policy enforced by the MCP server for file reads and writes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct McpPathJail {
@@ -24,19 +38,17 @@ impl McpPathJail {
     pub fn from_roots(read_roots: &[String], write_roots: &[String]) -> Result<Self, String> {
         let mut r = Vec::with_capacity(read_roots.len());
         for raw in read_roots {
-            let canon =
-                fs::canonicalize(raw).map_err(|e| format!("Invalid read root '{raw}': {e}"))?;
+            let canon = fs::canonicalize(raw).map_err(|e| err_io("Invalid read root", raw, &e))?;
             if canon.is_dir() {
-                fs::read_dir(&canon).map_err(|e| format!("Invalid read root '{raw}': {e}"))?;
+                fs::read_dir(&canon).map_err(|e| err_io("Invalid read root", raw, &e))?;
             }
             r.push(canon);
         }
         let mut w = Vec::with_capacity(write_roots.len());
         for raw in write_roots {
-            let canon =
-                fs::canonicalize(raw).map_err(|e| format!("Invalid write root '{raw}': {e}"))?;
+            let canon = fs::canonicalize(raw).map_err(|e| err_io("Invalid write root", raw, &e))?;
             if canon.is_dir() {
-                fs::read_dir(&canon).map_err(|e| format!("Invalid write root '{raw}': {e}"))?;
+                fs::read_dir(&canon).map_err(|e| err_io("Invalid write root", raw, &e))?;
             }
             w.push(canon);
         }
@@ -58,14 +70,16 @@ impl McpPathJail {
             return Ok(path.to_path_buf());
         }
         let canon = fs::canonicalize(path)
-            .map_err(|e| format!("Path denied or unreadable '{raw_path}': {e}"))?;
+            .map_err(|e| err_io("Path denied or unreadable", raw_path, &e))?;
         if self.read_roots.iter().any(|root| canon.starts_with(root))
             || self.write_roots.iter().any(|root| canon.starts_with(root))
         {
             Ok(canon)
         } else {
-            Err(format!(
-                "Path '{raw_path}' escapes allowed MCP read root(s)"
+            Err(err_msg(
+                "Path",
+                raw_path,
+                " escapes allowed MCP read root(s)",
             ))
         }
     }
@@ -78,8 +92,10 @@ impl McpPathJail {
             return Ok(path.to_path_buf());
         }
         if self.write_roots.is_empty() {
-            return Err(format!(
-                "Write denied for '{raw_path}': MCP server is confined to read-only root(s)"
+            return Err(err_msg(
+                "Write denied for",
+                raw_path,
+                ": MCP server is confined to read-only root(s)",
             ));
         }
         let resolved = resolve_for_write(path)?;
@@ -90,8 +106,10 @@ impl McpPathJail {
         {
             Ok(resolved)
         } else {
-            Err(format!(
-                "Path '{raw_path}' escapes allowed MCP write root(s)"
+            Err(err_msg(
+                "Path",
+                raw_path,
+                " escapes allowed MCP write root(s)",
             ))
         }
     }
@@ -100,25 +118,19 @@ impl McpPathJail {
 /// Canonicalizes an existing file or, for a not-yet-created file, canonicalizes its nearest
 /// existing ancestor directory and appends clean normal path components (rejecting `..`).
 fn resolve_for_write(path: &Path) -> Result<PathBuf, String> {
+    let disp = path.to_string_lossy();
     if path.exists() {
-        return fs::canonicalize(path)
-            .map_err(|e| format!("Failed to canonicalize '{}': {e}", path.display()));
+        return fs::canonicalize(path).map_err(|e| err_io("Failed to canonicalize", &disp, &e));
     }
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = path;
     while !cur.exists() {
         let Some(name) = cur.file_name() else {
-            return Err(format!(
-                "Cannot resolve parent directory for '{}'",
-                path.display()
-            ));
+            return Err(err_msg("Cannot resolve parent directory for", &disp, ""));
         };
         tail.push(name.to_os_string());
         let Some(parent) = cur.parent() else {
-            return Err(format!(
-                "Cannot resolve parent directory for '{}'",
-                path.display()
-            ));
+            return Err(err_msg("Cannot resolve parent directory for", &disp, ""));
         };
         if parent.as_os_str().is_empty() {
             cur = Path::new(".");
@@ -128,14 +140,16 @@ fn resolve_for_write(path: &Path) -> Result<PathBuf, String> {
     }
     for comp in path.components() {
         if matches!(comp, Component::ParentDir) {
-            return Err(format!(
-                "Parent traversal '..' not allowed in new write path '{}'",
-                path.display()
+            return Err(err_msg(
+                "Parent traversal '..' not allowed in new write path",
+                &disp,
+                "",
             ));
         }
     }
+    let cur_disp = cur.to_string_lossy();
     let mut base = fs::canonicalize(cur)
-        .map_err(|e| format!("Failed to canonicalize ancestor '{}': {e}", cur.display()))?;
+        .map_err(|e| err_io("Failed to canonicalize ancestor", &cur_disp, &e))?;
     for seg in tail.into_iter().rev() {
         base.push(seg);
     }

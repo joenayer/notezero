@@ -86,21 +86,9 @@ fn try_pem_private_key(input: &str, pos: usize) -> Option<SecretMatch> {
 }
 
 fn try_credentialed_uri(input: &str, pos: usize) -> Option<SecretMatch> {
-    const SCHEMES: &[&str] = &[
-        "postgres://",
-        "postgresql://",
-        "mysql://",
-        "mongodb://",
-        "mongodb+srv://",
-        "redis://",
-        "rediss://",
-        "amqp://",
-        "amqps://",
-        "https://",
-        "http://",
-    ];
+    const SCHEMES: &str = "postgres:// postgresql:// mysql:// mongodb:// mongodb+srv:// redis:// rediss:// amqp:// amqps:// https:// http://";
     let rest = &input[pos..];
-    let scheme = SCHEMES.iter().find(|s| rest.starts_with(**s))?;
+    let scheme = SCHEMES.split(' ').find(|s| rest.starts_with(*s))?;
     let after = &rest[scheme.len()..];
     let stop = after
         .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'))
@@ -151,32 +139,20 @@ fn try_jwt(input: &str, pos: usize) -> Option<SecretMatch> {
 }
 
 fn try_prefixed_token(input: &str, pos: usize) -> Option<SecretMatch> {
-    const PREFIXES: &[(&str, usize, &str)] = &[
-        ("sk-proj-", 24, "API_KEY"),
-        ("sk-ant-", 24, "API_KEY"),
-        ("sk_live_", 20, "STRIPE_KEY"),
-        ("rk_live_", 20, "STRIPE_KEY"),
-        ("github_pat_", 24, "GITHUB_TOKEN"),
-        ("ghp_", 20, "GITHUB_TOKEN"),
-        ("gho_", 20, "GITHUB_TOKEN"),
-        ("ghu_", 20, "GITHUB_TOKEN"),
-        ("ghs_", 20, "GITHUB_TOKEN"),
-        ("ghr_", 20, "GITHUB_TOKEN"),
-        ("xoxb-", 20, "SLACK_TOKEN"),
-        ("xoxp-", 20, "SLACK_TOKEN"),
-        ("xoxa-", 20, "SLACK_TOKEN"),
-        ("xoxr-", 20, "SLACK_TOKEN"),
-        ("AIza", 35, "GOOGLE_API_KEY"),
-        ("AKIA", 20, "AWS_KEY"),
-        ("sk-", 24, "API_KEY"),
-    ];
+    const PREFIXES: &str = "\
+sk-proj- 24 API_KEY sk-ant- 24 API_KEY sk_live_ 20 STRIPE_KEY rk_live_ 20 STRIPE_KEY \
+github_pat_ 24 GITHUB_TOKEN ghp_ 20 GITHUB_TOKEN gho_ 20 GITHUB_TOKEN ghu_ 20 GITHUB_TOKEN \
+ghs_ 20 GITHUB_TOKEN ghr_ 20 GITHUB_TOKEN xoxb- 20 SLACK_TOKEN xoxp- 20 SLACK_TOKEN \
+xoxa- 20 SLACK_TOKEN xoxr- 20 SLACK_TOKEN AIza 35 GOOGLE_API_KEY AKIA 20 AWS_KEY sk- 24 API_KEY";
     let bytes = input.as_bytes();
     if !is_token_boundary_before(bytes, pos) {
         return None;
     }
     let rest = &input[pos..];
-    for &(prefix, min_len, kind) in PREFIXES {
+    let mut it = PREFIXES.split(' ');
+    while let (Some(prefix), Some(min_s), Some(kind)) = (it.next(), it.next(), it.next()) {
         if rest.starts_with(prefix) {
+            let min_len = min_s.parse::<usize>().unwrap_or(20);
             let end = scan_token_end(bytes, pos);
             let len = end - pos;
             if len < min_len {
@@ -358,7 +334,8 @@ fn apply_to_blocks(blocks: &mut [DocBlock]) {
             DocBlock::ThematicBreak
             | DocBlock::Frontmatter { .. }
             | DocBlock::Badge { .. }
-            | DocBlock::DiffLine { .. } => {}
+            | DocBlock::DiffLine { .. }
+            | DocBlock::MathBlock { .. } => {}
         }
     }
 }

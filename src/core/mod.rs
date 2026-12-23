@@ -40,6 +40,8 @@ pub mod reader_html_rich;
 pub mod reader_image;
 pub mod reader_markdown;
 pub mod reader_math;
+pub(crate) mod reader_math_ast;
+pub mod reader_math_visual;
 pub(crate) mod reader_md_inline;
 pub(crate) mod reader_md_tables;
 pub mod reader_mermaid;
@@ -68,33 +70,44 @@ pub mod workspace;
 /// Tiny, zero-allocation, guaranteed $O(n \log n)$ in-place heapsort that avoids
 /// stamping out ~6 KiB of `core::slice::sort` (`driftsort`/`ipnsort`) per monomorphized type.
 pub fn compact_sort_by<T, F: FnMut(&T, &T) -> std::cmp::Ordering>(slice: &mut [T], mut cmp: F) {
+    heapsort_dyn(slice, &mut cmp);
+}
+
+fn heapsort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ordering) {
     let n = slice.len();
     if n < 2 {
         return;
     }
-    let sift = |s: &mut [T], mut root: usize, end: usize, cmp: &mut F| loop {
-        let left = root * 2 + 1;
-        if left >= end {
-            break;
+    fn sift<T>(
+        s: &mut [T],
+        mut root: usize,
+        end: usize,
+        cmp: &mut dyn FnMut(&T, &T) -> std::cmp::Ordering,
+    ) {
+        loop {
+            let left = root * 2 + 1;
+            if left >= end {
+                break;
+            }
+            let right = left + 1;
+            let child = if right < end && cmp(&s[left], &s[right]) == std::cmp::Ordering::Less {
+                right
+            } else {
+                left
+            };
+            if cmp(&s[root], &s[child]) == std::cmp::Ordering::Less {
+                s.swap(root, child);
+                root = child;
+            } else {
+                break;
+            }
         }
-        let right = left + 1;
-        let child = if right < end && cmp(&s[left], &s[right]) == std::cmp::Ordering::Less {
-            right
-        } else {
-            left
-        };
-        if cmp(&s[root], &s[child]) == std::cmp::Ordering::Less {
-            s.swap(root, child);
-            root = child;
-        } else {
-            break;
-        }
-    };
+    }
     for start in (0..n / 2).rev() {
-        sift(slice, start, n, &mut cmp);
+        sift(slice, start, n, cmp);
     }
     for end in (1..n).rev() {
         slice.swap(0, end);
-        sift(slice, 0, end, &mut cmp);
+        sift(slice, 0, end, cmp);
     }
 }

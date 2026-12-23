@@ -7,10 +7,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use notezero::core::design_tokens::SemanticPalette;
+use notezero::core::mermaid_raster::render_math_rgba;
 use notezero::core::mermaid_svg::{render_mermaid_rgba, MermaidScene};
 use notezero::core::reader_image::{
     downscale_rgba, load_local_image, resolve_local_image_path, DecodedImage,
 };
+use notezero::core::reader_math_visual::MathScene;
 use notezero::core::settings::ThemeMode;
 
 use crate::linux::gtk_ffi::{
@@ -188,6 +190,27 @@ unsafe fn try_insert_pixbuf_image(
     insert_rgba_pixbuf(gtk, rdr_buf, scaled, alt)
 }
 
+unsafe fn try_insert_math_pixbuf(
+    gtk: &GtkLib,
+    rdr_buf: GtkTextBuffer,
+    scene: &MathScene,
+    theme: ThemeMode,
+) -> bool {
+    let palette = match theme {
+        ThemeMode::Dark => SemanticPalette::dark_mica(),
+        ThemeMode::Paper => SemanticPalette::warm_paper(),
+        ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
+    };
+    let img = render_math_rgba(scene, &palette);
+    if !insert_rgba_pixbuf(gtk, rdr_buf, img, "") {
+        return false;
+    }
+    let mut end = GtkTextIter::zeroed();
+    (gtk.gtk_text_buffer_get_end_iter)(rdr_buf, &mut end);
+    (gtk.gtk_text_buffer_insert)(rdr_buf, &mut end, cstr("\n\n").as_ptr(), 2);
+    true
+}
+
 unsafe fn try_insert_mermaid_pixbuf(
     gtk: &GtkLib,
     rdr_buf: GtkTextBuffer,
@@ -235,11 +258,18 @@ pub(crate) unsafe fn insert_styled_segments_with_images(
             .iter()
             .find(|(idx, _)| *idx == seg_idx)
             .cloned();
+        let math_match = styled
+            .maths
+            .iter()
+            .find(|(idx, _)| *idx == seg_idx)
+            .cloned();
         let before = (gtk.gtk_text_buffer_get_char_count)(rdr_buf) as isize;
         let inserted_img = if let Some((_, alt, url)) = img_match {
             try_insert_pixbuf_image(gtk, rdr_buf, doc_path, &url, &alt)
         } else if let Some((_, scene)) = mermaid_match {
             try_insert_mermaid_pixbuf(gtk, rdr_buf, &scene, theme)
+        } else if let Some((_, scene)) = math_match {
+            try_insert_math_pixbuf(gtk, rdr_buf, &scene, theme)
         } else {
             false
         };

@@ -359,22 +359,28 @@ pub fn parse_log_doc(text: &str) -> Document {
         });
     }
 
-    let mut parts: Vec<String> = Vec::new();
+    let mut detail = String::with_capacity(64);
+    let mut push_stat = |n: usize, label: &str| {
+        if !detail.is_empty() {
+            detail.push_str(" · ");
+        }
+        let _ = std::fmt::Write::write_fmt(&mut detail, format_args!("{n} {label}"));
+    };
     if fatal_count > 0 {
-        parts.push(format!("{fatal_count} FATAL"));
+        push_stat(fatal_count, "FATAL");
     }
-    parts.push(format!("{error_count} ERROR"));
-    parts.push(format!("{warn_count} WARN"));
-    parts.push(format!("{info_count} INFO"));
+    push_stat(error_count, "ERROR");
+    push_stat(warn_count, "WARN");
+    push_stat(info_count, "INFO");
     if debug_count > 0 {
-        parts.push(format!("{debug_count} DEBUG"));
+        push_stat(debug_count, "DEBUG");
     }
 
     let mut blocks = Vec::with_capacity(log_blocks.len() + 1);
     blocks.push(DocBlock::Badge {
         label: DocFormat::Log.badge().to_owned(),
         ok: fatal_count == 0 && error_count == 0,
-        detail: parts.join(" · "),
+        detail,
     });
     blocks.extend(log_blocks);
 

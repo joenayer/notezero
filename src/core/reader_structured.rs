@@ -4,19 +4,8 @@
 use crate::core::reader::{Align, DocBlock, DocFormat, DocSpan, Document, SpanStyle};
 pub use crate::core::reader_xml::parse_xml_markup_doc;
 
-const SECRET_KEY_PATTERNS: &[&str] = &[
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "API_KEY",
-    "APIKEY",
-    "PRIVATE_KEY",
-    "ACCESS_KEY",
-    "AUTH",
-    "CREDENTIAL",
-    "DATABASE_URL",
-];
+const SECRET_KEY_PATTERNS: &str =
+    "SECRET TOKEN PASSWORD PASSWD API_KEY APIKEY PRIVATE_KEY ACCESS_KEY AUTH CREDENTIAL DATABASE_URL";
 
 const MASK_DOTS: &str = "••••••••";
 
@@ -26,7 +15,9 @@ pub fn is_secret_key(key: &str) -> bool {
     if upper.is_empty() {
         return false;
     }
-    SECRET_KEY_PATTERNS.iter().any(|pat| upper.contains(pat))
+    SECRET_KEY_PATTERNS
+        .split(' ')
+        .any(|pat| upper.contains(pat))
 }
 
 /// Masks a non-empty secret value for screenshare-safe display:
