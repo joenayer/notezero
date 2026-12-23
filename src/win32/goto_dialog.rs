@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::design_tokens::scale_dp;
 use notezero::core::search::parse_goto_line;
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::app_events::ensure_editor_hydrated;
 use crate::win32::theme::{apply_dark_titlebar, Palette, UiFonts};
 use crate::win32::{from_wide, to_wide};
@@ -268,10 +268,7 @@ pub(crate) fn show_goto_line_dialog(app: &mut AppState) {
 
     if let Some(target) = dlg.chosen_line {
         app.jump_to_source_line(target);
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Jumped to line {target} of {total_ln}"
-        )));
-        app.invalidate();
+        app.notify_owned(format!("Jumped to line {target} of {total_ln}"), false);
     }
 }
 

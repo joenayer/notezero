@@ -28,20 +28,21 @@ pub struct StatusNotice {
 }
 
 impl StatusNotice {
-    pub fn info(text: impl Into<String>) -> Self {
+    #[inline(never)]
+    fn make(text: String, warning: bool) -> Self {
         Self {
-            text: text.into(),
-            warning: false,
+            text,
+            warning,
             created_at: std::time::Instant::now(),
         }
     }
 
+    pub fn info(text: impl Into<String>) -> Self {
+        Self::make(text.into(), false)
+    }
+
     pub fn warn(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            warning: true,
-            created_at: std::time::Instant::now(),
-        }
+        Self::make(text.into(), true)
     }
 }
 
@@ -318,5 +319,28 @@ pub fn paint_status_bar(
 
         SelectObject(mem_dc, old_f);
         bb.present();
+    }
+}
+
+impl crate::win32::app::AppState {
+    #[inline(never)]
+    pub(crate) fn set_notice(&mut self, text: String, warning: bool) {
+        self.status_notice = Some(StatusNotice::make(text, warning));
+    }
+
+    #[inline(never)]
+    pub(crate) fn set_notice_str(&mut self, text: &str, warning: bool) {
+        self.status_notice = Some(StatusNotice::make(text.to_owned(), warning));
+    }
+
+    #[inline(never)]
+    pub(crate) fn notify_owned(&mut self, text: String, warning: bool) {
+        self.status_notice = Some(StatusNotice::make(text, warning));
+        self.invalidate();
+    }
+
+    #[inline(never)]
+    pub(crate) fn notify_str(&mut self, text: &str, warning: bool) {
+        self.notify_owned(text.to_owned(), warning);
     }
 }

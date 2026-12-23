@@ -12,7 +12,7 @@ use crate::core::find_in_files::{search_directory, validate_search_root, FindInF
 use crate::core::macros::{parse_macro, replay_macro_checked, MAX_MACRO_OUTPUT_BYTES};
 use crate::core::mcp_jail::McpPathJail;
 use crate::core::mcp_json::{parse_json, JsonValue};
-use crate::core::mcp_schema::MCP_TOOLS_LIST_JSON;
+use crate::core::mcp_schema::mcp_tools_list_json;
 use crate::core::onenote::{is_onenote_extension, try_extract_onenote};
 use crate::core::onenote_store::is_onestore_bytes;
 use crate::core::reader::{detect_format, extract_outline, parse_document};
@@ -81,7 +81,7 @@ fn rpc_err(id: JsonValue, code: i64, message: &str) -> String {
 }
 
 #[inline(never)]
-fn tool_ok(text: String) -> JsonValue {
+fn tool_result(text: String, is_error: bool) -> JsonValue {
     obj(vec![
         (
             "content",
@@ -90,19 +90,37 @@ fn tool_ok(text: String) -> JsonValue {
                 ("text", JsonValue::Str(text)),
             ])]),
         ),
-        ("isError", JsonValue::Bool(false)),
+        ("isError", JsonValue::Bool(is_error)),
     ])
 }
 
 #[inline(never)]
+fn tool_ok(text: String) -> JsonValue {
+    tool_result(text, false)
+}
+
+#[inline(never)]
 fn tool_err(msg: &str) -> JsonValue {
-    obj(vec![
-        (
-            "content",
-            JsonValue::Array(vec![obj(vec![("type", s("text")), ("text", s(msg))])]),
-        ),
-        ("isError", JsonValue::Bool(true)),
-    ])
+    tool_result(msg.to_string(), true)
+}
+
+#[inline(never)]
+fn arg_str<'a>(args: &'a JsonValue, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(JsonValue::as_str)
+}
+
+#[inline(never)]
+fn req_str<'a>(args: &'a JsonValue, key: &str) -> Result<&'a str, JsonValue> {
+    arg_str(args, key).ok_or_else(|| tool_err(&format!("Missing required parameter '{key}'.")))
+}
+
+macro_rules! req {
+    ($args:expr, $key:expr) => {
+        match req_str($args, $key) {
+            Ok(v) => v,
+            Err(e) => return e,
+        }
+    };
 }
 
 /// Processes one newline-delimited JSON-RPC 2.0 request line (unrestricted paths).
@@ -158,7 +176,7 @@ pub fn handle_jsonrpc_line_with_jail(line: &str, jail: &McpPathJail) -> Option<S
         "tools/list" => Some(format!(
             r#"{{"jsonrpc":"2.0","id":{},"result":{{"tools":{}}}}}"#,
             id.to_json_string(),
-            MCP_TOOLS_LIST_JSON
+            mcp_tools_list_json()
         )),
         "tools/call" => {
             let params = req.get("params");
@@ -241,9 +259,7 @@ fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult)
 }
 
 fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'path'.");
-    };
+    let path = req!(args, "path");
     let (text, decoded) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
@@ -267,22 +283,21 @@ fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     };
     let stats = compute_stats(&text);
     tool_ok(format!(
-        "# {path} ({:?}, {:?}, {} lines, {} words)\n{slice}",
-        decoded.encoding, decoded.line_ending, stats.lines, stats.words
+        "# {path} ({}, {}, {} lines, {} words)\n{slice}",
+        decoded.encoding.display_name(),
+        decoded.line_ending.short_name(),
+        stats.lines,
+        stats.words
     ))
 }
 
 fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(root) = args.get("root").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'root'.");
-    };
+    let root = req!(args, "root");
     let checked_root = match jail.check_read(root) {
         Ok(p) => p,
         Err(e) => return tool_err(&e),
     };
-    let Some(query) = args.get("query").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'query'.");
-    };
+    let query = req!(args, "query");
     let inc = args
         .get("include")
         .and_then(JsonValue::as_str)
@@ -333,7 +348,7 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+        .map_or(0u64, |d| d.as_nanos() as u64);
     for attempt in 0u32..16 {
         let tmp = parent.join(format!(".{stem}.nz-{pid}-{nanos}-{attempt}.tmp"));
         if let Ok(mut f) = OpenOptions::new().write(true).create_new(true).open(&tmp) {
@@ -356,18 +371,12 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'path'.");
-    };
+    let path = req!(args, "path");
     if is_onenote_extension(Some(path)) {
         return tool_err("OneNote (.one/.onepkg) files are read-only in NoteZero and cannot be modified in place.");
     }
-    let Some(query) = args.get("query").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'query'.");
-    };
-    let Some(replacement) = args.get("replacement").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'replacement'.");
-    };
+    let query = req!(args, "query");
+    let replacement = req!(args, "replacement");
     let dry_run = args
         .get("dry_run")
         .and_then(JsonValue::as_bool)
@@ -422,12 +431,8 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
 }
 
 fn tool_diff_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(left_path) = args.get("left_path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'left_path'.");
-    };
-    let Some(right_path) = args.get("right_path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'right_path'.");
-    };
+    let left_path = req!(args, "left_path");
+    let right_path = req!(args, "right_path");
     let (left, _) = match read_decoded(left_path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
@@ -441,9 +446,7 @@ fn tool_diff_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
 }
 
 fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'path'.");
-    };
+    let path = req!(args, "path");
     let theme_str = args
         .get("theme")
         .and_then(JsonValue::as_str)
@@ -464,12 +467,8 @@ fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
 }
 
 fn tool_text_ops(args: &JsonValue) -> JsonValue {
-    let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'text'.");
-    };
-    let Some(op) = args.get("op").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'op'.");
-    };
+    let text = req!(args, "text");
+    let op = req!(args, "op");
     let out = match op {
         "sort_asc" => sort_lines(text, 0, text.len(), false).text,
         "sort_desc" => sort_lines(text, 0, text.len(), true).text,
@@ -494,9 +493,7 @@ fn tool_text_ops(args: &JsonValue) -> JsonValue {
 }
 
 fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let Some(path) = args.get("path").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'path'.");
-    };
+    let path = req!(args, "path");
     let (text, _) = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
@@ -521,12 +518,8 @@ fn arg_usize(args: &JsonValue, key: &str, default: usize) -> usize {
 }
 
 fn tool_run_macro(args: &JsonValue) -> JsonValue {
-    let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'text'.");
-    };
-    let Some(script) = args.get("script").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'script'.");
-    };
+    let text = req!(args, "text");
+    let script = req!(args, "script");
     let repeat = arg_usize(args, "repeat", 1);
     let Some(m) = parse_macro(script) else {
         return tool_err("Invalid or empty .nzmacro script.");
@@ -539,12 +532,12 @@ fn tool_run_macro(args: &JsonValue) -> JsonValue {
 }
 
 fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
-    let (text, label) = if let Some(path) = args.get("path").and_then(JsonValue::as_str) {
+    let (text, label) = if let Some(path) = arg_str(args, "path") {
         match read_decoded(path, jail) {
             Ok((t, _)) => (t, Some(path)),
             Err(e) => return tool_err(&e),
         }
-    } else if let Some(t) = args.get("text").and_then(JsonValue::as_str) {
+    } else if let Some(t) = arg_str(args, "text") {
         (t.to_string(), None)
     } else {
         return tool_err("Provide either 'path' or 'text'.");
@@ -552,8 +545,8 @@ fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     let stats = compute_stats(&text);
     let fmt = detect_format(label, &text);
     tool_ok(format!(
-        "format: {:?}\nlines: {}\nwords: {}\nchars: {}\nbytes: {}",
-        fmt,
+        "format: {}\nlines: {}\nwords: {}\nchars: {}\nbytes: {}",
+        fmt.badge(),
         stats.lines,
         stats.words,
         stats.chars,
@@ -562,20 +555,14 @@ fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
 }
 
 fn tool_clean_ai(args: &JsonValue) -> JsonValue {
-    let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'text'.");
-    };
+    let text = req!(args, "text");
     let report = clean_ai_output(text);
     tool_ok(report.text)
 }
 
 fn tool_column_edit(args: &JsonValue) -> JsonValue {
-    let Some(text) = args.get("text").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'text'.");
-    };
-    let Some(op) = args.get("op").and_then(JsonValue::as_str) else {
-        return tool_err("Missing required parameter 'op'.");
-    };
+    let text = req!(args, "text");
+    let op = req!(args, "op");
     let start_line = arg_usize(args, "start_line", 0);
     let col = arg_usize(args, "col", 0);
     let rect = crate::core::multi_cursor::ColumnRect {
@@ -584,7 +571,7 @@ fn tool_column_edit(args: &JsonValue) -> JsonValue {
         left_col: col,
         right_col: arg_usize(args, "end_col", col),
     };
-    let value = args.get("value").and_then(JsonValue::as_str).unwrap_or("");
+    let value = arg_str(args, "value").unwrap_or("");
     match crate::core::multi_cursor::run_column_edit_checked(
         text,
         op,

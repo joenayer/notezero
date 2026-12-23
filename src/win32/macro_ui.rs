@@ -36,9 +36,7 @@ pub(crate) fn toggle_macro_recording(app: &mut AppState) {
         });
     } else {
         app.parity.macro_recorder.start();
-        app.status_notice = Some(StatusNotice::info(
-            "Recording macro... (Ctrl+Shift+R to stop)",
-        ));
+        app.set_notice_str("Recording macro... (Ctrl+Shift+R to stop)", false);
     }
     app.refresh_menus();
     app.invalidate();
@@ -47,21 +45,16 @@ pub(crate) fn toggle_macro_recording(app: &mut AppState) {
 /// Replays the last recorded or loaded macro against the active tab (`Ctrl+Alt+P`).
 pub(crate) fn playback_macro(app: &mut AppState) {
     if app.tab().read_only {
-        app.status_notice = Some(StatusNotice::warn("Document is read-only"));
-        app.invalidate();
+        app.notify_str("Document is read-only", true);
         return;
     }
     if app.parity.macro_recorder.is_recording() {
-        app.status_notice = Some(StatusNotice::warn(
-            "Stop macro recording (Ctrl+Shift+R) before playback",
-        ));
+        app.set_notice_str("Stop macro recording (Ctrl+Shift+R) before playback", true);
         app.invalidate();
         return;
     }
     let Some(m) = app.parity.macro_recorder.last_macro().cloned() else {
-        app.status_notice = Some(StatusNotice::warn(
-            "No macro recorded — press Ctrl+Shift+R to record",
-        ));
+        app.set_notice_str("No macro recorded — press Ctrl+Shift+R to record", true);
         app.invalidate();
         return;
     };
@@ -77,7 +70,7 @@ pub(crate) fn playback_macro(app: &mut AppState) {
     ) {
         Ok(out) => out,
         Err(err) => {
-            app.status_notice = Some(StatusNotice::warn(err));
+            app.set_notice(err, true);
             app.invalidate();
             return;
         }
@@ -96,29 +89,30 @@ pub(crate) fn playback_macro(app: &mut AppState) {
         app.load_active_tab_into_editor();
         mark_content_edited(app);
     }
-    app.status_notice = Some(StatusNotice::info(format!(
-        "Replayed macro '{}' ({steps} steps{})",
-        m.name,
-        if changed { "" } else { ", no changes" }
-    )));
-    app.invalidate();
+    app.notify_owned(
+        format!(
+            "Replayed macro '{}' ({steps} steps{})",
+            m.name,
+            if changed { "" } else { ", no changes" }
+        ),
+        false,
+    );
 }
 
 /// Opens a native Win32 Save dialog to write the last macro as `.nzmacro`.
 pub(crate) fn save_macro_dialog(app: &mut AppState) {
     let Some(m) = app.parity.macro_recorder.last_macro().cloned() else {
-        app.status_notice = Some(StatusNotice::warn("No macro recorded to save"));
-        app.invalidate();
+        app.notify_str("No macro recorded to save", true);
         return;
     };
     if let Some(path) = pick_macro_file(app.hwnd, true, "macro.nzmacro") {
         let content = serialize_macro(&m);
         match atomic_write_file(&path, content.as_bytes()) {
             Ok(()) => {
-                app.status_notice = Some(StatusNotice::info(format!("Saved macro to {path}")));
+                app.set_notice(format!("Saved macro to {path}"), false);
             }
             Err(err) => {
-                app.status_notice = Some(StatusNotice::warn(format!("Save macro failed: {err}")));
+                app.set_notice(format!("Save macro failed: {err}"), true);
             }
         }
         app.invalidate();
@@ -137,15 +131,15 @@ pub(crate) fn load_macro_dialog(app: &mut AppState) {
                         m.steps.len()
                     );
                     app.parity.macro_recorder.set_last(m);
-                    app.status_notice = Some(StatusNotice::info(&msg));
+                    app.set_notice(msg, false);
                     app.refresh_menus();
                 }
                 None => {
-                    app.status_notice = Some(StatusNotice::warn("Invalid or empty .nzmacro file"));
+                    app.set_notice_str("Invalid or empty .nzmacro file", true);
                 }
             },
             Err(err) => {
-                app.status_notice = Some(StatusNotice::warn(format!("Read macro failed: {err}")));
+                app.set_notice(format!("Read macro failed: {err}"), true);
             }
         }
         app.invalidate();

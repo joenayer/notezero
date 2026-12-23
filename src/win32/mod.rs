@@ -20,6 +20,7 @@ pub mod find_in_files_worker;
 pub mod fluent_controls;
 pub mod fluent_draw;
 pub mod focus_ui;
+pub mod fold_ui;
 pub mod goto_dialog;
 pub mod large_file;
 pub mod macro_ui;
@@ -165,6 +166,9 @@ pub const IDM_VIEW_EXIT_COMPARE: usize = 3026;
 pub const IDM_VIEW_WORKSPACE_TREE: usize = 3027;
 pub const IDM_VIEW_MASK_SECRETS: usize = 3028;
 pub const IDM_VIEW_LINE_NUMBERS: usize = 3029;
+pub const IDM_VIEW_FOLD_TOGGLE: usize = 3030;
+pub const IDM_VIEW_FOLD_ALL: usize = 3031;
+pub const IDM_VIEW_UNFOLD_ALL: usize = 3032;
 
 pub const IDM_ENC_UTF8: usize = 4001;
 pub const IDM_ENC_UTF8_BOM: usize = 4002;

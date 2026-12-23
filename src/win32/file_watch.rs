@@ -6,7 +6,7 @@
 
 use notezero::core::file_watch::{evaluate_external_change, ExternalChangeAction, FileStamp};
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::parity_features::{prompt_external_conflict, reload_active_tab_from_disk};
 
 /// Checks the active tab's backing file on disk and auto-reloads (when unmodified) or
@@ -37,8 +37,7 @@ pub(crate) fn check_active_tab_external_change(state: &mut AppState) {
         }
         ExternalChangeAction::FileMissing => {
             state.tab_mut().missing_notified = true;
-            state.status_notice = Some(StatusNotice::warn("File moved or deleted on disk"));
-            state.invalidate();
+            state.notify_str("File moved or deleted on disk", true);
         }
     }
 }

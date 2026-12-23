@@ -28,8 +28,7 @@ use notezero::core::design_tokens::scale_dp;
 use notezero::core::settings::{step_zoom, ReaderMode};
 
 use crate::win32::app::{
-    AppState, StatusNotice, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR,
-    TIMER_LARGE_EDIT_SYNC,
+    AppState, TIMER_CARET_SYNC, TIMER_FILE_WATCH, TIMER_HYDRATE_EDITOR, TIMER_LARGE_EDIT_SYNC,
 };
 use crate::win32::async_load::{TIMER_LOAD_ANIM, WM_APP_FILE_LOADED};
 use crate::win32::command_bar::menu_for_mnemonic_vk;
@@ -400,8 +399,7 @@ fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: 
         if next != state.settings.zoom_percent {
             state.settings.zoom_percent = next;
             state.rebuild_fonts_and_brushes();
-            state.status_notice = Some(StatusNotice::info(format!("Zoom: {next}%")));
-            state.invalidate();
+            state.notify_owned(format!("Zoom: {next}%"), false);
         }
         return;
     }

@@ -86,6 +86,7 @@ pub(crate) struct TabState {
     pub(crate) follow_tail: bool,
     pub(crate) read_only: bool,
     pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
+    pub(crate) fold: notezero::core::code_fold::FoldState,
     pub(crate) cursor_byte: usize,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_col: usize,
@@ -115,6 +116,7 @@ impl TabState {
             follow_tail: false,
             read_only: false,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
+            fold: notezero::core::code_fold::FoldState::default(),
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -497,16 +499,12 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
     let ui_fonts = UiFonts::create(initial_dpi);
     let reader_fonts = ReaderFonts::create(settings.zoom_percent, initial_dpi);
     let find_bar = FindBar::create(hwnd, hinst, ui_fonts.ui, palette.dark);
-    let tooltip_hwnd = create_tooltip_window(hwnd, hinst);
-    let popup_menus = PopupMenus::build();
-    let initial_tab = TabState::new_empty(&settings);
-
     let mut state = Box::new(AppState {
         hwnd,
         hinst,
-        popup_menus,
+        popup_menus: PopupMenus::build(),
         editor: std::ptr::null_mut(),
-        tooltip_hwnd,
+        tooltip_hwnd: create_tooltip_window(hwnd, hinst),
         last_tooltip: String::new(),
         hover_tracking: false,
         dpi: initial_dpi,
@@ -516,9 +514,9 @@ pub fn run_app(opts: LaunchOptions) -> i32 {
         editor_font: std::ptr::null_mut(),
         editor_brush: std::ptr::null_mut(),
         surface_brush: std::ptr::null_mut(),
+        tabs: vec![TabState::new_empty(&settings)],
         settings,
         palette,
-        tabs: vec![initial_tab],
         active: 0,
         tab_bar: TabBarState::default(),
         command_bar: CommandBarState::default(),

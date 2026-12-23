@@ -11,21 +11,15 @@ use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, 
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
 
-use notezero::core::encoding::{
-    compute_stats, convert_line_ending, encode_bytes, is_dot_log, Encoding, LineEnding,
-};
+use notezero::core::encoding::{convert_line_ending, encode_bytes, Encoding, LineEnding};
 use notezero::core::file_watch::FileStamp;
-use notezero::core::reader::{detect_format, extract_outline};
 use notezero::core::settings::ReaderMode;
-use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, TabState};
-use crate::win32::async_load::{decode_file_for_tab, LoadedFileData};
+use crate::win32::async_load::{load_file_worker, LoadedFileData};
 use crate::win32::dialogs::{
-    atomic_write_file, format_local_timestamp, prompt_save_changes, save_file_dialog, show_info,
-    SaveChoice,
+    atomic_write_file, prompt_save_changes, save_file_dialog, show_info, SaveChoice,
 };
-use crate::win32::large_file::{initial_view_mode, is_large_file};
 use crate::win32::reader_view::ReaderViewState;
 use crate::win32::{from_wide, to_wide};
 
@@ -52,8 +46,12 @@ impl AppState {
 
     /// Starts non-blocking background file load + delayed Fluent 2 loading bar.
     pub(crate) fn open_file_async(&mut self, path: &str, force_enc: Option<Encoding>) {
-        self.loader
-            .start_open(self.hwnd, path.to_owned(), force_enc);
+        self.loader.start_open(
+            self.hwnd,
+            path.to_owned(),
+            force_enc,
+            self.settings.mask_secrets,
+        );
         self.invalidate();
     }
 
@@ -117,6 +115,7 @@ impl AppState {
             follow_tail: false,
             read_only: data.read_only,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
+            fold: notezero::core::code_fold::FoldState::default(),
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -143,107 +142,16 @@ impl AppState {
     }
 
     pub(crate) fn open_file(&mut self, path: &str, force_enc: Option<Encoding>) -> bool {
-        let Ok(bytes) = std::fs::read(path) else {
-            show_info(
-                self.hwnd,
-                "NoteZero",
-                &format!("Could not open file:\n{path}"),
-            );
-            return false;
-        };
-        let (mut text, encoding, line_ending, mut stats, read_only) =
-            match decode_file_for_tab(path, bytes, force_enc) {
-                Ok(v) => v,
-                Err(msg) => {
-                    show_info(self.hwnd, "NoteZero", &msg);
-                    return false;
-                }
-            };
-        let mut dirty = false;
-        if !read_only && is_dot_log(&text) {
-            if !text.ends_with('\n') {
-                text.push('\n');
+        match load_file_worker(path, force_enc, self.settings.mask_secrets) {
+            Ok(data) => {
+                self.install_loaded_file(data);
+                true
             }
-            text.push_str(&format_local_timestamp());
-            text.push('\n');
-            stats = compute_stats(&text);
-            dirty = true;
+            Err(msg) => {
+                show_info(self.hwnd, "NoteZero", &msg);
+                false
+            }
         }
-        let title = Path::new(path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(path)
-            .to_owned();
-        let format = detect_format(Some(path), &text);
-        let target_mode = initial_view_mode(format, text.len());
-        let (doc, outline) = if target_mode != ReaderMode::Source {
-            let parsed = crate::win32::large_file::parse_reader_document_with_options(
-                &text,
-                Some(path),
-                self.settings.mask_secrets,
-            );
-            let ol = extract_outline(&parsed);
-            (Some(parsed), ol)
-        } else {
-            (None, Vec::new())
-        };
-        let undo = if is_large_file(text.len()) {
-            UndoStack::new_empty()
-        } else {
-            UndoStack::new(text.clone())
-        };
-        let file_stamp = FileStamp::read_from_path(path);
-        let new_tab = TabState {
-            path: Some(path.to_owned()),
-            title,
-            text,
-            encoding,
-            line_ending,
-            dirty,
-            editor_dirty: false,
-            editor_hydrated_bytes: 0,
-            undo,
-            format,
-            doc,
-            doc_gen: 1,
-            outline,
-            stats,
-            reader: ReaderViewState {
-                unmask_secrets: !self.settings.mask_secrets,
-                ..Default::default()
-            },
-            file_stamp,
-            conflict_notified_stamp: None,
-            missing_notified: false,
-            follow_tail: false,
-            read_only,
-            bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
-            cursor_byte: 0,
-            cursor_line: 1,
-            cursor_col: 1,
-        };
-
-        let reuse = self.tabs.len() == 1
-            && self.tabs[0].path.is_none()
-            && !self.tabs[0].dirty
-            && self.tabs[0].text.is_empty();
-        if reuse {
-            self.tabs[0] = new_tab;
-            self.active = 0;
-        } else {
-            self.sync_from_editor();
-            self.tabs.push(new_tab);
-            self.active = self.tabs.len() - 1;
-        }
-
-        self.settings.reader_mode = target_mode;
-        self.settings.add_recent(path);
-        self.parity.sync_guard.reset();
-        self.session_dirty = true;
-        self.load_active_tab_into_editor();
-        self.layout_children();
-        self.invalidate();
-        true
     }
 
     pub(crate) fn save_tab(&mut self, idx: usize, save_as: bool) -> bool {

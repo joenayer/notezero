@@ -24,7 +24,7 @@ use notezero::core::reader_image::{
     DecodedImage, MAX_DIB_BYTES,
 };
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::reader_view::PaintCtx;
 use crate::win32::to_wide;
 
@@ -476,7 +476,7 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return false,
         Err(err) => {
-            app.status_notice = Some(StatusNotice::warn(err));
+            app.set_notice(err, true);
             app.invalidate();
             return true;
         }
@@ -484,7 +484,7 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
     let img = match dib_to_rgba(&dib_bytes) {
         Ok(img) => img,
         Err(err) => {
-            app.status_notice = Some(StatusNotice::warn(err));
+            app.set_notice(err, true);
             app.invalidate();
             return true;
         }
@@ -498,11 +498,11 @@ pub(crate) fn try_paste_win32_clipboard_image(app: &mut AppState) -> bool {
             unsafe {
                 SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as isize);
             }
-            app.status_notice = Some(StatusNotice::info(snippet));
+            app.set_notice(snippet, false);
             app.invalidate();
         }
         Err(err) => {
-            app.status_notice = Some(StatusNotice::warn(err));
+            app.set_notice(err, true);
             app.invalidate();
         }
     }

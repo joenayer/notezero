@@ -319,8 +319,7 @@ impl AppState {
             IDM_EDIT_COPY => {
                 if self.settings.reader_mode == ReaderMode::Reader {
                     if !copy_text_to_clipboard(self.hwnd, &self.tab().text) {
-                        self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
-                        self.invalidate();
+                        self.notify_str("Clipboard busy — try again", true);
                     }
                 } else {
                     unsafe {
@@ -511,6 +510,9 @@ impl AppState {
                 });
             }
             IDM_VIEW_OUTLINE => self.toggle_outline(),
+            IDM_VIEW_FOLD_TOGGLE => crate::win32::fold_ui::toggle_fold_at_caret(self),
+            IDM_VIEW_FOLD_ALL => crate::win32::fold_ui::fold_all_regions(self),
+            IDM_VIEW_UNFOLD_ALL => crate::win32::fold_ui::unfold_all_regions(self),
             IDM_VIEW_MASK_SECRETS => crate::win32::secret_ui::toggle_mask_secrets(self),
             IDM_VIEW_NEXT_TAB | IDM_VIEW_PREV_TAB => {
                 let len = self.tabs.len();

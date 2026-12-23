@@ -18,7 +18,7 @@ use notezero::core::spellcheck::{
     apply_spell_correction, extract_prose_words, should_spellcheck_path, SpellIssue,
 };
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::{from_wide, to_wide};
 
 const CLSID_SPELL_CHECKER_FACTORY: GUID = GUID {
@@ -211,7 +211,7 @@ pub(crate) fn toggle_spellcheck(state: &mut AppState) {
     } else {
         "OS Spellcheck disabled"
     };
-    state.status_notice = Some(StatusNotice::info(label));
+    state.set_notice_str(label, false);
     state.refresh_menus();
     state.invalidate();
 }
@@ -220,15 +220,15 @@ pub(crate) fn toggle_spellcheck(state: &mut AppState) {
 pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
     state.sync_from_editor();
     if state.tab().read_only {
-        state.status_notice = Some(StatusNotice::warn("Tab is read-only"));
-        state.invalidate();
+        state.notify_str("Tab is read-only", true);
         return;
     }
     let path_hint = state.tab().path.clone();
     if !state.settings.spellcheck_enabled && !should_spellcheck_path(path_hint.as_deref()) {
-        state.status_notice = Some(StatusNotice::info(
+        state.set_notice_str(
             "Spellcheck disabled for code files (enable in Edit menu)",
-        ));
+            false,
+        );
         state.invalidate();
         return;
     }
@@ -245,7 +245,7 @@ pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
             cached_issues = match check_text_os(&text, 64) {
                 Ok(v) => v,
                 Err(msg) => {
-                    state.status_notice = Some(StatusNotice::warn(msg));
+                    state.set_notice_str(msg, true);
                     state.invalidate();
                     return;
                 }
@@ -322,6 +322,6 @@ pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
             skipped_words.len()
         )
     };
-    state.status_notice = Some(StatusNotice::info(notice));
+    state.set_notice(notice, false);
     state.invalidate();
 }

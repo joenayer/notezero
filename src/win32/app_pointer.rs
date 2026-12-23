@@ -406,8 +406,7 @@ impl AppState {
                 }
                 ReaderHit::TaskCheckbox(line_1based) => {
                     if self.tab().read_only {
-                        self.status_notice = Some(StatusNotice::warn("Document is read-only"));
-                        self.invalidate();
+                        self.notify_str("Document is read-only", true);
                         return;
                     }
                     if let Some(updated) = toggle_task_line(&self.tab().text, line_1based) {
@@ -431,7 +430,7 @@ impl AppState {
                         self.status_notice =
                             Some(StatusNotice::info(format_copy_code_notice(&code, &lang)));
                     } else {
-                        self.status_notice = Some(StatusNotice::warn("Clipboard busy — try again"));
+                        self.set_notice_str("Clipboard busy — try again", true);
                     }
                     self.invalidate();
                 }

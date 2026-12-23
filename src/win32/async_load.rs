@@ -24,7 +24,7 @@ use notezero::core::undo::UndoStack;
 
 use crate::win32::dialogs::format_local_timestamp;
 use crate::win32::large_file::{
-    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document,
+    fast_decode_owned, initial_view_mode, is_large_file, parse_reader_document_with_options,
 };
 use crate::win32::theme::Palette;
 
@@ -115,7 +115,13 @@ impl AsyncLoadManager {
 
     /// Spawns a background worker to read, decode, and parse `path` off the UI thread.
     /// Supports concurrent multi-file opens (CLI, drag-and-drop, rapid Ctrl+O) without dropping requests.
-    pub(crate) fn start_open(&mut self, hwnd: HWND, path: String, force_enc: Option<Encoding>) {
+    pub(crate) fn start_open(
+        &mut self,
+        hwnd: HWND,
+        path: String,
+        force_enc: Option<Encoding>,
+        mask_secrets: bool,
+    ) {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let title = Path::new(&path)
@@ -134,7 +140,7 @@ impl AsyncLoadManager {
         let _ = std::thread::Builder::new()
             .name("nz-file-load".to_owned())
             .spawn(move || {
-                let outcome = load_file_worker(&path, force_enc);
+                let outcome = load_file_worker(&path, force_enc, mask_secrets);
                 let _ = tx.send(AsyncLoadResult { id, path, outcome });
                 unsafe {
                     PostMessageW(hwnd_raw as HWND, WM_APP_FILE_LOADED, id, 0);
@@ -241,7 +247,12 @@ pub(crate) fn decode_file_for_tab(
     Ok((text, encoding, line_ending, stats, false))
 }
 
-fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFileData, String> {
+#[inline(never)]
+pub(crate) fn load_file_worker(
+    path: &str,
+    force_enc: Option<Encoding>,
+    mask_secrets: bool,
+) -> Result<LoadedFileData, String> {
     let bytes = std::fs::read(path).map_err(|_| format!("Could not open file:\n{path}"))?;
     let (mut text, encoding, line_ending, mut stats, read_only) =
         decode_file_for_tab(path, bytes, force_enc)?;
@@ -263,7 +274,7 @@ fn load_file_worker(path: &str, force_enc: Option<Encoding>) -> Result<LoadedFil
     let format = detect_format(Some(path), &text);
     let target_mode = initial_view_mode(format, text.len());
     let (doc, outline) = if target_mode != ReaderMode::Source {
-        let parsed = parse_reader_document(&text, Some(path));
+        let parsed = parse_reader_document_with_options(&text, Some(path), mask_secrets);
         let ol = extract_outline(&parsed);
         (Some(parsed), ol)
     } else {

@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Shell::{
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::workspace::{WorkspaceRow, WorkspaceTree};
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 use crate::win32::fluent_draw::fill_round_rect;
 use crate::win32::palette_dialog::show_quick_open_palette;
 use crate::win32::theme::{Palette, UiFonts};
@@ -247,10 +247,13 @@ pub(crate) fn open_workspace_folder(state: &mut AppState) {
     state.parity.workspace.show_files_sidebar = true;
     state.settings.show_outline = true;
     let count = state.parity.workspace.tree.total_files();
-    state.status_notice = Some(StatusNotice::info(format!(
-        "Workspace: {} ({count} files)",
-        state.parity.workspace.tree.root_name()
-    )));
+    state.set_notice(
+        format!(
+            "Workspace: {} ({count} files)",
+            state.parity.workspace.tree.root_name()
+        ),
+        false,
+    );
     state.refresh_menus();
     state.layout_children();
     state.invalidate();
@@ -274,8 +277,7 @@ pub(crate) fn toggle_workspace_tree(state: &mut AppState) {
 /// Opens the `Ctrl+Alt+O` Quick Open fuzzy file switcher over the active workspace.
 pub(crate) fn open_quick_open_dialog(state: &mut AppState) {
     if !ensure_workspace_root(state) {
-        state.status_notice = Some(StatusNotice::warn("Open a folder first"));
-        state.invalidate();
+        state.notify_str("Open a folder first", true);
         return;
     }
     show_quick_open_palette(state);

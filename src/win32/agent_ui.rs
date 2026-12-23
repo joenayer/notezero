@@ -102,6 +102,7 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
         follow_tail: snap.follow_tail,
         read_only: false,
         bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
+        fold: notezero::core::code_fold::FoldState::default(),
         cursor_byte: restored_cursor,
         cursor_line: 1,
         cursor_col: 1,
