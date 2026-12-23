@@ -549,3 +549,47 @@ fn live_collapsed_region_editing_handles_header_deletion_and_no_trailing_newline
         "no-trailing-newline documents must stay exact"
     );
 }
+
+#[test]
+fn brace_folding_handles_nested_js_template_literals_issue_124() {
+    let ts_src = "\
+function render(x) {
+  const s = `outer ${x ? `inner {` : 'ok'} end`;
+  return s;
+}
+function after() {
+  return 1;
+}
+";
+    let regions = detect_fold_regions(ts_src, Some("tmpl.ts"));
+    assert_eq!(regions.len(), 2, "expected 2 regions, got {regions:?}");
+    assert_eq!(
+        (regions[0].start_line, regions[0].end_line, regions[0].level),
+        (0, 3, 0)
+    );
+    assert_eq!(
+        (regions[1].start_line, regions[1].end_line, regions[1].level),
+        (4, 6, 0)
+    );
+
+    // Nested object literal inside `${...}` + escaped `\${` + inner template literal
+    let nested_obj = "\
+function f(a) {
+  const msg = `\\${literal { ${fnCall({ k: `deep }` })} tail`;
+  return msg;
+}
+";
+    let r2 = detect_fold_regions(nested_obj, Some("app.js"));
+    assert_eq!(r2.len(), 1, "expected 1 region, got {r2:?}");
+    assert_eq!((r2[0].start_line, r2[0].end_line, r2[0].level), (0, 3, 0));
+
+    // Go raw strings do NOT interpolate `${...}`
+    let go_src = "func g() {\n    s := `raw ${`\n    _ = s\n}\n";
+    let r3 = detect_fold_regions(go_src, Some("main.go"));
+    assert_eq!(
+        r3.len(),
+        1,
+        "Go raw backticks must not enter JS interpolation"
+    );
+    assert_eq!((r3[0].start_line, r3[0].end_line, r3[0].level), (0, 3, 0));
+}

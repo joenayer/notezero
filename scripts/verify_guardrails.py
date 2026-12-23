@@ -1933,6 +1933,7 @@ def check_v084_code_folding_guard(errors: list[str]) -> None:
         ("tests/code_folding_tests.rs", "fold_state_toggle_enclosing_fold_all_level_projection_and_reconcile"),
         ("tests/code_folding_tests.rs", "fold_regression_depth_multiline_string_same_line_crlf_and_reconcile"),
         ("tests/code_folding_tests.rs", "brace_folding_ignores_js_single_quoted_and_backtick_strings_and_preserves_rust_lifetimes"),
+        ("tests/code_folding_tests.rs", "brace_folding_handles_nested_js_template_literals_issue_124"),
     ]
     for rel, token in required_tokens:
         fp = ROOT / rel

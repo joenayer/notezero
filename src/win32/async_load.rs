@@ -5,7 +5,7 @@
 //! `WM_APP_FILE_LOADED` back to the main window.
 
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -66,23 +66,18 @@ pub(crate) struct AsyncLoadManager {
     epoch: Instant,
     next_id: usize,
     in_flight: Vec<InFlightLoad>,
-    ready: Vec<AsyncLoadResult>,
-    tx: Sender<AsyncLoadResult>,
-    rx: Receiver<AsyncLoadResult>,
+    ready: Arc<Mutex<Vec<AsyncLoadResult>>>,
     pub(crate) bar: LoadBarState,
     pub(crate) reduced_motion: bool,
 }
 
 impl AsyncLoadManager {
     pub(crate) fn new() -> Self {
-        let (tx, rx) = mpsc::channel();
         Self {
             epoch: Instant::now(),
             next_id: 1,
             in_flight: Vec::new(),
-            ready: Vec::new(),
-            tx,
-            rx,
+            ready: Arc::new(Mutex::new(Vec::new())),
             bar: LoadBarState::new(),
             reduced_motion: query_reduced_motion(),
         }
@@ -131,7 +126,7 @@ impl AsyncLoadManager {
             .to_owned();
         self.in_flight.push(InFlightLoad { id, title });
 
-        let tx = self.tx.clone();
+        let ready = Arc::clone(&self.ready);
         let now = self.now_ms();
         self.bar.begin_load(now);
         arm_timer(hwnd);
@@ -141,26 +136,24 @@ impl AsyncLoadManager {
             .name("nz-file-load".to_owned())
             .spawn(move || {
                 let outcome = load_file_worker(&path, force_enc, mask_secrets);
-                let _ = tx.send(AsyncLoadResult { id, path, outcome });
+                if let Ok(mut q) = ready.lock() {
+                    q.push(AsyncLoadResult { id, path, outcome });
+                }
                 unsafe {
                     PostMessageW(hwnd_raw as HWND, WM_APP_FILE_LOADED, id, 0);
                 }
             });
     }
 
-    /// Consumes a completed background load by `msg_id` (draining the shared channel so
+    /// Consumes a completed background load by `msg_id` (draining the shared queue so
     /// concurrent multi-file opens never drop or reorder-stall).
     pub(crate) fn take_completed(&mut self, msg_id: usize) -> Option<AsyncLoadResult> {
-        while let Ok(item) = self.rx.try_recv() {
-            self.ready.push(item);
-        }
-        let fallback = (!self.ready.is_empty()).then_some(0);
-        let pos = self
-            .ready
-            .iter()
-            .position(|r| r.id == msg_id)
-            .or(fallback)?;
-        let res = self.ready.remove(pos);
+        let res = {
+            let mut q = self.ready.lock().ok()?;
+            let fallback = (!q.is_empty()).then_some(0);
+            let pos = q.iter().position(|r| r.id == msg_id).or(fallback)?;
+            q.remove(pos)
+        };
         self.in_flight.retain(|f| f.id != res.id);
         Some(res)
     }
