@@ -185,7 +185,13 @@ pub fn ensure_writable_target(path: &Path) -> std::io::Result<Option<fs::Permiss
     }
 }
 
-fn reject_symlink_or_dir(path: &Path) -> std::io::Result<()> {
+fn reject_non_regular_target(path: &Path) -> std::io::Result<Option<fs::Permissions>> {
+    if path.as_os_str().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target path is empty",
+        ));
+    }
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -195,17 +201,53 @@ fn reject_symlink_or_dir(path: &Path) -> std::io::Result<()> {
             std::io::ErrorKind::InvalidInput,
             "export target is a directory",
         )),
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(meta) if !meta.file_type().is_file() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is not a regular file",
+        )),
+        Ok(meta) => Ok(Some(meta.permissions())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
+fn probe_regular_writable(path: &Path) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x20000 | 0x800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x10000 | 0x800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    let f = opts.open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "export target is not a regular file",
+        ));
+    }
+    Ok(())
+}
+
 /// Atomically writes export bytes to `path` via an exclusive sibling temp file + `sync_all` +
-/// `rename`, refusing live or dangling symbolic link targets and directories.
+/// `rename`, refusing live or dangling symbolic links, directories, non-regular and read-only
+/// targets.
 pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    reject_symlink_or_dir(path)?;
-    let existing_perms = ensure_writable_target(path)?;
+    let existing_perms = reject_non_regular_target(path)?;
+    if let Some(ref perms) = existing_perms {
+        if perms.readonly() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "export target is read-only",
+            ));
+        }
+        probe_regular_writable(path)?;
+    }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -216,22 +258,29 @@ pub fn atomic_write_export_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
         .map_or(0u64, |d| d.as_nanos() as u64);
     for attempt in 0u32..32 {
         let tmp = parent.join(format!(".notezero.tmp.{pid}.{nanos}.{attempt}"));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
             Ok(mut f) => {
                 if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
                     drop(f);
                     let _ = fs::remove_file(&tmp);
                     return Err(e);
                 }
-                drop(f);
                 if let Some(perms) = existing_perms {
-                    let _ = fs::set_permissions(&tmp, perms);
+                    if let Err(e) = f.set_permissions(perms) {
+                        drop(f);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(e);
+                    }
                 }
-                if let Err(e) = reject_symlink_or_dir(path) {
+                drop(f);
+                if let Err(e) = reject_non_regular_target(path) {
                     let _ = fs::remove_file(&tmp);
                     return Err(e);
                 }

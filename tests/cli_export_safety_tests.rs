@@ -96,10 +96,57 @@ fn cli_export_pdf_and_html_refuse_live_and_dangling_symlinks() {
             !output.status.success(),
             "{flag} must fail on dangling symlink"
         );
+        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        assert!(
+            stderr.contains("symlink") || stderr.contains("symbolic link"),
+            "{flag} dangling symlink stderr should mention symlink, got: {stderr}"
+        );
+        assert!(
+            fs::symlink_metadata(out)
+                .expect("dangling symlink metadata")
+                .file_type()
+                .is_symlink(),
+            "{flag} must leave dangling symlink untouched"
+        );
         assert!(
             !missing_target.exists(),
             "{flag} must not create dangling symlink target"
         );
+    }
+
+    // Read-only target and 0o600 permission preservation.
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let ro_pdf = dir.join("readonly.pdf");
+        fs::write(&ro_pdf, "LOCKED").expect("write readonly.pdf");
+        fs::set_permissions(&ro_pdf, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+        let ro_res = Command::new(notezero_bin())
+            .args([
+                "--export-pdf",
+                src.to_str().unwrap(),
+                ro_pdf.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run --export-pdf on read-only target");
+        assert!(!ro_res.status.success(), "must refuse read-only target");
+        assert_eq!(fs::read_to_string(&ro_pdf).expect("read locked"), "LOCKED");
+        let _ = fs::set_permissions(&ro_pdf, fs::Permissions::from_mode(0o644));
+
+        let priv_html = dir.join("private.html");
+        fs::write(&priv_html, "old").expect("write private.html");
+        fs::set_permissions(&priv_html, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+        let priv_res = Command::new(notezero_bin())
+            .args([
+                "--export-html",
+                src.to_str().unwrap(),
+                priv_html.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run --export-html on 0600 file");
+        assert!(priv_res.status.success(), "0600 overwrite must succeed");
+        let mode = fs::metadata(&priv_html).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "0600 permissions must be preserved");
     }
 
     assert!(!has_leftover_tmp(&dir));
@@ -149,15 +196,33 @@ fn cli_export_pdf_and_html_write_regular_files_atomically_and_reject_directory()
     let html_text = fs::read_to_string(&html_out).expect("read html");
     assert!(html_text.starts_with("<!DOCTYPE html>"));
 
-    // Directory target must fail cleanly without leaving temp files.
+    // Brand-new (non-existent) target file must also succeed cleanly.
+    let fresh_pdf = dir.join("fresh.pdf");
+    let fresh_res = Command::new(notezero_bin())
+        .args([
+            "--export-pdf",
+            src.to_str().unwrap(),
+            fresh_pdf.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run --export-pdf fresh");
+    assert!(fresh_res.status.success());
+    assert!(fs::read(&fresh_pdf)
+        .expect("read fresh pdf")
+        .starts_with(b"%PDF-1.4"));
+
+    // Directory target must fail cleanly for both PDF and HTML without leaving temp files.
     let sub = dir.join("out_dir");
     fs::create_dir(&sub).expect("create subdir");
-    let dir_res = Command::new(notezero_bin())
-        .args(["--export-pdf", src.to_str().unwrap(), sub.to_str().unwrap()])
-        .output()
-        .expect("run --export-pdf on dir");
-    assert!(!dir_res.status.success());
+    for flag in ["--export-pdf", "--export-html"] {
+        let dir_res = Command::new(notezero_bin())
+            .args([flag, src.to_str().unwrap(), sub.to_str().unwrap()])
+            .output()
+            .expect("run export on dir");
+        assert!(!dir_res.status.success(), "{flag} must reject directory");
+    }
 
     assert!(!has_leftover_tmp(&dir));
+    assert!(!has_leftover_tmp(&sub));
     let _ = fs::remove_dir_all(&dir);
 }

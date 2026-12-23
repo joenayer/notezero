@@ -1952,8 +1952,8 @@ def check_v084_cli_atomic_export_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 70: {rel} must contain {token!r}")
-    main_src = (ROOT / "src/main.rs").read_text(encoding="utf-8")
-    if "std::fs::write(" in main_src:
+    main_fp = ROOT / "src/main.rs"
+    if main_fp.is_file() and "std::fs::write(" in main_fp.read_text(encoding="utf-8"):
         errors.append("Rule 70: src/main.rs must not call raw std::fs::write() for CLI exports")
 
 
