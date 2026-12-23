@@ -298,12 +298,31 @@ fn cli_export_pdf_parses_valid_and_rejects_missing_paths() {
     assert!(help_text().contains("--export-pdf"));
 }
 
+struct TempDirGuard(std::path::PathBuf);
+
+impl TempDirGuard {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        Self(dir)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn cli_export_pdf_writes_valid_pdf_file_end_to_end() {
-    let dir = std::env::temp_dir().join(format!("notezero_pdf_e2e_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let in_path = dir.join("spec.md");
-    let out_path = dir.join("spec.pdf");
+    let dir = TempDirGuard::new("notezero_pdf_e2e");
+    let in_path = dir.path().join("spec.md");
+    let out_path = dir.path().join("spec.pdf");
     std::fs::write(&in_path, "# Release Spec\n\nShipped cleanly.\n").unwrap();
 
     let exe = env!("CARGO_BIN_EXE_notezero");
@@ -319,7 +338,6 @@ fn cli_export_pdf_writes_valid_pdf_file_end_to_end() {
 
     let pdf = std::fs::read(&out_path).expect("read generated pdf");
     assert_valid_pdf_xref(&pdf);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn make_minimal_bmp_24(width: u32, height: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
@@ -371,13 +389,16 @@ fn decode_pdf_rle(data: &[u8]) -> Vec<u8> {
 
 #[test]
 fn pdf_export_embeds_local_png_and_bmp_as_xobject_images() {
-    let dir = std::env::temp_dir().join(format!("notezero_pdf_img_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = TempDirGuard::new("notezero_pdf_img");
     let png = encode_png_rgba(8, 6, &[40, 120, 220, 255].repeat(48)).unwrap();
-    std::fs::write(dir.join("chart.png"), png).unwrap();
-    std::fs::write(dir.join("logo.bmp"), make_minimal_bmp_24(6, 4, 20, 180, 90)).unwrap();
+    std::fs::write(dir.path().join("chart.png"), png).unwrap();
+    std::fs::write(
+        dir.path().join("logo.bmp"),
+        make_minimal_bmp_24(6, 4, 20, 180, 90),
+    )
+    .unwrap();
 
-    let md_path = dir.join("report.md");
+    let md_path = dir.path().join("report.md");
     let md = "# Visual Report\n\n![Revenue Chart](chart.png)\n\n![Brand Logo](logo.bmp)\n";
     let doc = parse_markdown(md);
     let pdf = export_pdf_with_base(&doc, "Visual Report", md_path.to_str());
@@ -399,16 +420,15 @@ fn pdf_export_embeds_local_png_and_bmp_as_xobject_images() {
     assert!(s.contains("/Im2 Do"));
     assert!(s.contains("(Revenue Chart)"));
     assert!(s.contains("(Brand Logo)"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn pdf_export_blocks_path_traversal_and_remote_image_urls() {
-    let root = std::env::temp_dir().join(format!("notezero_pdf_sec_{}", std::process::id()));
-    let sub = root.join("sub");
+    let root = TempDirGuard::new("notezero_pdf_sec");
+    let sub = root.path().join("sub");
     let _ = std::fs::create_dir_all(&sub);
     let png = encode_png_rgba(4, 4, &[255, 0, 0, 255].repeat(16)).unwrap();
-    std::fs::write(root.join("secret.png"), png).unwrap();
+    std::fs::write(root.path().join("secret.png"), png).unwrap();
 
     let md_path = sub.join("doc.md");
     let md = "![Escape](../secret.png)\n\n![Remote](https://example.com/pic.png)\n";
@@ -421,7 +441,6 @@ fn pdf_export_blocks_path_traversal_and_remote_image_urls() {
         !s.contains("/Subtype /Image"),
         "Traversal and remote URLs must never be embedded as PDF images"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -467,8 +486,7 @@ $$
 
 #[test]
 fn pdf_export_run_length_decode_roundtrip_and_alpha_composite() {
-    let dir = std::env::temp_dir().join(format!("notezero_pdf_rle_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = TempDirGuard::new("notezero_pdf_rle");
     // 16x4 image: first pixel semi-transparent red (255,0,0,128) -> (255,127,127), remaining 63
     // pixels semi-transparent black (0,0,0,128) -> (127,127,127) over white, exercising both
     // asymmetric RGB channel ordering and /RunLengthDecode compression.
@@ -478,9 +496,9 @@ fn pdf_export_run_length_decode_roundtrip_and_alpha_composite() {
         rgba.extend_from_slice(&[0u8, 0, 0, 128]);
     }
     let png = encode_png_rgba(16, 4, &rgba).unwrap();
-    std::fs::write(dir.join("alpha.png"), png).unwrap();
+    std::fs::write(dir.path().join("alpha.png"), png).unwrap();
 
-    let md_path = dir.join("a.md");
+    let md_path = dir.path().join("a.md");
     let doc = parse_markdown("![Alpha](alpha.png)\n");
     let pdf = export_pdf_with_base(&doc, "Alpha", md_path.to_str());
     assert_valid_pdf_xref(&pdf);
@@ -512,17 +530,15 @@ fn pdf_export_run_length_decode_roundtrip_and_alpha_composite() {
     assert_eq!(&decoded[0..3], &[255, 127, 127]);
     assert_eq!(&decoded[3..6], &[127, 127, 127]);
     assert_eq!(&decoded[decoded.len() - 3..], &[127, 127, 127]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn cli_export_pdf_embeds_relative_png_from_input_dir() {
-    let dir = std::env::temp_dir().join(format!("notezero_pdf_cli_img_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = TempDirGuard::new("notezero_pdf_cli_img");
     let png = encode_png_rgba(6, 6, &[10, 90, 200, 255].repeat(36)).unwrap();
-    std::fs::write(dir.join("pic.png"), png).unwrap();
-    let in_path = dir.join("notes.md");
-    let out_path = dir.join("notes.pdf");
+    std::fs::write(dir.path().join("pic.png"), png).unwrap();
+    let in_path = dir.path().join("notes.md");
+    let out_path = dir.path().join("notes.pdf");
     std::fs::write(&in_path, "# Notes\n\n![Pic](pic.png)\n").unwrap();
 
     let exe = env!("CARGO_BIN_EXE_notezero");
@@ -541,5 +557,4 @@ fn cli_export_pdf_embeds_relative_png_from_input_dir() {
     let s = String::from_utf8_lossy(&pdf);
     assert!(s.contains("/Subtype /Image"));
     assert!(s.contains("/Im1 Do"));
-    let _ = std::fs::remove_dir_all(&dir);
 }

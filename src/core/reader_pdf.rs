@@ -25,6 +25,7 @@ const CONTENT_W: i32 = PAGE_W - MARGIN * 2;
 const MAX_BLOCK_DEPTH: u8 = 8;
 const MAX_PDF_IMAGE_DIM: u32 = 960;
 const MAX_PDF_IMAGES: usize = 64;
+const MAX_PDF_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PDF_IMG_H_PT: i32 = 340;
 
 #[derive(Clone, Copy)]
@@ -80,6 +81,7 @@ struct PdfBuilder<'a> {
     y: i32,
     outlines: Vec<Bookmark>,
     images: Vec<PdfImage>,
+    image_bytes: usize,
     doc_path: Option<&'a str>,
 }
 
@@ -91,6 +93,7 @@ impl<'a> PdfBuilder<'a> {
             y: PAGE_H - MARGIN,
             outlines: Vec::new(),
             images: Vec::new(),
+            image_bytes: 0,
             doc_path,
         }
     }
@@ -463,14 +466,17 @@ impl<'a> PdfBuilder<'a> {
         if img.width == 0 || img.height == 0 || self.images.len() >= MAX_PDF_IMAGES {
             return false;
         }
-        let scaled = if img.width > MAX_PDF_IMAGE_DIM || img.height > MAX_PDF_IMAGE_DIM {
-            downscale_rgba(img, MAX_PDF_IMAGE_DIM, MAX_PDF_IMAGE_DIM)
+        let encoded = if img.width > MAX_PDF_IMAGE_DIM || img.height > MAX_PDF_IMAGE_DIM {
+            encode_pdf_image(&downscale_rgba(img, MAX_PDF_IMAGE_DIM, MAX_PDF_IMAGE_DIM))
         } else {
-            img.clone()
+            encode_pdf_image(img)
         };
+        if self.image_bytes.saturating_add(encoded.data.len()) > MAX_PDF_IMAGE_BYTES {
+            return false;
+        }
         let (bw, bh) = fit_image_box(
-            scaled.width,
-            scaled.height,
+            encoded.width,
+            encoded.height,
             max_w.max(32) as u32,
             max_h.max(32) as u32,
         );
@@ -478,7 +484,8 @@ impl<'a> PdfBuilder<'a> {
         let draw_h = (bh as i32).max(1);
         let cap_h = if caption.is_some() { 16 } else { 0 };
         self.ensure_space(draw_h + cap_h + 8);
-        self.images.push(encode_pdf_image(&scaled));
+        self.image_bytes += encoded.data.len();
+        self.images.push(encoded);
         let idx = self.images.len();
         let bottom_y = self.y - draw_h;
         self.cur.push('q');

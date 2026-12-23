@@ -757,6 +757,7 @@ def main() -> int:
     check_v084_mermaid_visual_guard(errors)
     check_v084_math_visual_guard(errors)
     check_v084_pdf_export_guard(errors)
+    check_v084_pdf_visual_embed_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -1845,6 +1846,8 @@ def check_v084_pdf_visual_embed_guard(errors: list[str]) -> None:
         ("tests/pdf_export_tests.rs", "pdf_export_embeds_local_png_and_bmp_as_xobject_images"),
         ("tests/pdf_export_tests.rs", "pdf_export_blocks_path_traversal_and_remote_image_urls"),
         ("tests/pdf_export_tests.rs", "pdf_export_renders_visual_mermaid_and_display_math_as_vectors"),
+        ("tests/pdf_export_tests.rs", "pdf_export_run_length_decode_roundtrip_and_alpha_composite"),
+        ("tests/pdf_export_tests.rs", "cli_export_pdf_embeds_relative_png_from_input_dir"),
     ]
     for rel, token in required_tokens:
         fp = ROOT / rel
