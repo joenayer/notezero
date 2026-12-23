@@ -762,6 +762,7 @@ def main() -> int:
     check_v084_pdf_symbol_font_guard(errors)
     check_v084_code_folding_guard(errors)
     check_v084_cli_atomic_export_guard(errors)
+    check_v084_interactive_fold_edit_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -771,7 +772,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (70/70): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (71/71): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1957,6 +1958,41 @@ def check_v084_cli_atomic_export_guard(errors: list[str]) -> None:
     main_fp = ROOT / "src/main.rs"
     if main_fp.is_file() and "std::fs::write(" in main_fp.read_text(encoding="utf-8"):
         errors.append("Rule 70: src/main.rs must not call raw std::fs::write() for CLI exports")
+
+
+def check_v084_interactive_fold_edit_guard(errors: list[str]) -> None:
+    """Rule 71: Lock interactive Win32 click-to-fold gutter + live collapsed-region editing."""
+    required_tokens = [
+        ("src/core/code_fold_edit.rs", "pub struct FoldProjection"),
+        ("src/core/code_fold_edit.rs", "pub fn hidden_line_mask("),
+        ("src/core/code_fold_edit.rs", "pub fn project_editable_view("),
+        ("src/core/code_fold_edit.rs", "pub fn reconcile_projected_edit("),
+        ("src/core/code_fold.rs", "pub use crate::core::code_fold_edit::{"),
+        ("src/win32/fold_ui.rs", "pub(crate) struct FoldUiCache"),
+        ("src/win32/fold_ui.rs", "pub(crate) fn sync_fold_cache("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn fold_column_width("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn editor_load_payload("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn reconcile_editor_text("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn merge_or_reconcile_editor_text("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn is_in_fold_chevron_zone("),
+        ("src/win32/fold_ui.rs", "pub(crate) fn handle_gutter_click("),
+        ("src/win32/app.rs", "editor_load_payload("),
+        ("src/win32/app.rs", "merge_or_reconcile_editor_text("),
+        ("src/win32/commands.rs", "reconcile_active_tab_folds(self);"),
+        ("src/win32/app_pointer.rs", "handle_gutter_click("),
+        ("src/win32/bookmarks_ui.rs", "fold_column_width("),
+        ("src/win32/bookmarks_ui.rs", "sync_fold_cache("),
+        ("tests/code_folding_tests.rs", "interactive_fold_projection_maps_visible_and_source_lines_without_placeholder_pollution"),
+        ("tests/code_folding_tests.rs", "live_collapsed_region_editing_preserves_hidden_lines_and_shifts_folds"),
+        ("tests/code_folding_tests.rs", "live_collapsed_region_editing_handles_header_deletion_and_no_trailing_newline"),
+        ("tests/code_fold_edit_tests.rs", "multiline_edit_touching_collapsed_header_keeps_edited_header_above_hidden_body"),
+        ("tests/code_fold_edit_tests.rs", "nested_collapsed_regions_preserve_inner_fold_state_across_unrelated_edits"),
+        ("tests/code_fold_edit_tests.rs", "adversarial_two_thousand_collapsed_blocks_reconcile_in_linear_time"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 71: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

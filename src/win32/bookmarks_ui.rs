@@ -29,11 +29,11 @@ pub(crate) fn compute_gutter_width(
         return 0;
     }
     let dp = if total_lines >= 100_000 {
-        66
+        78
     } else if total_lines >= 10_000 {
-        58
+        70
     } else {
-        48
+        60
     };
     scale_dp(dp, dpi)
 }
@@ -225,7 +225,7 @@ pub(crate) fn logical_line_for_editor_utf16(
 }
 
 /// Computes the UTF-16 offset of the next logical line after `byte_start` in `text`.
-fn next_logical_line_editor_utf16(
+pub(crate) fn next_logical_line_editor_utf16(
     text: &str,
     byte_start: usize,
     u16_start: usize,
@@ -292,11 +292,26 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
 
         let first_vis = SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as usize;
         let max_rows = ((rect.bottom - rect.top) / line_h + 2) as usize;
-        let total_lines = app.tab().stats.lines.max(1);
+        let tab = app.tab();
+        crate::win32::fold_ui::sync_fold_cache(tab, app.settings.word_wrap);
+        let Ok(cache) = tab.fold_cache.try_borrow() else {
+            return;
+        };
+        let fold_regions = cache.regions.as_slice();
+        let folded = !tab.fold.is_empty();
+        let total_vis_lines = if folded {
+            cache.vis_to_src.len().max(1)
+        } else {
+            tab.stats.lines.max(1)
+        };
         let wrapped = app.settings.word_wrap;
-        let text = &app.tab().text;
+        let text: &str = if folded && wrapped {
+            cache.wrapped_text.as_str()
+        } else {
+            tab.text.as_str()
+        };
 
-        let (mut cur_line0, mut cur_byte, mut cur_u16) = if wrapped {
+        let (mut cur_vis0, mut cur_byte, mut cur_u16) = if wrapped {
             let first_u16 = SendMessageW(editor, EM_LINEINDEX, first_vis, 0).max(0) as usize;
             logical_line_for_editor_utf16(text, first_u16, app.is_richedit)
         } else {
@@ -307,17 +322,22 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
         SetBkMode(hdc, TRANSPARENT as i32);
         let dot_d = scale_dp(8, app.dpi).max(6);
         let pad_x = scale_dp(4, app.dpi);
-        let fold_regions = crate::win32::fold_ui::active_fold_regions(app);
+        let fold_w = crate::win32::fold_ui::fold_column_width(app.dpi);
         let mut last_y: Option<i32> = None;
 
         for _ in 0..(max_rows + 2) {
-            if cur_line0 >= total_lines {
+            if cur_vis0 >= total_vis_lines {
                 break;
             }
+            let src_line0 = if folded {
+                cache.vis_to_src.get(cur_vis0).copied().unwrap_or(cur_vis0)
+            } else {
+                cur_vis0
+            };
             let char_idx = if wrapped {
                 cur_u16 as isize
             } else {
-                SendMessageW(editor, EM_LINEINDEX, cur_line0, 0)
+                SendMessageW(editor, EM_LINEINDEX, cur_vis0, 0)
             };
             if char_idx < 0 {
                 break;
@@ -335,36 +355,12 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                 break;
             }
             if y + line_h >= rect.top {
-                let is_bm = app.tab().bookmarks.contains(cur_line0);
-                let is_cur = app.tab().cursor_line == cur_line0 + 1;
+                let is_bm = app.tab().bookmarks.contains(src_line0);
+                let is_cur = app.tab().cursor_line == cur_vis0 + 1;
                 if is_bm {
                     let cx = rect.left + pad_x + dot_d / 2;
                     let cy = y + line_h / 2;
                     fill_circle(hdc, cx, cy, dot_d, app.palette.accent);
-                } else if let Some(marker) = crate::win32::fold_ui::fold_marker_for_line(
-                    &fold_regions,
-                    &app.tab().fold,
-                    cur_line0,
-                ) {
-                    let mut mr = RECT {
-                        left: rect.left + pad_x,
-                        top: y,
-                        right: rect.left + pad_x + dot_d + 2,
-                        bottom: y + line_h,
-                    };
-                    let col = if marker == "+" {
-                        app.palette.accent
-                    } else {
-                        app.palette.text_muted
-                    };
-                    draw_text_in(
-                        hdc,
-                        std::ptr::null_mut(),
-                        col,
-                        marker,
-                        &mut mr,
-                        DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    );
                 }
                 if app.settings.show_line_numbers {
                     let color = if is_bm {
@@ -377,20 +373,45 @@ pub(crate) fn paint_bookmark_gutter(hdc: HDC, rect: RECT, editor: HWND, app: &Ap
                     let mut num_r = RECT {
                         left: rect.left + pad_x + dot_d + 2,
                         top: y,
-                        right: rect.right - pad_x,
+                        right: rect.right - fold_w,
                         bottom: y + line_h,
                     };
                     draw_text_in(
                         hdc,
                         std::ptr::null_mut(),
                         color,
-                        &(cur_line0 + 1).to_string(),
+                        &(src_line0 + 1).to_string(),
                         &mut num_r,
                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                 }
+                if let Some(marker) = crate::win32::fold_ui::fold_marker_for_line(
+                    fold_regions,
+                    &app.tab().fold,
+                    src_line0,
+                ) {
+                    let mut mr = RECT {
+                        left: rect.right - fold_w,
+                        top: y,
+                        right: rect.right - 2,
+                        bottom: y + line_h,
+                    };
+                    let col = if marker == "▸" {
+                        app.palette.accent
+                    } else {
+                        app.palette.text_muted
+                    };
+                    draw_text_in(
+                        hdc,
+                        std::ptr::null_mut(),
+                        col,
+                        marker,
+                        &mut mr,
+                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
+                }
             }
-            cur_line0 += 1;
+            cur_vis0 += 1;
             if wrapped {
                 if let Some((nb, nu)) =
                     next_logical_line_editor_utf16(text, cur_byte, cur_u16, app.is_richedit)
@@ -413,11 +434,11 @@ mod tests {
     #[test]
     fn issue_97_gutter_width_scales_with_line_count_and_dpi() {
         assert_eq!(compute_gutter_width(false, false, 10, 96), 0);
-        assert_eq!(compute_gutter_width(true, false, 10, 96), 48);
-        assert_eq!(compute_gutter_width(false, true, 10, 96), 48);
-        assert_eq!(compute_gutter_width(true, false, 12_500, 96), 58);
-        assert_eq!(compute_gutter_width(true, false, 150_000, 96), 66);
-        assert!(compute_gutter_width(true, false, 10, 144) > 48);
+        assert_eq!(compute_gutter_width(true, false, 10, 96), 60);
+        assert_eq!(compute_gutter_width(false, true, 10, 96), 60);
+        assert_eq!(compute_gutter_width(true, false, 12_500, 96), 70);
+        assert_eq!(compute_gutter_width(true, false, 150_000, 96), 78);
+        assert!(compute_gutter_width(true, false, 10, 144) > 60);
     }
 
     #[test]

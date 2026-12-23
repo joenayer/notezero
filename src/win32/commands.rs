@@ -557,6 +557,7 @@ impl AppState {
         tab.text = text;
         tab.dirty = !tab.undo.is_at_saved();
         tab.reparse(parse_now);
+        crate::win32::fold_ui::reconcile_active_tab_folds(self);
         self.load_active_tab_into_editor();
         self.invalidate();
     }

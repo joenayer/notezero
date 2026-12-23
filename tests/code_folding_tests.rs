@@ -1,4 +1,6 @@
-use notezero::core::code_fold::{detect_fold_regions, FoldKind, FoldState};
+use notezero::core::code_fold::{
+    detect_fold_regions, project_editable_view, reconcile_projected_edit, FoldKind, FoldState,
+};
 
 #[test]
 fn brace_folding_detects_nested_regions_and_ignores_strings_and_comments() {
@@ -408,5 +410,142 @@ export function Other() {
             rs_regions[0].level
         ),
         (0, 3, 0)
+    );
+}
+
+#[test]
+fn interactive_fold_projection_maps_visible_and_source_lines_without_placeholder_pollution() {
+    let src = "\
+// header
+fn alpha() {
+    let a = 1;
+    let b = 2;
+}
+fn beta() {
+    let c = 3;
+}
+";
+    let regions = detect_fold_regions(src, Some("demo.rs"));
+    let mut fold = FoldState::default();
+    assert_eq!(fold.toggle_at(&regions, 1), Some(true));
+
+    let proj = project_editable_view(src, &regions, &fold);
+    assert_eq!(
+        proj.text,
+        "// header\nfn alpha() {\nfn beta() {\n    let c = 3;\n}\n"
+    );
+    assert!(
+        !proj.text.contains("… ["),
+        "editable projection must never inject display placeholders"
+    );
+    assert_eq!(proj.visible_source_lines, vec![0, 1, 5, 6, 7]);
+    assert_eq!(proj.source_line_for_visual(0), Some(0));
+    assert_eq!(proj.source_line_for_visual(1), Some(1));
+    assert_eq!(proj.source_line_for_visual(2), Some(5));
+    assert_eq!(proj.source_line_for_visual(99), None);
+    // Hidden lines inside alpha (2, 3, 4) map back to alpha's visual header line (1).
+    assert_eq!(proj.visual_line_for_source(2), 1);
+    assert_eq!(proj.visual_line_for_source(4), 1);
+    assert_eq!(proj.visual_line_for_source(5), 2);
+}
+
+#[test]
+fn live_collapsed_region_editing_preserves_hidden_lines_and_shifts_folds() {
+    let canonical = "\
+// top
+fn alpha() {
+    let secret = 42;
+    println!(\"{secret}\");
+}
+fn beta() {
+    let y = 7;
+}
+";
+    let regions = detect_fold_regions(canonical, Some("app.rs"));
+    let mut fold = FoldState::default();
+    assert_eq!(fold.toggle_at(&regions, 1), Some(true));
+
+    // 1. Insert a new line above collapsed fn alpha() and edit beta() below.
+    let edited_vis = "\
+// top
+// added comment
+fn alpha() {
+fn beta() {
+    let y = 99;
+}
+";
+    let merged = reconcile_projected_edit(canonical, edited_vis, &mut fold, Some("app.rs"));
+    let expected = "\
+// top
+// added comment
+fn alpha() {
+    let secret = 42;
+    println!(\"{secret}\");
+}
+fn beta() {
+    let y = 99;
+}
+";
+    assert_eq!(merged, expected);
+    assert!(
+        fold.is_collapsed(2),
+        "collapsed fold must shift from line 1 to line 2"
+    );
+    assert!(!fold.is_collapsed(1));
+
+    // 2. Rename collapsed header line in place while keeping hidden body intact.
+    let edited_header = "\
+// top
+// added comment
+fn alpha_renamed() {
+fn beta() {
+    let y = 99;
+}
+";
+    let merged2 = reconcile_projected_edit(&merged, edited_header, &mut fold, Some("app.rs"));
+    assert!(merged2.contains("fn alpha_renamed() {\n    let secret = 42;\n"));
+    assert!(
+        fold.is_collapsed(2),
+        "in-place header rename keeps region collapsed"
+    );
+
+    // 3. Removing the opening brace on a collapsed header preserves hidden lines and auto-unfolds.
+    let broken_header = "\
+// top
+// added comment
+fn alpha_renamed()
+fn beta() {
+    let y = 99;
+}
+";
+    let merged3 = reconcile_projected_edit(&merged2, broken_header, &mut fold, Some("app.rs"));
+    assert!(
+        merged3.contains("    let secret = 42;\n    println!(\"{secret}\");\n}"),
+        "breaking fold header must never lose hidden lines"
+    );
+    assert!(
+        !fold.is_collapsed(2),
+        "broken fold header must auto-unfold cleanly"
+    );
+}
+
+#[test]
+fn live_collapsed_region_editing_handles_header_deletion_and_no_trailing_newline() {
+    let canonical = "fn a() {\n    hidden();\n}\nfn b() {\n    ok();\n}";
+    let regions = detect_fold_regions(canonical, Some("x.rs"));
+    let mut fold = FoldState::default();
+    assert_eq!(fold.toggle_at(&regions, 0), Some(true));
+
+    // Delete the collapsed header line in the projected editor -> hidden lines spliced back (no silent loss).
+    let edited_vis = "fn b() {\n    ok();\n}";
+    let merged = reconcile_projected_edit(canonical, edited_vis, &mut fold, Some("x.rs"));
+    assert!(
+        merged.contains("    hidden();\n}"),
+        "deleting collapsed header must splice hidden lines rather than silently dropping them"
+    );
+    assert!(fold.is_empty(), "deleted header fold must unfold cleanly");
+    assert!(
+        !merged.ends_with('\n'),
+        "no-trailing-newline documents must stay exact"
     );
 }

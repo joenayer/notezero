@@ -38,10 +38,7 @@ use crate::win32::dialogs::{
 };
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
-use crate::win32::large_file::{
-    fast_utf16_crlf_nul, is_large_file, merge_hydrated_prefix, next_chunk_end,
-    resolve_caret_byte_mode, INITIAL_EDIT_CHUNK_BYTES,
-};
+use crate::win32::large_file::{fast_utf16_crlf_nul, is_large_file, resolve_caret_byte_mode};
 use crate::win32::menu::{build_accelerators, MenuTabState, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
 use crate::win32::parity_features::{
@@ -87,6 +84,7 @@ pub(crate) struct TabState {
     pub(crate) read_only: bool,
     pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
     pub(crate) fold: notezero::core::code_fold::FoldState,
+    pub(crate) fold_cache: std::cell::RefCell<crate::win32::fold_ui::FoldUiCache>,
     pub(crate) cursor_byte: usize,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_col: usize,
@@ -117,6 +115,7 @@ impl TabState {
             read_only: false,
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             fold: notezero::core::code_fold::FoldState::default(),
+            fold_cache: std::cell::RefCell::default(),
             cursor_byte: 0,
             cursor_line: 1,
             cursor_col: 1,
@@ -323,7 +322,7 @@ impl AppState {
         let is_rich = self.is_richedit;
         let tab = self.tab_mut();
         let (normalized, hydrated_prefix_len) =
-            merge_hydrated_prefix(normalized_prefix, &tab.text, tab.editor_hydrated_bytes);
+            crate::win32::fold_ui::merge_or_reconcile_editor_text(tab, normalized_prefix);
         tab.editor_hydrated_bytes = hydrated_prefix_len;
         let mut changed = false;
         tab.editor_dirty = false;
@@ -356,15 +355,11 @@ impl AppState {
             self.create_editor();
         }
         let total_len = self.tab().text.len();
-        let initial_end = if is_large_file(total_len) {
-            next_chunk_end(&self.tab().text, 0, INITIAL_EDIT_CHUNK_BYTES)
-        } else {
-            total_len
-        };
+        let (payload, initial_end) = crate::win32::fold_ui::editor_load_payload(self.tab());
         self.suppress_change = true;
         unsafe {
             SendMessageW(self.editor, WM_SETREDRAW, 0, 0);
-            let wide = fast_utf16_crlf_nul(&self.tab().text[..initial_end]);
+            let wide = fast_utf16_crlf_nul(&payload);
             SetWindowTextW(self.editor, wide.as_ptr());
             drop(wide);
             SendMessageW(self.editor, EM_SETSEL, 0, 0);
