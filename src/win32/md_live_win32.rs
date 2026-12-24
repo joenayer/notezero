@@ -13,7 +13,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::code_assist::{
     clamp_char_boundary, compute_auto_indent, utf8_lf_to_utf16_single_nl,
 };
-use notezero::core::md_list_edit::markdown_list_tab_indent;
+use notezero::core::md_list_edit::{
+    block_tab_indent, markdown_list_tab_indent, markdown_ordered_enter_edit,
+};
 use notezero::core::md_live::{
     active_lines_byte_range, collect_markdown_live_spans_focused, compute_markdown_enter,
     is_markdown_path, MdEnterAction, MdLiveKind, MAX_LIVE_MD_BYTES,
@@ -352,22 +354,27 @@ pub(crate) fn handle_auto_indent(app: &mut AppState, wparam: WPARAM) -> LRESULT 
     1
 }
 
-/// Handles Typora-style `Tab` / `Shift+Tab` inside a Markdown table on Win32.
+/// Handles Notepad++ multi-line block `Tab`/`Shift+Tab` indent/outdent and Typora-style
+/// Markdown table navigation or list `Tab`/`Shift+Tab` indent/outdent on Win32.
 pub(crate) fn try_handle_win32_markdown_table_tab(app: &mut AppState, reverse: bool) -> bool {
     let path = app.tab().path.as_deref();
-    if path.is_some() && !is_markdown_path(path) {
-        return false;
-    }
-    let (sel_s, sel_e) = editor_get_sel_u32(app.editor);
-    let Some(edit) =
-        table_tab_navigate(&app.tab().text, app.tab().cursor_byte, reverse).or_else(|| {
+    let is_md = path.is_none() || is_markdown_path(path);
+    let (sel_s, sel_e) = crate::win32::text_actions::editor_selection_utf8(app);
+    let text = &app.tab().text;
+    let is_multi = sel_s < sel_e && text.get(sel_s..sel_e).is_some_and(|s| s.contains('\n'));
+    let Some(edit) = (if is_multi {
+        block_tab_indent(text, sel_s, sel_e, reverse, is_md)
+    } else if is_md {
+        table_tab_navigate(text, app.tab().cursor_byte, reverse).or_else(|| {
             if sel_s != sel_e {
                 None
             } else {
-                markdown_list_tab_indent(&app.tab().text, app.tab().cursor_byte, reverse)
+                markdown_list_tab_indent(text, app.tab().cursor_byte, reverse)
             }
         })
-    else {
+    } else {
+        None
+    }) else {
         return false;
     };
     apply_win32_table_edit(app, &edit)
@@ -433,6 +440,9 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
     }
     if !is_md {
         return false;
+    }
+    if let Some(edit) = markdown_ordered_enter_edit(&app.tab().text, app.tab().cursor_byte) {
+        return apply_win32_table_edit(app, &edit);
     }
     let Some(action) = compute_markdown_enter(&app.tab().text, app.tab().cursor_byte) else {
         return false;
