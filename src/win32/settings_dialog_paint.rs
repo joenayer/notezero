@@ -75,6 +75,15 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
         let card1 = rc(pad, y, pad + inner_w, y + card1_h);
         fill_and_stroke_round_rect(mem_dc, card1, p.pane_bg, p.border, card_rad);
 
+        let mut dctx = DrawCtx {
+            hdc: mem_dc,
+            palette: &p,
+            fonts: f,
+            hover: st.hover,
+            pressed: st.pressed,
+            dpi,
+            hits: &mut st.hits,
+        };
         let r1_top = y + card_pad;
         draw_label(
             mem_dc,
@@ -89,28 +98,21 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
             p.text_primary,
             DT_LEFT,
         );
-        let theme_seg = rc(
-            pad + scale_dp(122, dpi),
-            r1_top + scale_dp(2, dpi),
-            pad + inner_w - card_pad,
-            r1_top + row_h - scale_dp(2, dpi),
+        dctx.segmented(
+            rc(
+                pad + scale_dp(122, dpi),
+                r1_top + scale_dp(2, dpi),
+                pad + inner_w - card_pad,
+                r1_top + row_h - scale_dp(2, dpi),
+            ),
+            &[
+                ("System", SettingsHit::Theme(ThemeMode::System)),
+                ("Light Mica", SettingsHit::Theme(ThemeMode::Light)),
+                ("Dark Mica", SettingsHit::Theme(ThemeMode::Dark)),
+                ("Warm Paper", SettingsHit::Theme(ThemeMode::Paper)),
+            ],
+            SettingsHit::Theme(settings.theme),
         );
-        let theme_opts = [
-            ("System", SettingsHit::Theme(ThemeMode::System)),
-            ("Light Mica", SettingsHit::Theme(ThemeMode::Light)),
-            ("Dark Mica", SettingsHit::Theme(ThemeMode::Dark)),
-            ("Warm Paper", SettingsHit::Theme(ThemeMode::Paper)),
-        ];
-        let mut dctx = DrawCtx {
-            hdc: mem_dc,
-            palette: &p,
-            fonts: f,
-            hover: st.hover,
-            pressed: st.pressed,
-            dpi,
-            hits: &mut st.hits,
-        };
-        dctx.segmented(theme_seg, &theme_opts, SettingsHit::Theme(settings.theme));
 
         let r2_top = r1_top + row_h + scale_dp(10, dpi);
         draw_label(
@@ -126,19 +128,17 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
             p.text_primary,
             DT_LEFT,
         );
-        let accent_seg = rc(
-            pad + scale_dp(122, dpi),
-            r2_top + scale_dp(2, dpi),
-            pad + inner_w - card_pad,
-            r2_top + row_h - scale_dp(2, dpi),
-        );
-        let accent_opts = [
-            ("Windows Accent", SettingsHit::Accent(AccentMode::System)),
-            ("NoteZero Blue", SettingsHit::Accent(AccentMode::Preset)),
-        ];
         dctx.segmented(
-            accent_seg,
-            &accent_opts,
+            rc(
+                pad + scale_dp(122, dpi),
+                r2_top + scale_dp(2, dpi),
+                pad + inner_w - card_pad,
+                r2_top + row_h - scale_dp(2, dpi),
+            ),
+            &[
+                ("Windows Accent", SettingsHit::Accent(AccentMode::System)),
+                ("NoteZero Blue", SettingsHit::Accent(AccentMode::Preset)),
+            ],
             SettingsHit::Accent(settings.accent_mode),
         );
 
@@ -163,82 +163,62 @@ pub(crate) fn paint_settings_dialog(st: &mut SettingsDlgState<'_>) {
             p.text_primary,
             DT_LEFT,
         );
-        let view_seg = rc(
-            pad + scale_dp(152, dpi),
-            r3_top + scale_dp(2, dpi),
-            pad + inner_w - card_pad,
-            r3_top + row_h - scale_dp(2, dpi),
-        );
-        let view_opts = [
-            ("Reader", SettingsHit::ViewMode(ReaderMode::Reader)),
-            ("Split", SettingsHit::ViewMode(ReaderMode::Split)),
-            ("Source", SettingsHit::ViewMode(ReaderMode::Source)),
-        ];
         dctx.segmented(
-            view_seg,
-            &view_opts,
+            rc(
+                pad + scale_dp(152, dpi),
+                r3_top + scale_dp(2, dpi),
+                pad + inner_w - card_pad,
+                r3_top + row_h - scale_dp(2, dpi),
+            ),
+            &[
+                ("Reader", SettingsHit::ViewMode(ReaderMode::Reader)),
+                ("Split", SettingsHit::ViewMode(ReaderMode::Split)),
+                ("Source", SettingsHit::ViewMode(ReaderMode::Source)),
+            ],
             SettingsHit::ViewMode(settings.reader_mode),
         );
 
-        let r4_top = r3_top + row_h + scale_dp(8, dpi);
-        dctx.toggle_row(
-            rc(
-                pad + card_pad,
-                r4_top,
-                pad + inner_w - card_pad,
-                r4_top + row_h,
+        let toggles = [
+            (
+                "Word Wrap",
+                if settings.word_wrap { "On" } else { "Off" },
+                settings.word_wrap,
+                SettingsHit::WordWrap,
             ),
-            "Word Wrap",
-            if settings.word_wrap { "On" } else { "Off" },
-            settings.word_wrap,
-            SettingsHit::WordWrap,
-        );
-
-        let r5_top = r4_top + row_h + scale_dp(8, dpi);
-        dctx.toggle_row(
-            rc(
-                pad + card_pad,
-                r5_top,
-                pad + inner_w - card_pad,
-                r5_top + row_h,
+            (
+                "Document Outline",
+                if settings.show_outline {
+                    "Show"
+                } else {
+                    "Hide"
+                },
+                settings.show_outline,
+                SettingsHit::Outline,
             ),
-            "Document Outline",
-            if settings.show_outline {
-                "Show"
-            } else {
-                "Hide"
-            },
-            settings.show_outline,
-            SettingsHit::Outline,
-        );
-
-        let r5b_top = r5_top + row_h + scale_dp(8, dpi);
-        dctx.toggle_row(
-            rc(
-                pad + card_pad,
-                r5b_top,
-                pad + inner_w - card_pad,
-                r5b_top + row_h,
+            (
+                "Sync Split Scroll",
+                if settings.sync_scroll { "On" } else { "Off" },
+                settings.sync_scroll,
+                SettingsHit::SyncScroll,
             ),
-            "Sync Split Scroll",
-            if settings.sync_scroll { "On" } else { "Off" },
-            settings.sync_scroll,
-            SettingsHit::SyncScroll,
-        );
-
-        let r5c_top = r5b_top + row_h + scale_dp(8, dpi);
-        dctx.toggle_row(
-            rc(
-                pad + card_pad,
-                r5c_top,
-                pad + inner_w - card_pad,
-                r5c_top + row_h,
+            (
+                "Auto-Save",
+                if settings.auto_save { "On" } else { "Off" },
+                settings.auto_save,
+                SettingsHit::AutoSave,
             ),
-            "Auto-Save",
-            if settings.auto_save { "On" } else { "Off" },
-            settings.auto_save,
-            SettingsHit::AutoSave,
-        );
+        ];
+        let step_y = row_h + scale_dp(8, dpi);
+        for (idx, (lbl, val, checked, hit)) in toggles.iter().enumerate() {
+            let rt = r3_top + step_y * (idx as i32 + 1);
+            dctx.toggle_row(
+                rc(pad + card_pad, rt, pad + inner_w - card_pad, rt + row_h),
+                lbl,
+                val,
+                *checked,
+                *hit,
+            );
+        }
 
         y = card2.bottom + card_gap;
 

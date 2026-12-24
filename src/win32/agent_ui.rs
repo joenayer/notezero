@@ -5,9 +5,7 @@
 //! - Pretty-Print JSON (`Ctrl+Shift+J`, zero-dependency JSON formatter)
 //! - In-Reader Find scroll jump (`find_in_document`)
 
-use windows_sys::Win32::Foundation::LPARAM;
-use windows_sys::Win32::UI::Controls::{EM_SCROLLCARET, EM_SETSEL};
-use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+use crate::win32::modal_util::editor_set_sel_scroll;
 
 use notezero::core::agent_tools::{clean_ai_output, format_json_pretty};
 use notezero::core::encoding::{compute_stats, Encoding, LineEnding};
@@ -17,7 +15,7 @@ use notezero::core::reader_search::find_in_document;
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, TabState};
+use crate::win32::app::{AppState, TabState};
 use crate::win32::large_file::{is_large_file, parse_reader_document};
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::reader_view::ReaderViewState;
@@ -39,8 +37,7 @@ pub(crate) struct ClosedTab {
 /// Restores the most recently closed tab (`Ctrl+Shift+T`), preserving dirty text and scroll/caret.
 pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     let Some(snap) = state.closed_tabs.pop() else {
-        state.status_notice = Some(StatusNotice::info("No recently closed tabs"));
-        state.invalidate();
+        state.notify_str("No recently closed tabs", false);
         return;
     };
 
@@ -115,8 +112,7 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     state.load_active_tab_into_editor();
     state.layout_children();
     state.refresh_menus();
-    state.status_notice = Some(StatusNotice::info("Reopened closed tab"));
-    state.invalidate();
+    state.notify_str("Reopened closed tab", false);
 }
 
 /// Toggles Live File Tail / Follow Mode (`Ctrl+Shift+F`) on the active tab.
@@ -127,22 +123,21 @@ pub(crate) fn toggle_follow_tail(state: &mut AppState) {
         scroll_active_tab_to_bottom(state);
     }
     state.refresh_menus();
-    state.status_notice = Some(StatusNotice::info(if enabled {
-        "Follow File (Tail) enabled"
-    } else {
-        "Follow File (Tail) disabled"
-    }));
-    state.invalidate();
+    state.notify_str(
+        if enabled {
+            "Follow File (Tail) enabled"
+        } else {
+            "Follow File (Tail) disabled"
+        },
+        false,
+    );
 }
 
 /// Scrolls both the Win32 `EDIT` pane and `reader_view` to the end of the active document.
 pub(crate) fn scroll_active_tab_to_bottom(state: &mut AppState) {
     if !state.editor.is_null() {
         let end = i32::MAX as usize;
-        unsafe {
-            SendMessageW(state.editor, EM_SETSEL, end, end as LPARAM);
-            SendMessageW(state.editor, EM_SCROLLCARET, 0, 0);
-        }
+        editor_set_sel_scroll(state.editor, end, end as isize);
     }
     if let Some(rr) = state.reader_rect() {
         let vh = (rr.bottom - rr.top).max(1);
@@ -165,7 +160,7 @@ fn apply_active_tab_transform(state: &mut AppState, updated: String, notice: Str
     }
     state.load_active_tab_into_editor();
     mark_content_edited(state);
-    state.status_notice = Some(StatusNotice::info(notice));
+    state.set_notice(notice, false);
     state.update_window_title();
     state.invalidate();
 }
@@ -180,8 +175,7 @@ pub(crate) fn clean_active_tab_ai_output(state: &mut AppState) {
     let unescaped = clean_llm_paste(&original);
     let report = clean_ai_output(&unescaped);
     if report.text == original {
-        state.status_notice = Some(StatusNotice::info("Document already clean"));
-        state.invalidate();
+        state.notify_str("Document already clean", false);
         return;
     }
 
@@ -206,15 +200,11 @@ pub(crate) fn pretty_print_active_json(state: &mut AppState) {
     state.sync_from_editor();
     let original = state.tab().text.clone();
     let Some(pretty) = format_json_pretty(&original) else {
-        state.status_notice = Some(StatusNotice::warn(
-            "Active document is not a valid JSON object or array",
-        ));
-        state.invalidate();
+        state.notify_str("Active document is not a valid JSON object or array", true);
         return;
     };
     if pretty == original {
-        state.status_notice = Some(StatusNotice::info("JSON already formatted"));
-        state.invalidate();
+        state.notify_str("JSON already formatted", false);
         return;
     }
 

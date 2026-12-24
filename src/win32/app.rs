@@ -2,11 +2,11 @@
 //! Win32 EDIT with `EM_SETMARGINS` & `DarkMode_Explorer`, live OS theme/accent listeners,
 //! embedded `IDI_APP_ICON`, crash-safe atomic save, external reload, and Reader/Split/Source.
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, HBRUSH, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETMODIFY, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY, EM_SETSEL,
+    EM_GETMODIFY, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -165,10 +165,12 @@ pub(crate) struct AppState {
 }
 
 impl AppState {
+    #[inline(never)]
     pub(crate) fn tab(&self) -> &TabState {
         &self.tabs[self.active]
     }
 
+    #[inline(never)]
     pub(crate) fn tab_mut(&mut self) -> &mut TabState {
         &mut self.tabs[self.active]
     }
@@ -238,16 +240,7 @@ impl AppState {
         if self.editor.is_null() || self.settings.reader_mode == ReaderMode::Reader {
             return false;
         }
-        let mut start_u16: u32 = 0;
-        let mut end_u16: u32 = 0;
-        unsafe {
-            SendMessageW(
-                self.editor,
-                EM_GETSEL,
-                (&mut start_u16 as *mut u32) as WPARAM,
-                (&mut end_u16 as *mut u32) as LPARAM,
-            );
-        }
+        let (start_u16, end_u16) = crate::win32::modal_util::editor_get_sel_u32(self.editor);
         if (start_u16, end_u16) == self.last_sel_range {
             return false;
         }
@@ -284,21 +277,13 @@ impl AppState {
         changed || hint_changed
     }
 
+    #[inline(never)]
     pub(crate) fn sync_from_editor(&mut self) {
         if self.editor.is_null() {
             return;
         }
         let modified = unsafe { SendMessageW(self.editor, EM_GETMODIFY, 0, 0) } != 0;
-        let mut start_u16: u32 = 0;
-        let mut end_u16: u32 = 0;
-        unsafe {
-            SendMessageW(
-                self.editor,
-                EM_GETSEL,
-                (&mut start_u16 as *mut u32) as WPARAM,
-                (&mut end_u16 as *mut u32) as LPARAM,
-            );
-        }
+        let (start_u16, end_u16) = crate::win32::modal_util::editor_get_sel_u32(self.editor);
         self.last_sel_range = (start_u16, end_u16);
         let (line, col) = self.editor_line_col(start_u16);
         if !modified && !self.tab().editor_dirty {
@@ -346,6 +331,7 @@ impl AppState {
         unsafe { SendMessageW(self.editor, EM_SETMODIFY, 0, 0) };
     }
 
+    #[inline(never)]
     pub(crate) fn load_active_tab_into_editor(&mut self) {
         if is_large_file(self.tab().text.len()) && self.settings.word_wrap {
             self.settings.word_wrap = false;
@@ -405,6 +391,7 @@ impl AppState {
         unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
     }
 
+    #[inline(never)]
     pub(crate) fn refresh_menus(&self) {
         let t = self.tab();
         self.popup_menus.sync_checks(

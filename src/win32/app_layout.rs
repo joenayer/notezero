@@ -21,6 +21,7 @@ use crate::win32::theme::{
 };
 
 impl AppState {
+    #[inline(never)]
     pub(crate) fn window_dpi(&self) -> u32 {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         if dpi == 0 {

@@ -12,7 +12,7 @@ use notezero::core::session::{
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
-use crate::win32::app::{AppState, StatusNotice, TabState};
+use crate::win32::app::{AppState, TabState};
 use crate::win32::dialogs::{atomic_write_file, portable_data_dir};
 use crate::win32::large_file::{fast_decode_owned, initial_view_mode, is_large_file};
 use crate::win32::reader_view::ReaderViewState;
@@ -207,13 +207,14 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
     state.tabs = restored;
     state.active = snapshot.active_index.min(count - 1);
     state.settings.reader_mode = initial_view_mode(state.tab().format, state.tab().text.len());
-    state.status_notice = Some(if recovered_drafts > 0 {
-        StatusNotice::info(format!(
-            "Recovered {recovered_drafts} unsaved draft(s) from session journal"
-        ))
-    } else {
-        StatusNotice::info(format!("Restored {count} tab(s) from previous session"))
-    });
+    state.set_notice(
+        if recovered_drafts > 0 {
+            format!("Recovered {recovered_drafts} unsaved draft(s) from session journal")
+        } else {
+            format!("Restored {count} tab(s) from previous session")
+        },
+        false,
+    );
     let saved_cb = state.tab().cursor_byte;
     state.load_active_tab_into_editor();
     if saved_cb > 0 {

@@ -47,6 +47,7 @@ pub(crate) struct PaintCtx<'a> {
 }
 
 impl<'a> PaintCtx<'a> {
+    #[inline(never)]
     pub(crate) fn measure(&self, text: &str, font: HFONT) -> (i32, i32) {
         let w: Vec<u16> = text.encode_utf16().collect();
         if w.is_empty() {
@@ -61,6 +62,7 @@ impl<'a> PaintCtx<'a> {
         (sz.cx, sz.cy.max(self.line_h))
     }
 
+    #[inline(never)]
     pub(crate) fn draw_text_at(&self, x: i32, y_doc: i32, text: &str, font: HFONT, color: u32) {
         if self.dry_run {
             return;
@@ -91,6 +93,7 @@ impl<'a> PaintCtx<'a> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn fill_box(
         &self,
         left: i32,

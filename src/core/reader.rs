@@ -37,6 +37,7 @@ pub enum DocFormat {
 }
 
 impl DocFormat {
+    #[inline(never)]
     pub fn badge(self) -> &'static str {
         match self {
             Self::Markdown => "MD",
@@ -116,11 +117,16 @@ pub struct DocSpan {
 }
 
 impl DocSpan {
-    pub fn plain(text: impl Into<String>) -> Self {
+    #[inline(never)]
+    fn plain_owned(text: String) -> Self {
         Self {
-            text: text.into(),
+            text,
             style: SpanStyle::default(),
         }
+    }
+
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self::plain_owned(text.into())
     }
 }
 
@@ -510,6 +516,7 @@ pub fn clean_llm_paste(text: &str) -> String {
 }
 
 /// Flattens `DocSpan` slices into plain text (useful for layout measurement and tests).
+#[inline(never)]
 pub fn spans_plain_text(spans: &[DocSpan]) -> String {
     let mut out = String::new();
     for s in spans {

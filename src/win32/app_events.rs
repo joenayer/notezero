@@ -2,12 +2,10 @@
 //! updates, min window sizing, mouse/hover/wheel events, timers, and clean shutdown.
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    DeleteObject, InvalidateRect, ScreenToClient, SetBkColor, SetTextColor, HDC,
-};
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Controls::{
-    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY,
-    EM_SETSEL, WM_MOUSELEAVE,
+    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY, EM_SETSEL,
+    WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_F6, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
@@ -271,23 +269,24 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
-        WM_CTLCOLOREDIT => {
-            let hdc = wparam as HDC;
-            unsafe {
-                SetTextColor(hdc, state.palette.text_primary);
-                SetBkColor(hdc, state.palette.window_bg);
-            }
-            state.editor_brush as LRESULT
-        }
+        WM_CTLCOLOREDIT => unsafe {
+            crate::win32::fluent_draw::ctl_color(
+                wparam,
+                state.palette.text_primary,
+                state.palette.window_bg,
+                state.editor_brush,
+            )
+        },
         WM_CTLCOLORSTATIC => {
-            let hdc = wparam as HDC;
-            let child = lparam as HWND;
-            if state.find_bar.is_child_control(child) {
-                unsafe {
-                    SetTextColor(hdc, state.palette.text_primary);
-                    SetBkColor(hdc, state.palette.surface_bg);
-                }
-                return state.surface_brush as LRESULT;
+            if state.find_bar.is_child_control(lparam as HWND) {
+                return unsafe {
+                    crate::win32::fluent_draw::ctl_color(
+                        wparam,
+                        state.palette.text_primary,
+                        state.palette.surface_bg,
+                        state.surface_brush,
+                    )
+                };
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -525,14 +524,7 @@ pub(crate) fn hydrate_editor_step(state: &mut AppState) {
     state.suppress_change = true;
     unsafe {
         let was_modified = SendMessageW(state.editor, EM_GETMODIFY, 0, 0);
-        let mut sel_s: u32 = 0;
-        let mut sel_e: u32 = 0;
-        SendMessageW(
-            state.editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
+        let (sel_s, sel_e) = crate::win32::modal_util::editor_get_sel_u32(state.editor);
         let first_vis = SendMessageW(state.editor, EM_GETFIRSTVISIBLELINE, 0, 0);
 
         SendMessageW(state.editor, WM_SETREDRAW, 0, 0);

@@ -26,6 +26,7 @@ pub mod large_file;
 pub mod macro_ui;
 pub mod md_live_win32;
 pub mod menu;
+pub mod modal_util;
 pub mod multicursor_ui;
 pub mod outline_bar;
 pub mod palette_dialog;

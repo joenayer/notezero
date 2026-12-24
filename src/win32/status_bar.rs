@@ -37,12 +37,12 @@ impl StatusNotice {
         }
     }
 
-    pub fn info(text: impl Into<String>) -> Self {
-        Self::make(text.into(), false)
+    pub fn info(text: String) -> Self {
+        Self::make(text, false)
     }
 
-    pub fn warn(text: impl Into<String>) -> Self {
-        Self::make(text.into(), true)
+    pub fn info_str(text: &str) -> Self {
+        Self::make(text.to_owned(), false)
     }
 }
 

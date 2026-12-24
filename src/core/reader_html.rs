@@ -4,11 +4,10 @@
 use crate::core::design_tokens::{Rgb, SemanticPalette};
 use crate::core::mermaid_svg::{parse_mermaid_alert_scene, render_mermaid_svg};
 use crate::core::reader::{
-    footnote_anchor_id, spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan,
-    Document,
+    spans_plain_text, AlertKind, Align, DiffLineKind, DocBlock, DocSpan, Document,
 };
-use crate::core::reader_html_rich::render_rich_blocks;
-use crate::core::security::{escape_html, escape_html_attr, is_safe_link};
+use crate::core::reader_html_rich::{render_rich_blocks, render_spans_with_code};
+use crate::core::security::{escape_html, escape_html_attr};
 use crate::core::wikilinks::slugify_heading;
 use std::fmt::Write as _;
 
@@ -27,9 +26,45 @@ pub fn export_html(doc: &Document, title: &str, dark: bool) -> String {
 #[derive(Clone, Copy)]
 pub(crate) struct Hex(pub Rgb);
 
+#[inline(never)]
+pub(crate) fn push_u64(out: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = 20;
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
+        out.push_str(s);
+    }
+}
+
+#[inline(never)]
+pub(crate) fn push_hex(out: &mut String, c: Rgb) {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let b = [
+        b'#',
+        H[(c.r >> 4) as usize],
+        H[(c.r & 15) as usize],
+        H[(c.g >> 4) as usize],
+        H[(c.g & 15) as usize],
+        H[(c.b >> 4) as usize],
+        H[(c.b & 15) as usize],
+    ];
+    if let Ok(s) = std::str::from_utf8(&b) {
+        out.push_str(s);
+    }
+}
+
 impl std::fmt::Display for Hex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "#{:02x}{:02x}{:02x}", self.0.r, self.0.g, self.0.b)
+        let mut s = String::with_capacity(7);
+        push_hex(&mut s, self.0);
+        f.write_str(&s)
     }
 }
 
@@ -68,7 +103,10 @@ pub fn export_html_with_palette(doc: &Document, title: &str, palette: &SemanticP
     out.push_str(&escape_html(title));
     out.push_str("</title>\n<style>\n:root{");
     for (k, c) in VAR_KEYS.split(' ').zip(var_vals) {
-        let _ = write!(out, "{k}:{};", Hex(c));
+        out.push_str(k);
+        out.push(':');
+        push_hex(&mut out, c);
+        out.push(';');
     }
     out.push_str("}\n");
     out.push_str(
@@ -177,12 +215,12 @@ pub fn format_cf_html(doc: &Document, dark: bool) -> String {
 /// Formats a parsed `Document` as a Windows `CF_HTML` (Version:0.9) clipboard payload
 /// using an arbitrary `SemanticPalette`.
 pub fn format_cf_html_with_palette(doc: &Document, palette: &SemanticPalette) -> String {
-    let fg = Hex(palette.text_primary);
-
     let mut fragment = String::with_capacity(2048);
-    let _ = write!(fragment,
-        "<div style=\"font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:{fg};\">"
+    fragment.push_str(
+        "<div style=\"font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.6;color:",
     );
+    push_hex(&mut fragment, palette.text_primary);
+    fragment.push_str(";\">");
     render_rich_blocks(&doc.blocks, &mut fragment, palette);
     fragment.push_str("</div>");
 
@@ -241,7 +279,9 @@ fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
                 blocks: inner,
                 ..
             } => {
-                let _ = writeln!(out, "[{}]", kind.label());
+                out.push('[');
+                out.push_str(kind.label());
+                out.push_str("]\n");
                 let mut nested = String::new();
                 render_plain_blocks(inner, &mut nested);
                 out.push_str(nested.trim_end());
@@ -255,7 +295,8 @@ fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
                     if let Some(checked) = item.task {
                         out.push_str(if checked { "[x] " } else { "[ ] " });
                     } else if item.ordered {
-                        let _ = write!(out, "{}. ", item.index);
+                        push_u64(out, item.index);
+                        out.push_str(". ");
                     } else {
                         out.push_str("- ");
                     }
@@ -307,7 +348,7 @@ fn render_plain_blocks(blocks: &[DocBlock], out: &mut String) {
     }
 }
 
-fn unique_anchor_id(used: &mut Vec<String>, base: &str) -> String {
+pub(crate) fn unique_anchor_id(used: &mut Vec<String>, base: &str) -> String {
     if !used.iter().any(|u| u == base) {
         let id = base.to_owned();
         used.push(id.clone());
@@ -338,16 +379,21 @@ fn render_blocks_with_ids(
     for block in blocks {
         match block {
             DocBlock::Heading { level, spans, .. } => {
-                let lvl = (*level).clamp(1, 6);
+                let lvl = (b'0' + (*level).clamp(1, 6)) as char;
                 let slug = slugify_heading(&spans_plain_text(spans));
-                if slug.is_empty() {
-                    let _ = write!(out, "<h{lvl}>");
-                } else {
+                out.push_str("<h");
+                out.push(lvl);
+                if !slug.is_empty() {
                     let id = unique_anchor_id(used_ids, &slug);
-                    let _ = write!(out, "<h{lvl} id=\"{}\">", escape_html_attr(&id));
+                    out.push_str(" id=\"");
+                    out.push_str(&escape_html_attr(&id));
+                    out.push('"');
                 }
+                out.push('>');
                 render_spans(spans, out);
-                let _ = writeln!(out, "</h{lvl}>");
+                out.push_str("</h");
+                out.push(lvl);
+                out.push_str(">\n");
             }
             DocBlock::Paragraph { spans, .. } => {
                 out.push_str("<p>");
@@ -358,11 +404,9 @@ fn render_blocks_with_ids(
                 if lang.is_empty() {
                     out.push_str("<pre><code>");
                 } else {
-                    let _ = write!(
-                        out,
-                        "<pre><code class=\"language-{}\">",
-                        escape_html_attr(lang)
-                    );
+                    out.push_str("<pre><code class=\"language-");
+                    out.push_str(&escape_html_attr(lang));
+                    out.push_str("\">");
                 }
                 out.push_str(&escape_html(code));
                 out.push_str("</code></pre>\n");
@@ -390,54 +434,16 @@ fn render_blocks_with_ids(
                     AlertKind::Warning => "alert-warning",
                     AlertKind::Caution => "alert-caution",
                 };
-                let _ = writeln!(
-                    out,
-                    "<div class=\"alert {cls}\"><div class=\"alert-title\">{}</div>",
-                    kind.label()
-                );
+                out.push_str("<div class=\"alert ");
+                out.push_str(cls);
+                out.push_str("\"><div class=\"alert-title\">");
+                out.push_str(kind.label());
+                out.push_str("</div>\n");
                 render_blocks_with_ids(inner, palette, used_ids, out);
                 out.push_str("</div>\n");
             }
             DocBlock::List { items } => {
-                let mut stack: Vec<(bool, u8)> = Vec::new();
-                for item in items {
-                    while let Some(&(ord, depth)) = stack.last() {
-                        if depth > item.depth || (depth == item.depth && ord != item.ordered) {
-                            stack.pop();
-                            out.push_str(if ord { "</ol>\n" } else { "</ul>\n" });
-                        } else {
-                            break;
-                        }
-                    }
-                    if stack.last().is_none_or(|&(_, d)| d < item.depth) {
-                        if item.ordered {
-                            if item.index != 1 {
-                                let _ = writeln!(out, "<ol start=\"{}\">", item.index);
-                            } else {
-                                out.push_str("<ol>\n");
-                            }
-                        } else {
-                            out.push_str("<ul>\n");
-                        }
-                        stack.push((item.ordered, item.depth));
-                    }
-                    if let Some(checked) = item.task {
-                        let attr = if checked { " checked" } else { "" };
-                        let _ = write!(out,
-                            "<li style=\"list-style-type:none\"><input type=\"checkbox\" disabled{attr}> "
-                        );
-                    } else if let Some(fn_id) = footnote_anchor_id(item) {
-                        let id = unique_anchor_id(used_ids, &fn_id);
-                        let _ = write!(out, "<li id=\"{}\">", escape_html_attr(&id));
-                    } else {
-                        out.push_str("<li>");
-                    }
-                    render_spans(&item.spans, out);
-                    out.push_str("</li>\n");
-                }
-                while let Some((ord, _)) = stack.pop() {
-                    out.push_str(if ord { "</ol>\n" } else { "</ul>\n" });
-                }
+                crate::core::reader_html_rich::render_list_items(items, out, None, Some(used_ids));
             }
             DocBlock::Table {
                 headers,
@@ -448,7 +454,9 @@ fn render_blocks_with_ids(
                 out.push_str("<table>\n<thead><tr>");
                 for (i, cell) in headers.iter().enumerate() {
                     let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
-                    let _ = write!(out, "<th style=\"text-align:{align}\">");
+                    out.push_str("<th style=\"text-align:");
+                    out.push_str(align);
+                    out.push_str("\">");
                     render_spans(cell, out);
                     out.push_str("</th>");
                 }
@@ -457,7 +465,9 @@ fn render_blocks_with_ids(
                     out.push_str("<tr>");
                     for (i, cell) in row.iter().enumerate() {
                         let align = align_css(alignments.get(i).copied().unwrap_or(Align::Left));
-                        let _ = write!(out, "<td style=\"text-align:{align}\">");
+                        out.push_str("<td style=\"text-align:");
+                        out.push_str(align);
+                        out.push_str("\">");
                         render_spans(cell, out);
                         out.push_str("</td>");
                     }
@@ -476,31 +486,31 @@ fn render_blocks_with_ids(
                     "<table>\n<thead><tr><th>Property</th><th>Value</th></tr></thead>\n<tbody>\n",
                 );
                 for (k, v) in entries {
-                    let _ = writeln!(
-                        out,
-                        "<tr><td><strong>{}</strong></td><td>{}</td></tr>",
-                        escape_html(k),
-                        escape_html(v)
-                    );
+                    out.push_str("<tr><td><strong>");
+                    out.push_str(&escape_html(k));
+                    out.push_str("</strong></td><td>");
+                    out.push_str(&escape_html(v));
+                    out.push_str("</td></tr>\n");
                 }
                 out.push_str("</tbody>\n</table>\n");
             }
             DocBlock::Badge { label, ok, detail } => {
-                let cls = if *ok { "badge-ok" } else { "badge-err" };
-                let _ = writeln!(
-                    out,
-                    "<div class=\"badge {cls}\">{}: {}</div>",
-                    escape_html(label),
-                    escape_html(detail)
-                );
+                out.push_str(if *ok {
+                    "<div class=\"badge badge-ok\">"
+                } else {
+                    "<div class=\"badge badge-err\">"
+                });
+                out.push_str(&escape_html(label));
+                out.push_str(": ");
+                out.push_str(&escape_html(detail));
+                out.push_str("</div>\n");
             }
             DocBlock::LogLine { level, text, .. } => {
-                let _ = writeln!(
-                    out,
-                    "<div class=\"log-line log-{}\">{}</div>",
-                    escape_html_attr(level),
-                    escape_html(text)
-                );
+                out.push_str("<div class=\"log-line log-");
+                out.push_str(&escape_html_attr(level));
+                out.push_str("\">");
+                out.push_str(&escape_html(text));
+                out.push_str("</div>\n");
             }
             DocBlock::DiffLine { kind, text, .. } => {
                 let cls = match kind {
@@ -509,11 +519,11 @@ fn render_blocks_with_ids(
                     DiffLineKind::Hunk => "diff-hunk",
                     DiffLineKind::Header | DiffLineKind::Context => "diff-ctx",
                 };
-                let _ = writeln!(
-                    out,
-                    "<div class=\"diff-line {cls}\">{}</div>",
-                    escape_html(text)
-                );
+                out.push_str("<div class=\"diff-line ");
+                out.push_str(cls);
+                out.push_str("\">");
+                out.push_str(&escape_html(text));
+                out.push_str("</div>\n");
             }
         }
     }
@@ -528,46 +538,5 @@ pub(crate) fn align_css(a: Align) -> &'static str {
 }
 
 fn render_spans(spans: &[DocSpan], out: &mut String) {
-    for span in spans {
-        let link = span
-            .style
-            .link
-            .as_deref()
-            .filter(|h| span.style.link_safe && is_safe_link(h));
-        if let Some(href) = link {
-            let _ = write!(
-                out,
-                "<a href=\"{}\" rel=\"noopener noreferrer\">",
-                escape_html_attr(href)
-            );
-        }
-        if span.style.bold {
-            out.push_str("<strong>");
-        }
-        if span.style.italic {
-            out.push_str("<em>");
-        }
-        if span.style.strike {
-            out.push_str("<del>");
-        }
-        if span.style.code {
-            out.push_str("<code>");
-            out.push_str(&escape_html(&span.text));
-            out.push_str("</code>");
-        } else {
-            out.push_str(&escape_html(&span.text).replace('\n', "<br>"));
-        }
-        if span.style.strike {
-            out.push_str("</del>");
-        }
-        if span.style.italic {
-            out.push_str("</em>");
-        }
-        if span.style.bold {
-            out.push_str("</strong>");
-        }
-        if link.is_some() {
-            out.push_str("</a>");
-        }
-    }
+    render_spans_with_code(spans, out, None);
 }

@@ -6,19 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, UpdateWindow, HBRUSH};
-use windows_sys::Win32::UI::Controls::EM_SETSEL;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
-};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, VK_RETURN};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, IsDialogMessageW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL,
-    GWLP_USERDATA, LBN_DBLCLK, LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, MSG, SW_SHOW, WM_CLOSE,
-    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WS_BORDER, WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VSCROLL,
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SendMessageW, SetWindowLongPtrW,
+    BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL, GWLP_USERDATA, LBN_DBLCLK,
+    LBS_NOTIFY, LB_GETCURSEL, LB_RESETCONTENT, WM_CLOSE, WM_COMMAND, WM_DESTROY, WS_BORDER,
+    WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VSCROLL,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -27,14 +21,17 @@ use notezero::core::replace_in_files::ReplaceInFilesOptions;
 
 use crate::win32::app::AppState;
 use crate::win32::find_in_files_worker::{
-    build_fif_search_opts, collect_fif_launch_context, compute_fif_window_rect,
-    confirm_rif_preview, drain_stale_fif_messages, format_fif_status, format_rif_status,
-    make_fif_themed, populate_fif_listbox, populate_rif_listbox, read_ctrl_text,
-    register_fif_window_class, reload_clean_tabs_after_replace, set_ctrl_text, spawn_fif_search,
-    spawn_rif_worker, FifWorkerResult, RifWorkerResult, WM_APP_FIF_DONE, WM_APP_RIF_DONE,
+    build_fif_search_opts, collect_fif_launch_context, confirm_rif_preview,
+    drain_stale_fif_messages, format_fif_status, format_rif_status, make_fif_themed,
+    populate_fif_listbox, populate_rif_listbox, read_ctrl_text, reload_clean_tabs_after_replace,
+    set_ctrl_text, spawn_fif_search, spawn_rif_worker, FifWorkerResult, RifWorkerResult,
+    WM_APP_FIF_DONE, WM_APP_RIF_DONE,
 };
-use crate::win32::theme::{apply_dark_titlebar, Palette};
-use crate::win32::to_wide;
+use crate::win32::modal_util::{
+    create_centered_modal, register_window_class, run_modal_loop, ModalLoopOpts, ModalSpec,
+    ModalYPos,
+};
+use crate::win32::theme::Palette;
 
 const IDC_FIF_QUERY: usize = 6401;
 const IDC_FIF_DIR: usize = 6402;
@@ -239,14 +236,16 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     app.sync_from_editor();
     let (default_dir, open_buffers, dirty_open_paths) = collect_fif_launch_context(app);
     let (hinst, owner, dpi) = (app.hinst, app.hwnd, app.window_dpi());
-    let cls = to_wide("NoteZeroFindInFiles");
-    REGISTER_FIF_CLASS.call_once(|| unsafe {
-        register_fif_window_class(hinst, &cls, Some(fif_wnd_proc));
-    });
+    let cls = register_window_class(
+        &REGISTER_FIF_CLASS,
+        hinst,
+        "NoteZeroFindInFiles",
+        Some(fif_wnd_proc),
+        true,
+    );
 
     let (cw, ch) = (scale_dp(680, dpi), scale_dp(506, dpi));
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-    let (wx, wy, ww, wh) = unsafe { compute_fif_window_rect(owner, cw, ch, style, dpi) };
     let null = std::ptr::null_mut();
 
     let mut dlg = Box::new(FifDlgState {
@@ -277,23 +276,17 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         closed: false,
     });
 
-    let title = to_wide("Find in Files");
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            cls.as_ptr(),
-            title.as_ptr(),
-            style,
-            wx,
-            wy,
-            ww,
-            wh,
-            owner,
-            null,
-            hinst,
-            std::ptr::null(),
-        )
-    };
+    let hwnd = create_centered_modal(&ModalSpec {
+        hinst,
+        owner,
+        dpi,
+        cls: &cls,
+        title: "Find in Files",
+        style,
+        client_size: [cw, ch],
+        y_pos: ModalYPos::Center,
+        dark: app.palette.dark,
+    });
     if hwnd.is_null() {
         unsafe {
             DeleteObject(dlg.bg_brush);
@@ -302,7 +295,6 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
         return;
     }
     dlg.hwnd = hwnd;
-    apply_dark_titlebar(hwnd, app.palette.dark);
 
     let (font, pad, lbl_w) = (app.ui_fonts.ui, scale_dp(12, dpi), scale_dp(76, dpi));
     let (edit_h, row_gap) = (scale_dp(24, dpi), scale_dp(30, dpi));
@@ -344,29 +336,30 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
 
     let y3 = y2 + row_gap;
     let (cw4, chk_st) = (scale_dp(102, dpi), WS_TABSTOP | BS_AUTOCHECKBOX as u32);
-    dlg.case_hwnd = mk(
-        "BUTTON",
-        "Match case",
-        chk_st,
-        [pad, y3, cw4, edit_h],
-        IDC_FIF_CASE,
-    );
-    dlg.word_hwnd = mk(
-        "BUTTON",
-        "Whole word",
-        chk_st,
-        [pad + cw4, y3, cw4, edit_h],
-        IDC_FIF_WORD,
-    );
-    dlg.regex_hwnd = mk(
-        "BUTTON",
-        "Regex (.*)",
-        chk_st,
-        [pad + cw4 * 2, y3, cw4, edit_h],
-        IDC_FIF_REGEX,
-    );
-    let ext_r = [pad + cw4 * 3, y3, cw4 + scale_dp(12, dpi), edit_h];
-    dlg.extended_hwnd = mk("BUTTON", "Extended (\\n)", chk_st, ext_r, IDC_FIF_EXTENDED);
+    let mut chks = [std::ptr::null_mut(); 4];
+    for (i, (lbl, w, id)) in [
+        ("Match case", cw4, IDC_FIF_CASE),
+        ("Whole word", cw4, IDC_FIF_WORD),
+        ("Regex (.*)", cw4, IDC_FIF_REGEX),
+        ("Extended (\\n)", cw4 + scale_dp(12, dpi), IDC_FIF_EXTENDED),
+    ]
+    .iter()
+    .enumerate()
+    {
+        chks[i] = mk(
+            "BUTTON",
+            lbl,
+            chk_st,
+            [pad + cw4 * i as i32, y3, *w, edit_h],
+            *id,
+        );
+    }
+    [
+        dlg.case_hwnd,
+        dlg.word_hwnd,
+        dlg.regex_hwnd,
+        dlg.extended_hwnd,
+    ] = chks;
     let btn_w = scale_dp(96, dpi);
     let srch_r = [cw - pad - btn_w, y3 - btn_dy, btn_w, edit_h + btn_dy];
     dlg.search_btn_hwnd = mk(
@@ -423,40 +416,38 @@ pub(crate) fn show_find_in_files_dialog(app: &mut AppState) {
     );
 
     let dlg_ptr = Box::into_raw(dlg);
+    unsafe fn on_fif_key(
+        msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+        ptr: isize,
+    ) -> bool {
+        if msg.wParam == VK_RETURN as WPARAM {
+            let st = &mut *(ptr as *mut FifDlgState);
+            if msg.hwnd == st.list_hwnd {
+                st.accept_selected();
+            } else {
+                st.start_search();
+            }
+            return true;
+        }
+        false
+    }
     app.parity.modal_open = true;
     unsafe {
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, dlg_ptr as isize);
-        EnableWindow(owner, 0);
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
-        SetFocus((*dlg_ptr).query_hwnd);
-        SendMessageW((*dlg_ptr).query_hwnd, EM_SETSEL, 0, -1);
-
-        let mut msg: MSG = std::mem::zeroed();
-        while !(*dlg_ptr).closed && GetMessageW(&mut msg, null, 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN {
-                if msg.wParam == VK_ESCAPE as WPARAM {
-                    DestroyWindow(hwnd);
-                    continue;
-                }
-                if msg.wParam == VK_RETURN as WPARAM {
-                    if msg.hwnd == (*dlg_ptr).list_hwnd {
-                        (*dlg_ptr).accept_selected();
-                    } else {
-                        (*dlg_ptr).start_search();
-                    }
-                    continue;
-                }
-            }
-            if IsDialogMessageW(hwnd, &msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        run_modal_loop(
+            &ModalLoopOpts {
+                hwnd,
+                owner,
+                state_ptr: dlg_ptr as isize,
+                closed_ptr: std::ptr::addr_of!((*dlg_ptr).closed),
+                focus_hwnd: (*dlg_ptr).query_hwnd,
+                select_all: true,
+                use_dialog_msg: true,
+                esc_closes: true,
+            },
+            Some(on_fif_key),
+        );
 
         drain_stale_fif_messages();
-        EnableWindow(owner, 1);
-        SetForegroundWindow(owner);
         let final_dlg = Box::from_raw(dlg_ptr);
         DeleteObject(final_dlg.bg_brush);
         DeleteObject(final_dlg.surface_brush);
@@ -491,21 +482,18 @@ unsafe extern "system" fn fif_wnd_proc(
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
     let state = &mut *ptr;
+    if let Some(res) = crate::win32::modal_util::modal_color_msg(
+        hwnd,
+        msg,
+        wparam,
+        &state.palette,
+        state.bg_brush,
+        state.surface_brush,
+        false,
+    ) {
+        return res;
+    }
     match msg {
-        WM_ERASEBKGND => 1,
-        WM_PAINT => crate::win32::fluent_draw::paint_solid_bg(hwnd, state.bg_brush),
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => crate::win32::fluent_draw::ctl_color(
-            wparam,
-            state.palette.text_primary,
-            state.palette.window_bg,
-            state.bg_brush,
-        ),
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => crate::win32::fluent_draw::ctl_color(
-            wparam,
-            state.palette.text_primary,
-            state.palette.surface_bg,
-            state.surface_brush,
-        ),
         WM_COMMAND => {
             let (id, notify) = (wparam & 0xFFFF, ((wparam >> 16) & 0xFFFF) as u16);
             match id {

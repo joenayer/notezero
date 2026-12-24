@@ -5,15 +5,12 @@ use notezero::core::split_compare::{
     build_clone_document, build_two_doc_compare_document, SecondaryPaneMode,
 };
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
 
 /// Starts Split-View Two-Document Compare between the active tab and the next open tab.
 pub(crate) fn start_compare_tabs(app: &mut AppState) {
     if app.tabs.len() < 2 {
-        app.status_notice = Some(StatusNotice::warn(
-            "Open at least 2 tabs to compare side-by-side",
-        ));
-        app.invalidate();
+        app.notify_str("Open at least 2 tabs to compare side-by-side", true);
         return;
     }
     app.sync_from_editor();
@@ -25,9 +22,12 @@ pub(crate) fn start_compare_tabs(app: &mut AppState) {
     let left_title = app.tabs[app.active].title.clone();
     let right_title = app.tabs[right_idx].title.clone();
     let hunk_count = app.parity.compare.hunks.len();
-    app.status_notice = Some(StatusNotice::info(format!(
-        "Comparing '{left_title}' ↔ '{right_title}' ({hunk_count} hunk(s)) — Alt+F7 next, Ctrl+Alt+X exit"
-    )));
+    app.set_notice(
+        format!(
+            "Comparing '{left_title}' ↔ '{right_title}' ({hunk_count} hunk(s)) — Alt+F7 next, Ctrl+Alt+X exit"
+        ),
+        false,
+    );
     app.refresh_menus();
     app.invalidate();
 }
@@ -39,9 +39,10 @@ pub(crate) fn start_clone_other_view(app: &mut AppState) {
     app.set_reader_mode(ReaderMode::Split);
     refresh_secondary_pane(app);
     let title = app.tab().title.clone();
-    app.status_notice = Some(StatusNotice::info(format!(
-        "Cloned '{title}' to right Split pane (Ctrl+Alt+X to exit)"
-    )));
+    app.set_notice(
+        format!("Cloned '{title}' to right Split pane (Ctrl+Alt+X to exit)"),
+        false,
+    );
     app.refresh_menus();
     app.invalidate();
 }
@@ -52,7 +53,7 @@ pub(crate) fn exit_compare_or_clone(app: &mut AppState) {
         return;
     }
     app.parity.compare.exit();
-    app.status_notice = Some(StatusNotice::info("Exited Split Compare / Clone view"));
+    app.set_notice_str("Exited Split Compare / Clone view", false);
     app.refresh_menus();
     app.invalidate();
 }
@@ -63,10 +64,10 @@ pub(crate) fn jump_diff_hunk(app: &mut AppState, forward: bool) {
         app.parity.compare.mode,
         SecondaryPaneMode::CompareTab { .. }
     ) {
-        app.status_notice = Some(StatusNotice::warn(
+        app.notify_str(
             "Start Split Compare (Ctrl+Alt+D) to jump between differences",
-        ));
-        app.invalidate();
+            true,
+        );
         return;
     }
     refresh_secondary_pane(app);
@@ -78,11 +79,10 @@ pub(crate) fn jump_diff_hunk(app: &mut AppState, forward: bool) {
     };
     if let Some(line) = target {
         app.jump_to_source_line(line);
-        app.status_notice = Some(StatusNotice::info(format!("Diff hunk at line {line}")));
+        app.notify_owned(format!("Diff hunk at line {line}"), false);
     } else {
-        app.status_notice = Some(StatusNotice::info("Files are identical — no diff hunks"));
+        app.notify_str("Files are identical — no diff hunks", false);
     }
-    app.invalidate();
 }
 
 /// Lazily refreshes the cached Compare or Clone `Document` whenever either tab's `doc_gen` changes.

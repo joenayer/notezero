@@ -7,8 +7,8 @@ use windows_sys::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, P
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_GETSEL, EM_LINESCROLL, EM_POSFROMCHAR,
-    EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETSEL,
+    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_LINESCROLL, EM_POSFROMCHAR, EM_SETLIMITTEXT,
+    EM_SETMODIFY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, GetParent, GetPropW, RemovePropW, SendMessageW, SetPropW,
@@ -454,15 +454,7 @@ pub(crate) fn apply_win32_live_syntax(app: &mut AppState) {
     let path = app.tab().path.as_deref();
     let text = &app.tab().text;
     let spans = collect_utf16_spans(path, text);
-    let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
-    unsafe {
-        SendMessageW(
-            app.editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
-    }
+    let (sel_s, sel_e) = crate::win32::modal_util::editor_get_sel_u32(app.editor);
     let focus_bytes = md_live::win32_sel_to_focus_range(text, sel_s, sel_e);
     let md_spans = if spans.is_empty() {
         md_live::collect_win32_md_spans(path, text, Some(focus_bytes))
@@ -547,14 +539,7 @@ pub(crate) fn update_win32_bracket_highlight(app: &mut AppState) {
     let palette = app.palette;
     app.suppress_change = true;
     unsafe {
-        let mut sel_s: u32 = 0;
-        let mut sel_e: u32 = 0;
-        SendMessageW(
-            editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
+        let (sel_s, sel_e) = crate::win32::modal_util::editor_get_sel_u32(editor);
         let modified = SendMessageW(editor, EM_GETMODIFY, 0, 0);
         SendMessageW(editor, WM_SETREDRAW, 0, 0);
         if let Some(pair) = old {

@@ -301,6 +301,7 @@ pub(crate) fn extract_structured_outline(doc: &Document, out: &mut Vec<OutlineEn
                 }
             }
         }
+        DocFormat::PlainText => crate::core::code_outline::extract_code_outline(doc, out),
         _ => {}
     }
 }

@@ -13,15 +13,14 @@ use std::sync::Arc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextLengthW, GetWindowTextW, LoadCursorW, MessageBoxW, PeekMessageW, PostMessageW,
-    RegisterClassExW, SendMessageW, SetWindowTextW, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDYES,
-    LB_ADDSTRING, LB_RESETCONTENT, LB_SETCURSEL, MB_ICONWARNING, MB_YESNO, MSG, PM_REMOVE, WM_APP,
-    WM_SETREDRAW, WNDCLASSEXW, WNDPROC,
+    PeekMessageW, PostMessageW, SendMessageW, SetWindowTextW, IDYES, LB_ADDSTRING, LB_RESETCONTENT,
+    LB_SETCURSEL, MB_ICONWARNING, MB_YESNO, MSG, PM_REMOVE, WM_APP, WM_SETREDRAW,
 };
 
 use crate::win32::app::AppState;
+use crate::win32::modal_util::{read_window_text, show_message_box};
 use crate::win32::theme::apply_control_theme;
-use crate::win32::{from_wide, to_wide};
+use crate::win32::to_wide;
 use notezero::core::encoding::decode_bytes;
 use notezero::core::find_in_files::{
     canonical_key, search_directory_cancellable, FileMatch, FindInFilesOptions, FindInFilesSummary,
@@ -33,14 +32,7 @@ use notezero::core::replace_in_files::{
 const BM_GETCHECK: u32 = 0x00F0;
 
 pub(crate) fn read_ctrl_text(hwnd: HWND) -> String {
-    unsafe {
-        let len = GetWindowTextLengthW(hwnd).max(0) as usize;
-        let mut buf = vec![0u16; len + 1];
-        if len > 0 {
-            GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-        }
-        from_wide(&buf)
-    }
+    read_window_text(hwnd)
 }
 
 pub(crate) fn is_ctrl_checked(hwnd: HWND) -> bool {
@@ -196,29 +188,6 @@ pub(crate) fn format_fif_status(summary: &FindInFilesSummary) -> String {
     out
 }
 
-/// Registers the Win32 window class for the Find in Files dialog.
-pub(crate) unsafe fn register_fif_window_class(
-    hinst: windows_sys::Win32::Foundation::HINSTANCE,
-    cls: &[u16],
-    wnd_proc: WNDPROC,
-) {
-    let wc = WNDCLASSEXW {
-        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
-        lpfnWndProc: wnd_proc,
-        cbClsExtra: 0,
-        cbWndExtra: 0,
-        hInstance: hinst,
-        hIcon: std::ptr::null_mut(),
-        hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-        hbrBackground: std::ptr::null_mut(),
-        lpszMenuName: std::ptr::null(),
-        lpszClassName: cls.as_ptr(),
-        hIconSm: std::ptr::null_mut(),
-    };
-    RegisterClassExW(&wc);
-}
-
 #[inline(never)]
 unsafe fn populate_listbox(
     list_hwnd: HWND,
@@ -278,12 +247,10 @@ pub(crate) unsafe fn confirm_rif_preview(
         );
     }
     prompt.push_str("\n\nThis writes directly to disk. Continue?");
-    let w_prompt = to_wide(&prompt);
-    let w_title = to_wide("Replace in Files — NoteZero");
-    MessageBoxW(
+    show_message_box(
         hwnd,
-        w_prompt.as_ptr(),
-        w_title.as_ptr(),
+        "Replace in Files — NoteZero",
+        &prompt,
         MB_YESNO | MB_ICONWARNING,
     ) == IDYES
 }
@@ -397,38 +364,6 @@ pub(crate) fn reload_clean_tabs_after_replace(app: &mut AppState, modified: &[Pa
         app.load_active_tab_into_editor();
         app.invalidate();
     }
-}
-
-/// Computes the centered outer window `(x, y, w, h)` for a client size `(cw, ch)` at `dpi`.
-pub(crate) unsafe fn compute_fif_window_rect(
-    owner: HWND,
-    cw: i32,
-    ch: i32,
-    style: u32,
-    dpi: u32,
-) -> (i32, i32, i32, i32) {
-    let mut wr = windows_sys::Win32::Foundation::RECT {
-        left: 0,
-        top: 0,
-        right: cw,
-        bottom: ch,
-    };
-    windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut wr, style, 0, 0, dpi);
-    let ww = wr.right - wr.left;
-    let wh = wr.bottom - wr.top;
-    let mut or = windows_sys::Win32::Foundation::RECT {
-        left: 0,
-        top: 0,
-        right: 800,
-        bottom: 600,
-    };
-    windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(owner, &mut or);
-    (
-        or.left + ((or.right - or.left) - ww) / 2,
-        or.top + ((or.bottom - or.top) - wh) / 2,
-        ww,
-        wh,
-    )
 }
 
 pub(crate) type OpenBufferList = Arc<[(PathBuf, String)]>;

@@ -2,21 +2,14 @@
 
 use std::sync::Once;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, UpdateWindow, HBRUSH};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
-use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN,
-};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_RETURN};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    ShowWindow, TranslateMessage, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW,
-    ES_AUTOHSCROLL, GWLP_USERDATA, IDC_ARROW, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WNDCLASSEXW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SendMessageW, SetWindowLongPtrW,
+    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL, GWLP_USERDATA, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use notezero::core::design_tokens::scale_dp;
@@ -24,8 +17,11 @@ use notezero::core::search::parse_goto_line;
 
 use crate::win32::app::AppState;
 use crate::win32::app_events::ensure_editor_hydrated;
-use crate::win32::theme::{apply_dark_titlebar, Palette, UiFonts};
-use crate::win32::{from_wide, to_wide};
+use crate::win32::modal_util::{
+    create_centered_modal, modal_color_msg, read_window_text, register_window_class,
+    run_modal_loop, ModalLoopOpts, ModalSpec, ModalYPos,
+};
+use crate::win32::theme::{Palette, UiFonts};
 
 const IDC_GOTO_INPUT: usize = 6301;
 const IDC_GOTO_OK: usize = 6302;
@@ -45,19 +41,8 @@ struct GotoDlgState {
 }
 
 impl GotoDlgState {
-    fn read_input(&self) -> String {
-        unsafe {
-            let len = GetWindowTextLengthW(self.input_hwnd).max(0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            if len > 0 {
-                GetWindowTextW(self.input_hwnd, buf.as_mut_ptr(), buf.len() as i32);
-            }
-            from_wide(&buf)
-        }
-    }
-
     fn accept(&mut self) {
-        let raw = self.read_input();
+        let raw = read_window_text(self.input_hwnd);
         if let Some(line) = parse_goto_line(&raw, self.total_lines) {
             self.chosen_line = Some(line);
             unsafe {
@@ -82,77 +67,32 @@ pub(crate) fn show_goto_line_dialog(app: &mut AppState) {
     let hinst = app.hinst;
     let owner = app.hwnd;
     let dpi = app.window_dpi();
-    let cls = to_wide("NoteZeroGoToLine");
-
-    REGISTER_GOTO_CLASS.call_once(|| {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(goto_wnd_proc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: std::ptr::null_mut(),
-            hCursor: unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) },
-            hbrBackground: std::ptr::null_mut(),
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: cls.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        };
-        unsafe {
-            RegisterClassExW(&wc);
-        }
-    });
+    let cls = register_window_class(
+        &REGISTER_GOTO_CLASS,
+        hinst,
+        "NoteZeroGoToLine",
+        Some(goto_wnd_proc),
+        true,
+    );
 
     let client_w = scale_dp(320, dpi);
     let client_h = scale_dp(132, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
-    let mut adj = RECT {
-        left: 0,
-        top: 0,
-        right: client_w,
-        bottom: client_h,
-    };
-    unsafe {
-        AdjustWindowRectExForDpi(&mut adj, style, 0, 0, dpi);
-    }
-    let win_w = adj.right - adj.left;
-    let win_h = adj.bottom - adj.top;
-
-    let mut owner_r = RECT {
-        left: 120,
-        top: 80,
-        right: 920,
-        bottom: 680,
-    };
-    unsafe {
-        let _ = GetWindowRect(owner, &mut owner_r);
-    }
-    let pos_x = (owner_r.left + ((owner_r.right - owner_r.left) - win_w) / 2).max(20);
-    let pos_y = (owner_r.top + ((owner_r.bottom - owner_r.top) - win_h) / 3).max(20);
-
-    let title = to_wide("Go To Line");
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            cls.as_ptr(),
-            title.as_ptr(),
-            style,
-            pos_x,
-            pos_y,
-            win_w,
-            win_h,
-            owner,
-            std::ptr::null_mut(),
-            hinst,
-            std::ptr::null(),
-        )
-    };
+    let hwnd = create_centered_modal(&ModalSpec {
+        hinst,
+        owner,
+        dpi,
+        cls: &cls,
+        title: "Go To Line",
+        style,
+        client_size: [client_w, client_h],
+        y_pos: ModalYPos::UpperThird,
+        dark: app.palette.dark,
+    });
     if hwnd.is_null() {
         return;
     }
 
-    apply_dark_titlebar(hwnd, app.palette.dark);
     let fonts = UiFonts::create(dpi);
     let pad = scale_dp(14, dpi);
     let label_h = scale_dp(20, dpi);
@@ -222,45 +162,31 @@ pub(crate) fn show_goto_line_dialog(app: &mut AppState) {
     };
 
     app.parity.modal_open = true;
-    let state_ptr = (&mut dlg as *mut GotoDlgState) as isize;
-    unsafe {
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr);
-        EnableWindow(owner, 0);
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
-        SetFocus(input_hwnd);
-        SendMessageW(input_hwnd, EM_SETSEL, 0, -1);
-
-        let mut msg: MSG = std::mem::zeroed();
-        loop {
-            if dlg.closed {
-                break;
-            }
-            let ret = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
-            if ret == 0 {
-                PostQuitMessage(msg.wParam as i32);
-                break;
-            }
-            if ret < 0 {
-                break;
-            }
-            if msg.message == WM_KEYDOWN {
-                let vk = msg.wParam as u16;
-                if vk == VK_ESCAPE {
-                    DestroyWindow(hwnd);
-                    continue;
-                }
-                if vk == VK_RETURN {
-                    dlg.accept();
-                    continue;
-                }
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    let dlg_ptr = &mut dlg as *mut GotoDlgState;
+    unsafe fn on_goto_key(
+        msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+        ptr: isize,
+    ) -> bool {
+        if msg.wParam as u16 == VK_RETURN {
+            (*(ptr as *mut GotoDlgState)).accept();
+            return true;
         }
-
-        EnableWindow(owner, 1);
-        SetForegroundWindow(owner);
+        false
+    }
+    unsafe {
+        run_modal_loop(
+            &ModalLoopOpts {
+                hwnd,
+                owner,
+                state_ptr: dlg_ptr as isize,
+                closed_ptr: std::ptr::addr_of!((*dlg_ptr).closed),
+                focus_hwnd: input_hwnd,
+                select_all: true,
+                use_dialog_msg: false,
+                esc_closes: true,
+            },
+            Some(on_goto_key),
+        );
         DeleteObject(bg_brush);
         DeleteObject(surface_brush);
     }
@@ -284,25 +210,20 @@ unsafe extern "system" fn goto_wnd_proc(
     }
     let st = unsafe { &mut *ptr };
 
+    if let Some(res) = unsafe {
+        modal_color_msg(
+            hwnd,
+            msg,
+            wparam,
+            &st.palette,
+            st.bg_brush,
+            st.surface_brush,
+            true,
+        )
+    } {
+        return res;
+    }
     match msg {
-        WM_ERASEBKGND => 1,
-        WM_PAINT => unsafe { crate::win32::fluent_draw::paint_solid_bg(hwnd, st.surface_brush) },
-        WM_CTLCOLOREDIT => unsafe {
-            crate::win32::fluent_draw::ctl_color(
-                wparam,
-                st.palette.text_primary,
-                st.palette.window_bg,
-                st.bg_brush,
-            )
-        },
-        WM_CTLCOLORSTATIC => unsafe {
-            crate::win32::fluent_draw::ctl_color(
-                wparam,
-                st.palette.text_primary,
-                st.palette.surface_bg,
-                st.surface_brush,
-            )
-        },
         WM_COMMAND => {
             let cmd_id = wparam & 0xFFFF;
             if cmd_id == IDC_GOTO_OK {

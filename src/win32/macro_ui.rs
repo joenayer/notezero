@@ -2,20 +2,15 @@
 //! and `.nzmacro` Save/Load dialogs.
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
-    OPENFILENAMEW,
-};
 
 use notezero::core::macros::{
     parse_macro, replay_macro_checked, serialize_macro, MacroStep, MAX_MACRO_OUTPUT_BYTES,
 };
 use notezero::core::settings::ReaderMode;
 
-use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
-use crate::win32::dialogs::atomic_write_file;
+use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD};
+use crate::win32::dialogs::{atomic_write_file, file_dialog_w};
 use crate::win32::parity_features::mark_content_edited;
-use crate::win32::{from_wide, to_wide};
 
 /// Records `step` if macro recording is currently active.
 pub(crate) fn record_macro_step(app: &mut AppState, step: MacroStep) {
@@ -27,13 +22,14 @@ pub(crate) fn toggle_macro_recording(app: &mut AppState) {
     if app.parity.macro_recorder.is_recording() {
         let recorded = app.parity.macro_recorder.stop("Recorded Macro");
         let n = recorded.steps.len();
-        app.status_notice = Some(if n == 0 {
-            StatusNotice::warn("Macro recording stopped (0 steps recorded)")
+        if n == 0 {
+            app.set_notice_str("Macro recording stopped (0 steps recorded)", true);
         } else {
-            StatusNotice::info(format!(
-                "Macro recorded ({n} steps) — press Ctrl+Alt+P to replay"
-            ))
-        });
+            app.set_notice(
+                format!("Macro recorded ({n} steps) — press Ctrl+Alt+P to replay"),
+                false,
+            );
+        }
     } else {
         app.parity.macro_recorder.start();
         app.set_notice_str("Recording macro... (Ctrl+Shift+R to stop)", false);
@@ -147,36 +143,11 @@ pub(crate) fn load_macro_dialog(app: &mut AppState) {
 }
 
 fn pick_macro_file(hwnd: HWND, save: bool, default_name: &str) -> Option<String> {
-    let filter: Vec<u16> = "NoteZero Macro (*.nzmacro)\0*.nzmacro\0All Files (*.*)\0*.*\0\0"
-        .encode_utf16()
-        .collect();
-    let def_ext = to_wide("nzmacro");
-    let mut buf = vec![0u16; 4096];
-    for (i, ch) in default_name.encode_utf16().enumerate().take(4095) {
-        buf[i] = ch;
-    }
-    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
-    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-    ofn.hwndOwner = hwnd;
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lpstrFile = buf.as_mut_ptr();
-    ofn.nMaxFile = buf.len() as u32;
-    ofn.lpstrDefExt = def_ext.as_ptr();
-    ofn.Flags = if save {
-        OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST
-    } else {
-        OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
-    };
-    let ok = unsafe {
-        if save {
-            GetSaveFileNameW(&mut ofn)
-        } else {
-            GetOpenFileNameW(&mut ofn)
-        }
-    };
-    if ok != 0 {
-        Some(from_wide(&buf))
-    } else {
-        None
-    }
+    file_dialog_w(
+        hwnd,
+        save,
+        default_name,
+        "NoteZero Macro (*.nzmacro)\0*.nzmacro\0All Files (*.*)\0*.*\0\0",
+        Some("nzmacro"),
+    )
 }

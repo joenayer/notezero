@@ -2,9 +2,7 @@
 //! continuation (#98 Slice 1). Zero hardcoded colors — every color derives from `Palette`.
 
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::UI::Controls::{
-    EM_GETMODIFY, EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL,
-};
+use windows_sys::Win32::UI::Controls::{EM_GETMODIFY, EM_SETSEL};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB,
 };
@@ -15,6 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::code_assist::{
     clamp_char_boundary, compute_auto_indent, utf8_lf_to_utf16_single_nl,
 };
+use notezero::core::md_list_edit::markdown_list_tab_indent;
 use notezero::core::md_live::{
     active_lines_byte_range, collect_markdown_live_spans_focused, compute_markdown_enter,
     is_markdown_path, MdEnterAction, MdLiveKind, MAX_LIVE_MD_BYTES,
@@ -24,15 +23,16 @@ use notezero::core::md_table_edit::{
     table_tab_navigate, TableEdit,
 };
 
-use crate::win32::app::{AppState, StatusNotice};
+use crate::win32::app::AppState;
+use crate::win32::modal_util::{
+    editor_get_sel_u32, editor_replace_sel_utf8, editor_set_sel_scroll,
+};
 use crate::win32::source_highlight::{
     apply_richedit_range_format, CharFormat2W, CFM_BACKCOLOR, CFM_BOLD, CFM_COLOR, CFM_ITALIC,
     CFM_SIZE, CFM_STRIKEOUT, CFM_UNDERLINE, WM_APP_AUTO_INDENT,
 };
 use crate::win32::theme::Palette;
-use crate::win32::{
-    to_wide, IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_INSERT_TABLE, IDM_EDIT_MD_TABLE_ALIGN,
-};
+use crate::win32::{IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_INSERT_TABLE, IDM_EDIT_MD_TABLE_ALIGN};
 
 const CFE_BOLD: u32 = 0x0001;
 const CFE_ITALIC: u32 = 0x0002;
@@ -108,15 +108,7 @@ pub(crate) fn should_refresh_win32_md_focus(app: &mut AppState) -> bool {
     if unsafe { SendMessageW(app.editor, EM_GETMODIFY, 0, 0) } != 0 {
         app.sync_from_editor();
     }
-    let (mut sel_s, mut sel_e): (u32, u32) = (0, 0);
-    unsafe {
-        SendMessageW(
-            app.editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
-    }
+    let (sel_s, sel_e) = editor_get_sel_u32(app.editor);
     let (fs, fe) = win32_sel_to_focus_range(&app.tab().text, sel_s, sel_e);
     active_lines_byte_range(&app.tab().text, fs, fe) != prev
 }
@@ -320,16 +312,12 @@ fn apply_win32_table_edit(app: &mut AppState, edit: &TableEdit) -> bool {
     if edit.replace_start == edit.replace_end && edit.replacement.is_empty() {
         let s = utf8_to_win32_u16(&text, edit.select_start, is_rich);
         let e = utf8_to_win32_u16(&text, edit.select_end, is_rich);
-        unsafe {
-            SendMessageW(app.editor, EM_SETSEL, s as WPARAM, e as LPARAM);
-            SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
-        }
+        editor_set_sel_scroll(app.editor, s, e as isize);
         return true;
     }
     let rs = utf8_to_win32_u16(&text, edit.replace_start, is_rich);
     let re = utf8_to_win32_u16(&text, edit.replace_end, is_rich);
     let crlf = edit.replacement.replace('\n', "\r\n");
-    let wide = to_wide(&crlf);
     let mut updated = String::with_capacity(text.len() + edit.replacement.len());
     updated.push_str(&text[..clamp_char_boundary(&text, edit.replace_start)]);
     updated.push_str(&edit.replacement);
@@ -338,10 +326,9 @@ fn apply_win32_table_edit(app: &mut AppState, edit: &TableEdit) -> bool {
     let se = utf8_to_win32_u16(&updated, edit.select_end, is_rich);
     unsafe {
         SendMessageW(app.editor, EM_SETSEL, rs as WPARAM, re as LPARAM);
-        SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
-        SendMessageW(app.editor, EM_SETSEL, ss as WPARAM, se as LPARAM);
-        SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
     }
+    editor_replace_sel_utf8(app.editor, &crlf);
+    editor_set_sel_scroll(app.editor, ss, se as isize);
     true
 }
 
@@ -361,10 +348,7 @@ pub(crate) fn handle_auto_indent(app: &mut AppState, wparam: WPARAM) -> LRESULT 
     if indent.is_empty() {
         return 0;
     }
-    let wide = to_wide(&format!("\r\n{indent}"));
-    unsafe {
-        SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
-    }
+    editor_replace_sel_utf8(app.editor, &format!("\r\n{indent}"));
     1
 }
 
@@ -374,7 +358,16 @@ pub(crate) fn try_handle_win32_markdown_table_tab(app: &mut AppState, reverse: b
     if path.is_some() && !is_markdown_path(path) {
         return false;
     }
-    let Some(edit) = table_tab_navigate(&app.tab().text, app.tab().cursor_byte, reverse) else {
+    let (sel_s, sel_e) = editor_get_sel_u32(app.editor);
+    let Some(edit) =
+        table_tab_navigate(&app.tab().text, app.tab().cursor_byte, reverse).or_else(|| {
+            if sel_s != sel_e {
+                None
+            } else {
+                markdown_list_tab_indent(&app.tab().text, app.tab().cursor_byte, reverse)
+            }
+        })
+    else {
         return false;
     };
     apply_win32_table_edit(app, &edit)
@@ -409,18 +402,14 @@ pub(crate) fn run_win32_table_command(app: &mut AppState, cmd: usize) {
             if let Some(edit) = format_markdown_table(&app.tab().text, app.tab().cursor_byte) {
                 apply_win32_table_edit(app, &edit);
             } else {
-                app.status_notice =
-                    Some(StatusNotice::info("Place cursor inside a Markdown table."));
-                app.invalidate();
+                app.notify_str("Place cursor inside a Markdown table.", false);
             }
         }
         IDM_EDIT_MD_TABLE_ALIGN => {
             if let Some(edit) = table_cycle_col_align(&app.tab().text, app.tab().cursor_byte) {
                 apply_win32_table_edit(app, &edit);
             } else {
-                app.status_notice =
-                    Some(StatusNotice::info("Place cursor inside a Markdown table."));
-                app.invalidate();
+                app.notify_str("Place cursor inside a Markdown table.", false);
             }
         }
         _ => {}
@@ -435,16 +424,7 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
     if path.is_some() && !is_md {
         return false;
     }
-    let mut sel_s: u32 = 0;
-    let mut sel_e: u32 = 0;
-    unsafe {
-        SendMessageW(
-            app.editor,
-            EM_GETSEL,
-            (&mut sel_s as *mut u32) as WPARAM,
-            (&mut sel_e as *mut u32) as LPARAM,
-        );
-    }
+    let (sel_s, sel_e) = editor_get_sel_u32(app.editor);
     if sel_s != sel_e {
         return false;
     }
@@ -460,10 +440,7 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
     match action {
         MdEnterAction::Insert(ins) => {
             let crlf = ins.replace('\n', "\r\n");
-            let wide = to_wide(&crlf);
-            unsafe {
-                SendMessageW(app.editor, EM_REPLACESEL, 1, wide.as_ptr() as LPARAM);
-            }
+            editor_replace_sel_utf8(app.editor, &crlf);
             true
         }
         MdEnterAction::ClearEmptyPrefix(prefix_bytes) => {
@@ -476,11 +453,10 @@ pub(crate) fn try_handle_win32_markdown_enter(app: &mut AppState) -> bool {
             let prefix_u16 = utf8_to_win32_u16(text, cur, app.is_richedit)
                 .saturating_sub(utf8_to_win32_u16(text, start_b, app.is_richedit));
             let del_start = (sel_s as usize).saturating_sub(prefix_u16);
-            let empty = to_wide("");
             unsafe {
                 SendMessageW(app.editor, EM_SETSEL, del_start as WPARAM, sel_s as LPARAM);
-                SendMessageW(app.editor, EM_REPLACESEL, 1, empty.as_ptr() as LPARAM);
             }
+            editor_replace_sel_utf8(app.editor, "");
             true
         }
     }
