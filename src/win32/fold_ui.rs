@@ -239,20 +239,7 @@ fn refresh_folded_editor_view(app: &mut AppState, anchor_source_line0: usize) {
         let char_idx = unsafe { SendMessageW(app.editor, EM_LINEINDEX, target_vis, 0) };
         if char_idx >= 0 {
             let pos = char_idx as usize;
-            unsafe {
-                SendMessageW(
-                    app.editor,
-                    windows_sys::Win32::UI::Controls::EM_SETSEL,
-                    pos,
-                    pos as isize,
-                );
-                SendMessageW(
-                    app.editor,
-                    windows_sys::Win32::UI::Controls::EM_SCROLLCARET,
-                    0,
-                    0,
-                );
-            }
+            crate::win32::modal_util::editor_set_sel_scroll(app.editor, pos, pos as isize);
             let _ = app.poll_editor_caret();
         }
     }

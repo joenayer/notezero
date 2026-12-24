@@ -15,20 +15,21 @@ use windows_sys::Win32::Graphics::Gdi::{
     TEXTMETRICW,
 };
 use windows_sys::Win32::UI::Controls::{
-    EM_GETFIRSTVISIBLELINE, EM_GETRECT, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINESCROLL,
+    EM_GETFIRSTVISIBLELINE, EM_GETRECT, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINESCROLL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
-    GetWindowLongPtrW, RegisterClassExW, SendMessageW, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOP,
-    LWA_ALPHA, SM_CXVSCROLL, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNA, WM_ERASEBKGND, WM_PAINT,
-    WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    GetWindowLongPtrW, SendMessageW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWLP_USERDATA, HWND_TOP, LWA_ALPHA, SM_CXVSCROLL, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOWNA, WM_ERASEBKGND, WM_PAINT, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED,
+    WS_EX_TRANSPARENT,
 };
 
 use notezero::core::focus_mode::{active_paragraph_range, typewriter_scroll_delta};
 use notezero::core::settings::ReaderMode;
 
 use crate::win32::app::AppState;
+use crate::win32::modal_util::register_window_class;
 use crate::win32::to_wide;
 
 const FOCUS_BAND_ALPHA: u8 = 148;
@@ -86,26 +87,13 @@ fn ensure_bands_created(app: &mut AppState) {
         return;
     }
     let hinst = app.hinst;
-    let cls = to_wide("NoteZeroFocusDimBand");
-    REGISTER_BAND_CLASS.call_once(|| {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(band_wnd_proc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: std::ptr::null_mut(),
-            hCursor: std::ptr::null_mut(),
-            hbrBackground: std::ptr::null_mut(),
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: cls.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        };
-        unsafe {
-            RegisterClassExW(&wc);
-        }
-    });
+    let cls = register_window_class(
+        &REGISTER_BAND_CLASS,
+        hinst,
+        "NoteZeroFocusDimBand",
+        Some(band_wnd_proc),
+        false,
+    );
     let empty = to_wide("");
     let make = || unsafe {
         let h = CreateWindowExW(
@@ -212,14 +200,7 @@ pub(crate) fn center_editor_typewriter(app: &mut AppState) {
         SendMessageW(app.editor, EM_GETRECT, 0, (&mut rc as *mut RECT) as LPARAM);
         let lh = editor_line_height(app);
         let vis_lines = ((rc.bottom - rc.top) / lh).max(1) as usize;
-        let mut sel_start: u32 = 0;
-        let mut sel_end: u32 = 0;
-        SendMessageW(
-            app.editor,
-            EM_GETSEL,
-            (&mut sel_start as *mut u32) as WPARAM,
-            (&mut sel_end as *mut u32) as LPARAM,
-        );
+        let (sel_start, _sel_end) = crate::win32::modal_util::editor_get_sel_u32(app.editor);
         let caret_line =
             SendMessageW(app.editor, EM_LINEFROMCHAR, sel_start as usize, 0).max(0) as usize;
         let first_vis = SendMessageW(app.editor, EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as usize;

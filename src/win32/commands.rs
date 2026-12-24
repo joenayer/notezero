@@ -1,7 +1,6 @@
 //! Command dispatch, Find/Replace actions, and editor navigation for `AppState`.
 
-use windows_sys::Win32::Foundation::LPARAM;
-use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL, EM_UNDO};
+use windows_sys::Win32::UI::Controls::{EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT,
@@ -18,9 +17,7 @@ use crate::win32::agent_ui::{
     clean_active_tab_ai_output, pretty_print_active_json, reopen_closed_tab,
     scroll_reader_to_find_match, toggle_follow_tail,
 };
-use crate::win32::app::{
-    AppState, StatusNotice, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC,
-};
+use crate::win32::app::{AppState, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC};
 use crate::win32::app_events::{ensure_editor_hydrated, ensure_editor_hydrated_to};
 use crate::win32::bookmarks_ui::{
     clear_bookmarks, copy_bookmarks, cut_bookmarks, delete_bookmarks, invert_bookmarks,
@@ -43,6 +40,7 @@ use crate::win32::large_file::{is_large_file, parse_reader_document_cached_opts}
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
 };
+use crate::win32::modal_util::{editor_replace_sel_utf8, editor_set_sel_scroll};
 use crate::win32::multicursor_ui::handle_multicursor_cmd;
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
@@ -71,6 +69,7 @@ impl TabState {
 }
 
 impl AppState {
+    #[inline(never)]
     pub(crate) fn set_editor_selection(&mut self, start_lf: usize, end_lf: usize) {
         ensure_editor_hydrated_to(self, end_lf);
         let text = &self.tab().text;
@@ -85,10 +84,7 @@ impl AppState {
                 utf8_lf_to_utf16_crlf(text, end_lf),
             )
         };
-        unsafe {
-            SendMessageW(self.editor, EM_SETSEL, s, e as LPARAM);
-            SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
-        }
+        editor_set_sel_scroll(self.editor, s, e as isize);
     }
 
     pub(crate) fn run_find(&mut self, forward: bool) {
@@ -266,9 +262,7 @@ impl AppState {
                 if let Some(prev) = self.tab_mut().undo.undo().map(str::to_owned) {
                     self.apply_undo_snapshot(prev);
                 } else if self.tab().undo.is_budget_exceeded() {
-                    self.status_notice =
-                        Some(StatusNotice::warn("Undo unavailable for files over 16 MB"));
-                    self.invalidate();
+                    self.notify_str("Undo unavailable for files over 16 MB", true);
                 } else if self.tab().text.len() > LARGE_FILE_THRESHOLD {
                     unsafe {
                         SendMessageW(self.editor, EM_UNDO, 0, 0);
@@ -324,10 +318,7 @@ impl AppState {
                 }
                 if let Some(clip) = read_text_from_clipboard(self.hwnd) {
                     let cleaned = convert_line_ending(&clean_llm_paste(&clip), LineEnding::Crlf);
-                    let w = to_wide(&cleaned);
-                    unsafe {
-                        SendMessageW(self.editor, EM_REPLACESEL, 1, w.as_ptr() as LPARAM);
-                    }
+                    editor_replace_sel_utf8(self.editor, &cleaned);
                 }
             }
             IDM_EDIT_FIND | IDM_EDIT_REPLACE => {
@@ -370,10 +361,7 @@ impl AppState {
                 if reject_if_read_only(self) {
                     return;
                 }
-                let ts = to_wide(&format_local_timestamp());
-                unsafe {
-                    SendMessageW(self.editor, EM_REPLACESEL, 1, ts.as_ptr() as LPARAM);
-                }
+                editor_replace_sel_utf8(self.editor, &format_local_timestamp());
             }
             IDM_EDIT_FONT => {
                 if let Some((name, pt)) = choose_font_dialog(

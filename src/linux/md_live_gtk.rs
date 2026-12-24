@@ -1,10 +1,9 @@
-//! Linux GTK 3 Typora-style live inline Markdown styling & smart Enter continuation (#98 Slice 1).
-//! Zero hardcoded colors — every color derives from `SemanticPalette`.
-
+//! Linux GTK 3 Typora-style live inline Markdown styling, smart Enter, and table/list Tab edits.
 use std::ffi::{c_int, c_uint};
 
 use notezero::core::code_assist::clamp_char_boundary;
 use notezero::core::design_tokens::SemanticPalette;
+use notezero::core::md_list_edit::markdown_list_tab_indent;
 use notezero::core::md_live::{
     collect_markdown_live_spans_focused, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
 };
@@ -368,8 +367,7 @@ pub(crate) unsafe fn apply_gtk_live_markdown(
             MdLiveKind::Marker => 12,
             MdLiveKind::HiddenMarker => 13,
         };
-        let mut s_it = GtkTextIter::zeroed();
-        let mut e_it = GtkTextIter::zeroed();
+        let (mut s_it, mut e_it) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
         (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, sp.start_char as c_int);
         (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, sp.end_char as c_int);
         (gtk.gtk_text_buffer_apply_tag_by_name)(buf, cached[slot].as_ptr(), &s_it, &e_it);
@@ -456,8 +454,7 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         if char_count > MAX_TABLE_EDIT_BYTES {
             return 0;
         }
-        let mut s_it = GtkTextIter::zeroed();
-        let mut e_it = GtkTextIter::zeroed();
+        let (mut s_it, mut e_it) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
         let has_sel =
             (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0;
         if is_enter && has_sel {
@@ -474,17 +471,18 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         let cur_byte = gtk_char_to_byte(&text, cur_char);
         let edit_opt: Option<TableEdit> = if is_tab {
             let reverse = shift || keyval == GDK_KEY_ISO_LEFT_TAB;
-            table_tab_navigate(&text, cur_byte, reverse)
+            table_tab_navigate(&text, cur_byte, reverse).or_else(|| {
+                (!has_sel)
+                    .then(|| markdown_list_tab_indent(&text, cur_byte, reverse))
+                    .flatten()
+            })
         } else if is_enter {
             table_smart_enter(&text, cur_byte)
         } else if matches!(keyval, 0x74 | 0x54) {
             let (md, sel_s, sel_e) = insert_markdown_table(3, 2);
             let need_nl = cur_byte > 0 && !text[..cur_byte].ends_with('\n');
             let prefix = if need_nl { "\n" } else { "" };
-            let mut full = String::with_capacity(prefix.len() + md.len() + 1);
-            full.push_str(prefix);
-            full.push_str(&md);
-            full.push('\n');
+            let full = format!("{prefix}{md}\n");
             Some(TableEdit {
                 replace_start: cur_byte,
                 replace_end: cur_byte,
@@ -509,10 +507,9 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
                     gtk_byte_to_char(&text, edit.select_end),
                 )
             } else {
-                let mut updated = String::with_capacity(text.len() + edit.replacement.len());
-                updated.push_str(&text[..clamp_char_boundary(&text, edit.replace_start)]);
-                updated.push_str(&edit.replacement);
-                updated.push_str(&text[clamp_char_boundary(&text, edit.replace_end)..]);
+                let rs = clamp_char_boundary(&text, edit.replace_start);
+                let re = clamp_char_boundary(&text, edit.replace_end);
+                let updated = format!("{}{}{}", &text[..rs], edit.replacement, &text[re..]);
                 (
                     gtk_byte_to_char(&updated, edit.select_start),
                     gtk_byte_to_char(&updated, edit.select_end),

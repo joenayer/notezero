@@ -48,7 +48,9 @@ impl AppState {
             if outside_v != self.tab_bar.drag_tear_off {
                 self.tab_bar.drag_tear_off = outside_v;
                 self.status_notice = if outside_v {
-                    Some(StatusNotice::info("Release to open tab in a new window"))
+                    Some(StatusNotice::info_str(
+                        "Release to open tab in a new window",
+                    ))
                 } else {
                     None
                 };

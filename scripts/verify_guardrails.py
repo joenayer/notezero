@@ -765,6 +765,7 @@ def main() -> int:
     check_v084_interactive_fold_edit_guard(errors)
     check_v084_multicursor_and_linux_fold_gutter_guard(errors)
     check_v084_replace_in_files_and_p2_cleanups_guard(errors)
+    check_v084_pe_trim_code_outline_and_md_list_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -774,7 +775,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (73/73): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (74/74): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -971,7 +972,7 @@ def check_v082_perf_reader_linux_craft(errors: list[str]) -> None:
         ("src/win32/app_events.rs", "WM_MBUTTONDOWN"),
         ("src/win32/tab_bar.rs", "middle_pressed"),
         ("src/win32/agent_ui.rs", "reader_scroll_y"),
-        ("src/core/reader_html.rs", "<ol>"),
+        ("src/core/reader_html_rich.rs", "<ol"),
         ("src/core/reader_md_tables.rs", "extract_footnotes"),
         ("src/linux/actions.rs", "cycle_theme"),
         ("src/linux/reader_tags.rs", "diff_add"),
@@ -1327,8 +1328,8 @@ def check_v084_round7_qa_fixes(errors: list[str]) -> None:
     required_tokens = [
         ("src/core/reader.rs", "pub fn footnote_anchor_id"),
         ("src/core/reader_html.rs", "fn unique_anchor_id"),
-        ("src/core/reader_html.rs", "<h{lvl} id=\\\"{}\\\">"),
-        ("src/core/reader_html.rs", "<li id=\\\"{}\\\">"),
+        ("src/core/reader_html.rs", 'out.push_str(" id=\\\"");'),
+        ("src/core/reader_html_rich.rs", 'out.push_str("<li id=\\\"");'),
         ("src/linux/reader_tags.rs", "footnote_anchor_id(item)"),
         ("src/linux/reader_interactive.rs", "h.title.eq_ignore_ascii_case(heading)"),
         ("src/linux/gtk_ffi.rs", "pub unsafe fn set_accessible_name"),
@@ -1438,7 +1439,7 @@ def check_v084_readonly_atomic_write_guard(errors: list[str]) -> None:
         ("src/core/mcp_jail.rs", "probe_regular_writable(path)?"),
         ("src/core/mcp_server.rs", "atomic_write_export_file("),
         ("src/linux/session_io.rs", "ensure_writable_target(path)?"),
-        ("src/win32/dialogs.rs", "ensure_writable_target(std::path::Path::new(path))"),
+        ("src/win32/dialogs.rs", "atomic_write_export_file(std::path::Path::new(path), data)"),
         (
             "tests/mcp_server_tests.rs",
             "fn mcp_replace_in_file_refuses_readonly_target_without_atomic_rename_bypass",
@@ -2071,7 +2072,8 @@ def check_v084_replace_in_files_and_p2_cleanups_guard(errors: list[str]) -> None
         ("src/win32/find_in_files_worker.rs", "pub(crate) unsafe fn confirm_rif_preview("),
         ("src/win32/find_in_files_worker.rs", "pub(crate) fn reload_clean_tabs_after_replace("),
         ("src/win32/find_in_files_dialog.rs", "IDC_FIF_REPLACE_BTN"),
-        ("src/win32/find_in_files_dialog.rs", "IsDialogMessageW("),
+        ("src/win32/modal_util.rs", "IsDialogMessageW("),
+        ("src/win32/find_in_files_dialog.rs", "use_dialog_msg: true"),
         ("src/win32/find_in_files_dialog.rs", "app.parity.modal_open = true;"),
         ("src/linux/replace_in_files_gtk.rs", "pub(crate) unsafe extern \"C\" fn on_replace_in_files("),
         ("src/linux/replace_in_files_gtk.rs", "armed_replace_sig"),
@@ -2089,6 +2091,27 @@ def check_v084_replace_in_files_and_p2_cleanups_guard(errors: list[str]) -> None
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 73: {rel} must contain {token!r}")
 
+
+
+def check_v084_pe_trim_code_outline_and_md_list_guard(errors: list[str]) -> None:
+    """Rule 74: Lock Win64 PE modal_util trim, PlainText code outline, and Markdown list Tab/Shift+Tab."""
+    required_tokens = [
+        ("src/win32/modal_util.rs", "pub(crate) unsafe fn run_modal_loop("),
+        ("src/win32/modal_util.rs", "pub(crate) unsafe fn modal_color_msg("),
+        ("src/core/code_outline.rs", "pub(crate) fn extract_code_outline("),
+        ("src/core/reader_outline.rs", "crate::core::code_outline::extract_code_outline(doc, out)"),
+        ("src/core/md_list_edit.rs", "pub fn markdown_list_tab_indent("),
+        ("src/win32/md_live_win32.rs", "markdown_list_tab_indent("),
+        ("src/linux/md_live_gtk.rs", "markdown_list_tab_indent("),
+        ("tests/code_outline_and_md_list_tests.rs", "code_outline_extracts_rust_python_js_go_and_c_symbols"),
+        ("tests/code_outline_and_md_list_tests.rs", "code_outline_caps_entries_at_120_and_ignores_plain_prose"),
+        ("tests/code_outline_and_md_list_tests.rs", "md_list_tab_indent_and_outdent_bullets_checkboxes_and_ordered_lists"),
+        ("tests/code_outline_and_md_list_tests.rs", "md_list_tab_handles_blockquotes_max_indent_and_large_file_guard"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 74: {rel} must contain {token!r}")
 
 if __name__ == "__main__":
     raise SystemExit(main())

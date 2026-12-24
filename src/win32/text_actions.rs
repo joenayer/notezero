@@ -1,9 +1,9 @@
 //! Win32 dispatchers for Notepad++ line/case operations, Typora Markdown formatting,
 //! Read-Only mode, and tab right-click context menus (`Close Others`, `Copy Path`, `Open Folder`).
 
-use windows_sys::Win32::Foundation::{HWND, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETREADONLY};
+use windows_sys::Win32::UI::Controls::EM_SETREADONLY;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, SendMessageW, TrackPopupMenuEx, MF_GRAYED,
@@ -51,16 +51,7 @@ pub(crate) fn editor_selection_utf8(app: &mut AppState) -> (usize, usize) {
         let cur = app.tab().cursor_byte.min(app.tab().text.len());
         return (cur, cur);
     }
-    let mut start_u16: u32 = 0;
-    let mut end_u16: u32 = 0;
-    unsafe {
-        SendMessageW(
-            app.editor,
-            EM_GETSEL,
-            (&mut start_u16 as *mut u32) as WPARAM,
-            (&mut end_u16 as *mut u32) as isize,
-        );
-    }
+    let (start_u16, end_u16) = crate::win32::modal_util::editor_get_sel_u32(app.editor);
     let s = utf16_offset_to_utf8_mode(&app.tab().text, start_u16 as usize, app.is_richedit);
     let e = utf16_offset_to_utf8_mode(&app.tab().text, end_u16 as usize, app.is_richedit);
     (s.min(e), s.max(e))
@@ -156,14 +147,14 @@ pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
         TextAction::SortAsc => {
             let r = sort_lines(&text, sel_start, sel_end, false);
             if r.changed {
-                notice = Some(StatusNotice::info("Sorted lines (A–Z)"));
+                notice = Some(StatusNotice::info_str("Sorted lines (A–Z)"));
             }
             r
         }
         TextAction::SortDesc => {
             let r = sort_lines(&text, sel_start, sel_end, true);
             if r.changed {
-                notice = Some(StatusNotice::info("Sorted lines (Z–A)"));
+                notice = Some(StatusNotice::info_str("Sorted lines (Z–A)"));
             }
             r
         }
@@ -172,7 +163,7 @@ pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
             notice = Some(if removed > 0 {
                 StatusNotice::info(format!("Removed {removed} duplicate line(s)"))
             } else {
-                StatusNotice::info("No duplicate lines found")
+                StatusNotice::info_str("No duplicate lines found")
             });
             r
         }
@@ -181,7 +172,7 @@ pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
             notice = Some(if count > 0 {
                 StatusNotice::info(format!("Trimmed trailing whitespace on {count} line(s)"))
             } else {
-                StatusNotice::info("No trailing whitespace found")
+                StatusNotice::info_str("No trailing whitespace found")
             });
             notezero::core::text_ops::TextEditResult {
                 changed: count > 0,
@@ -195,7 +186,7 @@ pub(crate) fn run_text_action(app: &mut AppState, action: TextAction) {
             notice = Some(if removed > 0 {
                 StatusNotice::info(format!("Removed {removed} empty line(s)"))
             } else {
-                StatusNotice::info("No empty lines found")
+                StatusNotice::info_str("No empty lines found")
             });
             r
         }

@@ -11,7 +11,7 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDCANCEL, IDYES, MB_ICONINFORMATION, MB_YESNOCANCEL,
+    IDCANCEL, IDYES, MB_ICONINFORMATION, MB_YESNOCANCEL,
 };
 
 use notezero::core::spellcheck::{
@@ -271,20 +271,17 @@ pub(crate) fn run_spellcheck_active_tab(state: &mut AppState) {
         } else {
             String::new()
         };
-        let caption = to_wide("OS Spellcheck (Windows)");
-        let body = to_wide(&format!(
+        let body = format!(
             "Line {}, Col {}: \"{}\"\n\nYes: Replace with \"{}\"\nNo: Ignore word\nCancel: Stop{}",
             issue.line, issue.col, issue.word, top, alts
-        ));
+        );
         state.parity.modal_open = true;
-        let choice = unsafe {
-            MessageBoxW(
-                state.hwnd,
-                body.as_ptr(),
-                caption.as_ptr(),
-                MB_YESNOCANCEL | MB_ICONINFORMATION,
-            )
-        };
+        let choice = crate::win32::modal_util::show_message_box(
+            state.hwnd,
+            "OS Spellcheck (Windows)",
+            &body,
+            MB_YESNOCANCEL | MB_ICONINFORMATION,
+        );
         state.parity.modal_open = false;
 
         if choice == IDCANCEL {

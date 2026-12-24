@@ -1,11 +1,12 @@
 //! Pure-Rust visual Mermaid diagram layout and inline SVG export (#98 Slice 5).
 //! Zero `unsafe` code, zero external crates, zero `HashMap`/`HashSet`.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
-use crate::core::design_tokens::{Rgb, SemanticPalette};
+use crate::core::design_tokens::SemanticPalette;
 pub use crate::core::mermaid_raster::render_mermaid_rgba;
 use crate::core::reader::{spans_plain_text, DocBlock};
+use crate::core::reader_html::Hex;
 use crate::core::security::escape_html;
 
 const MAX_NODES: usize = 24;
@@ -43,14 +44,6 @@ pub struct MermaidScene {
     pub height: u32,
     pub boxes: Vec<MermaidBox>,
     pub arrows: Vec<MermaidArrow>,
-}
-
-struct Hex(Rgb);
-
-impl fmt::Display for Hex {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "#{:02x}{:02x}{:02x}", self.0.r, self.0.g, self.0.b)
-    }
 }
 
 /// Recognizes a Mermaid `DocBlock::Alert` card and builds a visual `MermaidScene`.

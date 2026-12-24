@@ -432,18 +432,14 @@ impl AppState {
             )
         };
         if copy_rich_to_clipboard(self.hwnd, &cf_html, &plain) {
-            self.status_notice = Some(crate::win32::app::StatusNotice::info("Copied rich text"));
+            self.notify_str("Copied rich text", false);
         } else {
-            self.status_notice = Some(crate::win32::app::StatusNotice::warn(
-                "Clipboard busy — try again",
-            ));
+            self.notify_str("Clipboard busy — try again", true);
         }
-        self.invalidate();
     }
 
     pub(crate) fn jump_to_source_line(&mut self, source_line: usize) {
-        use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
-        use windows_sys::Win32::UI::Controls::{EM_LINEINDEX, EM_SCROLLCARET, EM_SETSEL};
+        use windows_sys::Win32::UI::Controls::EM_LINEINDEX;
         use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
         let target_line = source_line.max(1);
         if let Some(rr) = self.reader_rect() {
@@ -456,15 +452,11 @@ impl AppState {
             let line_idx = target_line.saturating_sub(1);
             let char_idx = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_idx, 0) };
             if char_idx >= 0 {
-                unsafe {
-                    SendMessageW(
-                        self.editor,
-                        EM_SETSEL,
-                        char_idx as WPARAM,
-                        char_idx as LPARAM,
-                    );
-                    SendMessageW(self.editor, EM_SCROLLCARET, 0, 0);
-                }
+                crate::win32::modal_util::editor_set_sel_scroll(
+                    self.editor,
+                    char_idx as usize,
+                    char_idx,
+                );
             }
             let tab = self.tab_mut();
             tab.cursor_byte = byte_pos;

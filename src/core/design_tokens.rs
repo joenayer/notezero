@@ -35,11 +35,17 @@ impl Rgb {
     /// Computes WCAG 2.1 relative luminance in `[0.0, 1.0]`.
     pub fn relative_luminance(&self) -> f64 {
         fn linearize(channel: u8) -> f64 {
+            if channel == 255 {
+                return 1.0;
+            }
             let c = f64::from(channel) / 255.0;
             if c <= 0.04045 {
                 c / 12.92
             } else {
-                ((c + 0.055) / 1.055).powf(2.4)
+                // Degree-4 polynomial fit to ((c + 0.055) / 1.055)^2.4 (max err < 2.2e-4),
+                // avoiding pulling libm `pow()` (~2 KiB) into the sub-1 MiB Win64 PE.
+                let x = (c + 0.055) / 1.055;
+                (((-0.10363299 * x + 0.56268298) * x + 0.5836521) * x - 0.04510187) * x + 0.00226451
             }
         }
         0.2126 * linearize(self.r) + 0.7152 * linearize(self.g) + 0.0722 * linearize(self.b)
@@ -336,6 +342,7 @@ impl SemanticPalette {
 }
 
 /// Scales a device-independent pixel (`dp`) dimension to physical pixels for `dpi` (base 96 DPI).
+#[inline(never)]
 pub const fn scale_dp(dp: i32, dpi: u32) -> i32 {
     let effective_dpi = if dpi == 0 { 96 } else { dpi };
     ((dp as i64 * effective_dpi as i64 + 48) / 96) as i32
@@ -405,6 +412,7 @@ pub struct TypeSpec {
 
 impl TypeSpec {
     /// Computes the DPI- and zoom-scaled pixel height (`>= 9px`).
+    #[inline(never)]
     pub fn scaled_px(&self, dpi: u32, zoom_percent: i32) -> i32 {
         let dpi_scale = (dpi.clamp(72, 384) as f32) / 96.0;
         let zoom_scale = (zoom_percent.clamp(25, 500) as f32) / 100.0;

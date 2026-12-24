@@ -17,8 +17,8 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_LINESCROLL};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, KillTimer, MessageBoxW, SendMessageW, SetTimer, IDNO, IDYES, MB_ICONWARNING,
-    MB_YESNOCANCEL, SW_SHOW,
+    GetClientRect, KillTimer, SendMessageW, SetTimer, IDNO, IDYES, MB_ICONWARNING, MB_YESNOCANCEL,
+    SW_SHOW,
 };
 
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
@@ -421,22 +421,19 @@ pub(crate) fn prompt_external_conflict(state: &mut AppState, path: &str, new_sta
         state.invalidate();
         return;
     }
-    let caption = to_wide("External Changes Detected");
-    let body = to_wide(&format!(
+    let body = format!(
         "{title} was modified on disk while you have unsaved edits.\n\n\
          Yes: Reload from Disk\n\
          No: Compare Changes in Diff Tab\n\
          Cancel: Keep Local"
-    ));
+    );
     state.parity.modal_open = true;
-    let choice = unsafe {
-        MessageBoxW(
-            state.hwnd,
-            body.as_ptr(),
-            caption.as_ptr(),
-            MB_YESNOCANCEL | MB_ICONWARNING,
-        )
-    };
+    let choice = crate::win32::modal_util::show_message_box(
+        state.hwnd,
+        "External Changes Detected",
+        &body,
+        MB_YESNOCANCEL | MB_ICONWARNING,
+    );
     state.parity.modal_open = false;
 
     match choice {

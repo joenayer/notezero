@@ -3,22 +3,15 @@
 
 use std::sync::Once;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, InvalidateRect, UpdateWindow, HBRUSH,
-};
-use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, InvalidateRect, HBRUSH};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
+    VK_DOWN, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA,
-    IDC_ARROW, LBN_DBLCLK, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
-    LB_RESETCONTENT, LB_SETCURSEL, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WNDCLASSEXW, WS_BORDER,
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, SendMessageW, SetWindowLongPtrW, EN_CHANGE,
+    ES_AUTOHSCROLL, GWLP_USERDATA, LBN_DBLCLK, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING,
+    LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, WM_CLOSE, WM_COMMAND, WM_DESTROY, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
@@ -26,24 +19,28 @@ use notezero::core::command_palette::fuzzy_score;
 use notezero::core::design_tokens::scale_dp;
 
 use crate::win32::app::AppState;
-use crate::win32::theme::{apply_dark_titlebar, Palette, UiFonts};
+use crate::win32::modal_util::{
+    create_centered_modal, read_window_text, register_window_class, run_modal_loop, ModalLoopOpts,
+    ModalSpec, ModalYPos,
+};
+use crate::win32::theme::{Palette, UiFonts};
 use crate::win32::{
-    from_wide, to_wide, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER,
-    IDM_EDIT_CLEAN_AI, IDM_EDIT_COPY_REDACTED, IDM_EDIT_COPY_RICH, IDM_EDIT_DEDUPE_LINES,
-    IDM_EDIT_DUPLICATE_LINE, IDM_EDIT_FIND, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO,
-    IDM_EDIT_MD_BOLD, IDM_EDIT_MD_CODE, IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_INSERT_TABLE,
-    IDM_EDIT_MD_ITALIC, IDM_EDIT_MD_TABLE_ALIGN, IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP,
-    IDM_EDIT_PASTE_CLEAN, IDM_EDIT_READ_ONLY, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE,
-    IDM_EDIT_SETTINGS, IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TRIM_TRAILING,
-    IDM_FILE_AUTO_SAVE, IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB,
-    IDM_FILE_COMPARE_DISK, IDM_FILE_COPY_PATH, IDM_FILE_EXPORT_HTML, IDM_FILE_EXPORT_PDF,
-    IDM_FILE_NEW_TAB, IDM_FILE_OPEN, IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED,
-    IDM_FILE_SAVE, IDM_FILE_SAVE_ALL, IDM_FILE_SAVE_AS, IDM_VIEW_FOLD_ALL, IDM_VIEW_FOLD_TOGGLE,
-    IDM_VIEW_FOLLOW_TAIL, IDM_VIEW_LINE_NUMBERS, IDM_VIEW_MASK_SECRETS, IDM_VIEW_MODE_READER,
-    IDM_VIEW_MODE_SOURCE, IDM_VIEW_MODE_SPLIT, IDM_VIEW_OUTLINE, IDM_VIEW_STATUS_BAR,
-    IDM_VIEW_SYNC_SCROLL, IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER,
-    IDM_VIEW_THEME_SYSTEM, IDM_VIEW_UNFOLD_ALL, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN,
-    IDM_VIEW_ZOOM_OUT, IDM_VIEW_ZOOM_RESET,
+    to_wide, IDM_EDIT_CASE_LOWER, IDM_EDIT_CASE_TITLE, IDM_EDIT_CASE_UPPER, IDM_EDIT_CLEAN_AI,
+    IDM_EDIT_COPY_REDACTED, IDM_EDIT_COPY_RICH, IDM_EDIT_DEDUPE_LINES, IDM_EDIT_DUPLICATE_LINE,
+    IDM_EDIT_FIND, IDM_EDIT_FONT, IDM_EDIT_FORMAT_JSON, IDM_EDIT_GOTO, IDM_EDIT_MD_BOLD,
+    IDM_EDIT_MD_CODE, IDM_EDIT_MD_FORMAT_TABLE, IDM_EDIT_MD_INSERT_TABLE, IDM_EDIT_MD_ITALIC,
+    IDM_EDIT_MD_TABLE_ALIGN, IDM_EDIT_MOVE_LINE_DOWN, IDM_EDIT_MOVE_LINE_UP, IDM_EDIT_PASTE_CLEAN,
+    IDM_EDIT_READ_ONLY, IDM_EDIT_REMOVE_EMPTY, IDM_EDIT_REPLACE, IDM_EDIT_SETTINGS,
+    IDM_EDIT_SORT_ASC, IDM_EDIT_SORT_DESC, IDM_EDIT_TRIM_TRAILING, IDM_FILE_AUTO_SAVE,
+    IDM_FILE_CLOSE_OTHERS, IDM_FILE_CLOSE_RIGHT, IDM_FILE_CLOSE_TAB, IDM_FILE_COMPARE_DISK,
+    IDM_FILE_COPY_PATH, IDM_FILE_EXPORT_HTML, IDM_FILE_EXPORT_PDF, IDM_FILE_NEW_TAB, IDM_FILE_OPEN,
+    IDM_FILE_OPEN_FOLDER, IDM_FILE_PRINT, IDM_FILE_REOPEN_CLOSED, IDM_FILE_SAVE, IDM_FILE_SAVE_ALL,
+    IDM_FILE_SAVE_AS, IDM_VIEW_FOLD_ALL, IDM_VIEW_FOLD_TOGGLE, IDM_VIEW_FOLLOW_TAIL,
+    IDM_VIEW_LINE_NUMBERS, IDM_VIEW_MASK_SECRETS, IDM_VIEW_MODE_READER, IDM_VIEW_MODE_SOURCE,
+    IDM_VIEW_MODE_SPLIT, IDM_VIEW_OUTLINE, IDM_VIEW_STATUS_BAR, IDM_VIEW_SYNC_SCROLL,
+    IDM_VIEW_THEME_DARK, IDM_VIEW_THEME_LIGHT, IDM_VIEW_THEME_PAPER, IDM_VIEW_THEME_SYSTEM,
+    IDM_VIEW_UNFOLD_ALL, IDM_VIEW_WORD_WRAP, IDM_VIEW_ZOOM_IN, IDM_VIEW_ZOOM_OUT,
+    IDM_VIEW_ZOOM_RESET,
 };
 
 const IDC_PALETTE_SEARCH: usize = 6201;
@@ -79,19 +76,8 @@ struct PaletteDlgState {
 }
 
 impl PaletteDlgState {
-    fn read_query(&self) -> String {
-        unsafe {
-            let len = GetWindowTextLengthW(self.search_hwnd).max(0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            if len > 0 {
-                GetWindowTextW(self.search_hwnd, buf.as_mut_ptr(), buf.len() as i32);
-            }
-            from_wide(&buf)
-        }
-    }
-
     fn refilter(&mut self) {
-        let q = self.read_query();
+        let q = read_window_text(self.search_hwnd);
         let mut scored: Vec<(i32, usize)> = self
             .all_entries
             .iter()
@@ -277,77 +263,32 @@ fn run_palette_modal(app: &mut AppState, title_str: &str, entries: Vec<PaletteEn
     let hinst = app.hinst;
     let owner = app.hwnd;
     let dpi = app.window_dpi();
-    let cls = to_wide("NoteZeroCommandPalette");
-
-    REGISTER_CLASS.call_once(|| {
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(palette_wnd_proc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: std::ptr::null_mut(),
-            hCursor: unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) },
-            hbrBackground: std::ptr::null_mut(),
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: cls.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        };
-        unsafe {
-            RegisterClassExW(&wc);
-        }
-    });
+    let cls = register_window_class(
+        &REGISTER_CLASS,
+        hinst,
+        "NoteZeroCommandPalette",
+        Some(palette_wnd_proc),
+        true,
+    );
 
     let client_w = scale_dp(540, dpi);
     let client_h = scale_dp(380, dpi);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
-    let mut adj = RECT {
-        left: 0,
-        top: 0,
-        right: client_w,
-        bottom: client_h,
-    };
-    unsafe {
-        AdjustWindowRectExForDpi(&mut adj, style, 0, 0, dpi);
-    }
-    let win_w = adj.right - adj.left;
-    let win_h = adj.bottom - adj.top;
-
-    let mut owner_r = RECT {
-        left: 120,
-        top: 80,
-        right: 920,
-        bottom: 680,
-    };
-    unsafe {
-        let _ = GetWindowRect(owner, &mut owner_r);
-    }
-    let pos_x = (owner_r.left + ((owner_r.right - owner_r.left) - win_w) / 2).max(20);
-    let pos_y = (owner_r.top + scale_dp(64, dpi)).max(20);
-
-    let title = to_wide(title_str);
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            cls.as_ptr(),
-            title.as_ptr(),
-            style,
-            pos_x,
-            pos_y,
-            win_w,
-            win_h,
-            owner,
-            std::ptr::null_mut(),
-            hinst,
-            std::ptr::null(),
-        )
-    };
+    let hwnd = create_centered_modal(&ModalSpec {
+        hinst,
+        owner,
+        dpi,
+        cls: &cls,
+        title: title_str,
+        style,
+        client_size: [client_w, client_h],
+        y_pos: ModalYPos::TopOffset(scale_dp(64, dpi)),
+        dark: app.palette.dark,
+    });
     if hwnd.is_null() {
         return;
     }
 
-    apply_dark_titlebar(hwnd, app.palette.dark);
     let fonts = UiFonts::create(dpi);
     let pad = scale_dp(12, dpi);
     let search_h = scale_dp(30, dpi);
@@ -400,60 +341,36 @@ fn run_palette_modal(app: &mut AppState, title_str: &str, entries: Vec<PaletteEn
     dlg.refilter();
 
     app.parity.modal_open = true;
-    let state_ptr = (&mut dlg as *mut PaletteDlgState) as isize;
-    unsafe {
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr);
-        EnableWindow(owner, 0);
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
-        SetFocus(search_hwnd);
-
-        let mut msg: MSG = std::mem::zeroed();
-        loop {
-            if dlg.closed {
-                break;
-            }
-            let ret = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
-            if ret == 0 {
-                PostQuitMessage(msg.wParam as i32);
-                break;
-            }
-            if ret < 0 {
-                break;
-            }
-            if msg.message == WM_KEYDOWN {
-                let vk = msg.wParam as u16;
-                if vk == VK_ESCAPE {
-                    DestroyWindow(hwnd);
-                    continue;
-                }
-                if vk == VK_DOWN {
-                    dlg.move_selection(1);
-                    continue;
-                }
-                if vk == VK_UP {
-                    dlg.move_selection(-1);
-                    continue;
-                }
-                if vk == VK_PRIOR {
-                    dlg.move_selection(-8);
-                    continue;
-                }
-                if vk == VK_NEXT {
-                    dlg.move_selection(8);
-                    continue;
-                }
-                if vk == VK_RETURN {
-                    dlg.accept_selection();
-                    continue;
-                }
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    let dlg_ptr = &mut dlg as *mut PaletteDlgState;
+    unsafe fn on_pal_key(
+        msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+        ptr: isize,
+    ) -> bool {
+        let st = &mut *(ptr as *mut PaletteDlgState);
+        match msg.wParam as u16 {
+            VK_DOWN => st.move_selection(1),
+            VK_UP => st.move_selection(-1),
+            VK_PRIOR => st.move_selection(-8),
+            VK_NEXT => st.move_selection(8),
+            VK_RETURN => st.accept_selection(),
+            _ => return false,
         }
-
-        EnableWindow(owner, 1);
-        SetForegroundWindow(owner);
+        true
+    }
+    unsafe {
+        run_modal_loop(
+            &ModalLoopOpts {
+                hwnd,
+                owner,
+                state_ptr: dlg_ptr as isize,
+                closed_ptr: std::ptr::addr_of!((*dlg_ptr).closed),
+                focus_hwnd: search_hwnd,
+                select_all: false,
+                use_dialog_msg: false,
+                esc_closes: true,
+            },
+            Some(on_pal_key),
+        );
         DeleteObject(bg_brush);
         DeleteObject(surface_brush);
     }
@@ -487,17 +404,20 @@ unsafe extern "system" fn palette_wnd_proc(
     }
     let st = unsafe { &mut *ptr };
 
+    if let Some(res) = unsafe {
+        crate::win32::modal_util::modal_color_msg(
+            hwnd,
+            msg,
+            wparam,
+            &st.palette,
+            st.bg_brush,
+            st.surface_brush,
+            true,
+        )
+    } {
+        return res;
+    }
     match msg {
-        WM_ERASEBKGND => 1,
-        WM_PAINT => unsafe { crate::win32::fluent_draw::paint_solid_bg(hwnd, st.surface_brush) },
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => unsafe {
-            crate::win32::fluent_draw::ctl_color(
-                wparam,
-                st.palette.text_primary,
-                st.palette.window_bg,
-                st.bg_brush,
-            )
-        },
         WM_COMMAND => {
             let cmd_id = wparam & 0xFFFF;
             let notify = ((wparam >> 16) & 0xFFFF) as u16;

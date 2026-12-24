@@ -4,7 +4,6 @@
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::UI::Controls::{
     EM_CHARFROMPOS, EM_GETFIRSTVISIBLELINE, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINESCROLL,
-    EM_SCROLLCARET, EM_SETSEL,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
@@ -19,7 +18,7 @@ use notezero::core::code_fold::visible_source_line_map;
 use notezero::core::multi_cursor::{caret_to_byte_offset, word_at_caret, Caret, McEditKind};
 use notezero::core::settings::ReaderMode;
 
-use crate::win32::app::{AppState, StatusNotice, LARGE_FILE_THRESHOLD};
+use crate::win32::app::{AppState, LARGE_FILE_THRESHOLD};
 use crate::win32::commands_file::{copy_text_to_clipboard, read_text_from_clipboard};
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::text_actions::editor_selection_utf8;
@@ -211,10 +210,7 @@ fn position_primary_caret_in_editor(app: &AppState) {
         );
         let s_u16 = byte_to_editor_u16(app, sb);
         let e_u16 = byte_to_editor_u16(app, eb);
-        unsafe {
-            SendMessageW(app.editor, EM_SETSEL, s_u16 as WPARAM, e_u16 as LPARAM);
-            SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
-        }
+        crate::win32::modal_util::editor_set_sel_scroll(app.editor, s_u16, e_u16 as isize);
         return;
     }
     let Some(&primary) = app.parity.multi_cursor.carets().first() else {
@@ -222,10 +218,7 @@ fn position_primary_caret_in_editor(app: &AppState) {
     };
     let byte_off = caret_to_byte_offset(&app.tab().text, primary);
     let u16_pos = byte_to_editor_u16(app, byte_off);
-    unsafe {
-        SendMessageW(app.editor, EM_SETSEL, u16_pos as WPARAM, u16_pos as LPARAM);
-        SendMessageW(app.editor, EM_SCROLLCARET, 0, 0);
-    }
+    crate::win32::modal_util::editor_set_sel_scroll(app.editor, u16_pos, u16_pos as isize);
 }
 
 fn apply_mc_text_update(app: &mut AppState, updated: String, edit_kind: Option<McEditKind>) {
@@ -268,9 +261,10 @@ fn apply_mc_text_update(app: &mut AppState, updated: String, edit_kind: Option<M
     position_primary_caret_in_editor(app);
     sync_editor_mc_prop(app);
     if let Some(summary) = app.parity.multi_cursor.status_summary() {
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Multi-cursor: {summary} (type/Bksp/Del, Esc to exit)"
-        )));
+        app.set_notice(
+            format!("Multi-cursor: {summary} (type/Bksp/Del, Esc to exit)"),
+            false,
+        );
     }
     app.invalidate();
 }
@@ -384,13 +378,13 @@ fn toggle_caret_at_client_pos(app: &mut AppState, lparam: LPARAM) {
     });
     sync_editor_mc_prop(app);
     if let Some(summary) = app.parity.multi_cursor.status_summary() {
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Multi-cursor: {summary} (Ctrl+Alt+Click to toggle, Esc to exit)"
-        )));
+        app.notify_owned(
+            format!("Multi-cursor: {summary} (Ctrl+Alt+Click to toggle, Esc to exit)"),
+            false,
+        );
     } else {
-        app.status_notice = Some(StatusNotice::info("Multi-cursor cleared"));
+        app.notify_str("Multi-cursor cleared", false);
     }
-    app.invalidate();
 }
 
 /// Adds a vertical caret below (`down = true`) or above (`down = false`) the active caret block.
@@ -408,14 +402,17 @@ pub(crate) fn add_caret_vertical(app: &mut AppState, down: bool) {
     };
     sync_editor_mc_prop(app);
     let count = app.parity.multi_cursor.caret_count();
-    app.status_notice = Some(if added {
-        StatusNotice::info(format!(
-            "Multi-cursor: {count} carets (type/Bksp/Del, Alt+Shift+Arrows, Esc to exit)"
-        ))
+    if added {
+        app.notify_owned(
+            format!("Multi-cursor: {count} carets (type/Bksp/Del, Alt+Shift+Arrows, Esc to exit)"),
+            false,
+        );
     } else {
-        StatusNotice::warn(format!("Multi-cursor: {count} carets (at document edge)"))
-    });
-    app.invalidate();
+        app.notify_owned(
+            format!("Multi-cursor: {count} carets (at document edge)"),
+            true,
+        );
+    }
 }
 
 /// Extends or shrinks rectangular column selection horizontally (`Alt+Shift+Right/Left`).
@@ -425,9 +422,10 @@ pub(crate) fn extend_column_ui(app: &mut AppState, delta: isize) {
     app.parity.multi_cursor.extend_column_horizontal(delta);
     sync_editor_mc_prop(app);
     if let Some(summary) = app.parity.multi_cursor.status_summary() {
-        app.status_notice = Some(StatusNotice::info(format!(
-            "Column select: {summary} (type/Bksp/Del/Alt+Shift+C/V, Esc to exit)"
-        )));
+        app.set_notice(
+            format!("Column select: {summary} (type/Bksp/Del/Alt+Shift+C/V, Esc to exit)"),
+            false,
+        );
     }
     app.invalidate();
 }

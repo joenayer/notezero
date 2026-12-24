@@ -11,17 +11,17 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, MoveWindow, SendMessageW, ShowWindow,
-    TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON, ES_AUTOHSCROLL,
-    MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
+    DispatchMessageW, MoveWindow, SendMessageW, ShowWindow, TranslateMessage, BM_GETCHECK,
+    BM_SETCHECK, BS_AUTOCHECKBOX, BS_PUSHBUTTON, ES_AUTOHSCROLL, MSG, SW_HIDE, SW_SHOW, WM_KEYDOWN,
+    WM_SETFONT, WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 
 use crate::win32::fluent_draw::{create_child_control, draw_text_in, fill_and_stroke_round_rect};
 use crate::win32::theme::{apply_control_theme, Palette, UiFonts};
 use crate::win32::{
-    from_wide, to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT,
-    IDC_FIND_NEXT, IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL,
-    IDC_REPLACE_INPUT, IDC_REPLACE_NEXT, IDC_WHOLE_WORD, IDC_WRAP_AROUND,
+    to_wide, IDC_FIND_CLOSE, IDC_FIND_COUNT, IDC_FIND_EXTENDED, IDC_FIND_INPUT, IDC_FIND_NEXT,
+    IDC_FIND_PREV, IDC_FIND_REGEX, IDC_MATCH_CASE, IDC_REPLACE_ALL, IDC_REPLACE_INPUT,
+    IDC_REPLACE_NEXT, IDC_WHOLE_WORD, IDC_WRAP_AROUND,
 };
 use notezero::core::design_tokens::{scale_dp, LayoutMetrics};
 use notezero::core::search::{
@@ -40,6 +40,11 @@ struct BadgeCache {
     case_sensitive: bool,
     whole_word: bool,
     mode: SearchMode,
+}
+
+#[inline(never)]
+fn is_checked(hwnd: HWND) -> bool {
+    unsafe { SendMessageW(hwnd, BM_GETCHECK, 0, 0) as u32 == BST_CHECKED }
 }
 
 pub struct FindBar {
@@ -66,7 +71,26 @@ pub struct FindBar {
 
 impl FindBar {
     pub fn create(parent: HWND, hinst: HINSTANCE, ui_font: HFONT, is_dark: bool) -> Self {
-        let make = |cls: &str, text: &str, style: u32, id: usize| -> HWND {
+        let s_edit = WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
+        let s_btn = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32;
+        let s_chk = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32;
+        let specs: [(&str, &str, u32, usize); 13] = [
+            ("EDIT", "", s_edit, IDC_FIND_INPUT),
+            ("EDIT", "", s_edit, IDC_REPLACE_INPUT),
+            ("BUTTON", "Next", s_btn, IDC_FIND_NEXT),
+            ("BUTTON", "Prev", s_btn, IDC_FIND_PREV),
+            ("BUTTON", "Replace", s_btn, IDC_REPLACE_NEXT),
+            ("BUTTON", "All", s_btn, IDC_REPLACE_ALL),
+            ("BUTTON", "Aa", s_chk, IDC_MATCH_CASE),
+            ("BUTTON", "Word", s_chk, IDC_WHOLE_WORD),
+            ("BUTTON", "Wrap", s_chk, IDC_WRAP_AROUND),
+            ("BUTTON", ".*", s_chk, IDC_FIND_REGEX),
+            ("BUTTON", "\\n", s_chk, IDC_FIND_EXTENDED),
+            ("BUTTON", "×", s_btn, IDC_FIND_CLOSE),
+            ("STATIC", "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT),
+        ];
+        let mut ctrls = [std::ptr::null_mut(); 13];
+        for (slot, &(cls, text, style, id)) in ctrls.iter_mut().zip(specs.iter()) {
             let h = unsafe {
                 create_child_control(
                     (cls, text),
@@ -81,25 +105,10 @@ impl FindBar {
             if !h.is_null() {
                 apply_control_theme(h, is_dark);
             }
-            h
-        };
-
-        let s_edit = WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
-        let s_btn = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON as u32;
-        let s_chk = WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX as u32;
-        let find_edit = make("EDIT", "", s_edit, IDC_FIND_INPUT);
-        let replace_edit = make("EDIT", "", s_edit, IDC_REPLACE_INPUT);
-        let btn_next = make("BUTTON", "Next", s_btn, IDC_FIND_NEXT);
-        let btn_prev = make("BUTTON", "Prev", s_btn, IDC_FIND_PREV);
-        let btn_replace = make("BUTTON", "Replace", s_btn, IDC_REPLACE_NEXT);
-        let btn_replace_all = make("BUTTON", "All", s_btn, IDC_REPLACE_ALL);
-        let chk_case = make("BUTTON", "Aa", s_chk, IDC_MATCH_CASE);
-        let chk_whole_word = make("BUTTON", "Word", s_chk, IDC_WHOLE_WORD);
-        let chk_wrap = make("BUTTON", "Wrap", s_chk, IDC_WRAP_AROUND);
-        let chk_regex = make("BUTTON", ".*", s_chk, IDC_FIND_REGEX);
-        let chk_extended = make("BUTTON", "\\n", s_chk, IDC_FIND_EXTENDED);
-        let btn_close = make("BUTTON", "×", s_btn, IDC_FIND_CLOSE);
-        let lbl_count = make("STATIC", "", WS_CHILD | SS_CENTERIMAGE, IDC_FIND_COUNT);
+            *slot = h;
+        }
+        let [find_edit, replace_edit, btn_next, btn_prev, btn_replace, btn_replace_all, chk_case, chk_whole_word, chk_wrap, chk_regex, chk_extended, btn_close, lbl_count] =
+            ctrls;
 
         let find_cue = to_wide("Find");
         let rep_cue = to_wide("Replace");
@@ -250,34 +259,34 @@ impl FindBar {
                 bottom: y1 + h - scale_dp(2, dpi),
             };
             x += badge_w + gap;
-            MoveWindow(self.btn_next, x, y1, next_w, h, 1);
-            x += next_w + gap;
-            MoveWindow(self.btn_prev, x, y1, prev_w, h, 1);
-            x += prev_w + gap;
-            MoveWindow(self.chk_case, x, y1, case_w, h, 1);
-            x += case_w + gap;
-            MoveWindow(self.chk_whole_word, x, y1, word_w, h, 1);
-            x += word_w + gap;
-            MoveWindow(self.chk_wrap, x, y1, wrap_w, h, 1);
-            x += wrap_w + gap;
-            MoveWindow(self.chk_regex, x, y1, mode_w, h, 1);
-            x += mode_w + gap;
-            MoveWindow(self.chk_extended, x, y1, mode_w, h, 1);
-            let close_left = (area.right - pad_x - close_w).max(x + mode_w + gap);
+            for (ctrl, cw) in [
+                (self.btn_next, next_w),
+                (self.btn_prev, prev_w),
+                (self.chk_case, case_w),
+                (self.chk_whole_word, word_w),
+                (self.chk_wrap, wrap_w),
+                (self.chk_regex, mode_w),
+                (self.chk_extended, mode_w),
+            ] {
+                MoveWindow(ctrl, x, y1, cw, h, 1);
+                x += cw + gap;
+            }
+            let close_left = (area.right - pad_x - close_w).max(x);
             MoveWindow(self.btn_close, close_left, y1, close_w, h, 1);
 
             if self.show_replace {
                 let row2_top = area.top + metrics.find_bar_h;
                 let row2_h = (metrics.find_bar_replace_h - metrics.find_bar_h).max(h);
                 let y2 = row2_top + ((row2_h - h) / 2).max(scale_dp(2, dpi));
-                let rep_w = scale_dp(74, dpi);
-                let all_w = scale_dp(52, dpi);
                 let mut rx = area.left + pad_x;
-                MoveWindow(self.replace_edit, rx, y2, input_w, h, 1);
-                rx += input_w + gap;
-                MoveWindow(self.btn_replace, rx, y2, rep_w, h, 1);
-                rx += rep_w + gap;
-                MoveWindow(self.btn_replace_all, rx, y2, all_w, h, 1);
+                for (ctrl, cw) in [
+                    (self.replace_edit, input_w),
+                    (self.btn_replace, scale_dp(74, dpi)),
+                    (self.btn_replace_all, scale_dp(52, dpi)),
+                ] {
+                    MoveWindow(ctrl, rx, y2, cw, h, 1);
+                    rx += cw + gap;
+                }
             }
         }
     }
@@ -291,28 +300,17 @@ impl FindBar {
     }
 
     pub fn options(&self) -> SearchOptions {
-        let case_sensitive =
-            unsafe { SendMessageW(self.chk_case, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
-        let whole_word =
-            unsafe { SendMessageW(self.chk_whole_word, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
-        let wrap_around =
-            unsafe { SendMessageW(self.chk_wrap, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
         SearchOptions {
-            case_sensitive,
-            wrap_around,
-            whole_word,
+            case_sensitive: is_checked(self.chk_case),
+            wrap_around: is_checked(self.chk_wrap),
+            whole_word: is_checked(self.chk_whole_word),
         }
     }
 
     pub fn mode(&self) -> SearchMode {
-        let regex =
-            unsafe { SendMessageW(self.chk_regex, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
-        if regex {
-            return SearchMode::Regex;
-        }
-        let extended =
-            unsafe { SendMessageW(self.chk_extended, BM_GETCHECK, 0, 0) } as u32 == BST_CHECKED;
-        if extended {
+        if is_checked(self.chk_regex) {
+            SearchMode::Regex
+        } else if is_checked(self.chk_extended) {
             SearchMode::Extended
         } else {
             SearchMode::Normal
@@ -502,15 +500,7 @@ pub(crate) fn handle_message(state: &mut crate::win32::app::AppState, msg: &MSG)
 }
 
 fn read_hwnd_text(hwnd: HWND) -> String {
-    let len = unsafe { GetWindowTextLengthW(hwnd) };
-    if len <= 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; (len + 1) as usize];
-    unsafe {
-        GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-    }
-    from_wide(&buf)
+    crate::win32::modal_util::read_window_text(hwnd)
 }
 
 /// Returns `[pad_x, gap, input_w, badge_w, next_w, prev_w, case_w, word_w, wrap_w, mode_w]`.

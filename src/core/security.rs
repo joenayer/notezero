@@ -102,6 +102,7 @@ pub fn is_safe_link(raw: &str) -> bool {
 }
 
 /// Escapes text for safe inclusion inside HTML element bodies.
+#[inline(never)]
 pub fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 16);
     for ch in input.chars() {
