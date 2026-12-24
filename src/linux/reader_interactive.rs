@@ -58,6 +58,9 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
     app.tabs[idx].multi_cursor.clear();
     app.tabs[idx].full_text = prev;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+    if app.tabs[idx].meta_dirty {
+        app.tabs[idx].dirty = true;
+    }
     app.status_notice = None;
     crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
 }
@@ -82,6 +85,9 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
     app.tabs[idx].multi_cursor.clear();
     app.tabs[idx].full_text = next;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+    if app.tabs[idx].meta_dirty {
+        app.tabs[idx].dirty = true;
+    }
     app.status_notice = None;
     crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
 }
@@ -180,6 +186,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
             app.tabs[idx].dirty = false;
+            app.tabs[idx].meta_dirty = false;
             app.tabs[idx].undo.mark_saved();
             app.tabs[idx].read_only = false;
             app.status_notice = None;

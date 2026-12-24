@@ -20,6 +20,7 @@ const GDK_KEY_PAGE_UP: c_uint = 0xff55;
 const GDK_KEY_PAGE_DOWN: c_uint = 0xff56;
 const GDK_KEY_RETURN: c_uint = 0xff0d;
 const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
+const GDK_KEY_F2: c_uint = 0xffbf;
 const GDK_KEY_F11: c_uint = 0xffc8;
 
 /// Converts a Unicode scalar (`char`) offset into a UTF-8 byte offset in `text`.
@@ -193,6 +194,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         return 1;
     }
 
+    if keyval == GDK_KEY_ESCAPE && !app.palette_state.is_null() {
+        crate::linux::palette_gtk::close_command_palette(app);
+        return 1;
+    }
     if keyval == GDK_KEY_ESCAPE && (app.find_visible || app.replace_visible) {
         app.find_visible = false;
         app.replace_visible = false;
@@ -206,6 +211,16 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     if app.find_visible && shift && (keyval == GDK_KEY_RETURN || keyval == GDK_KEY_KP_ENTER) {
         find_in_active(app, false);
         return 1;
+    }
+    if keyval == GDK_KEY_F2 && !alt {
+        if ctrl && !shift {
+            crate::linux::outline_and_bookmarks_gtk::toggle_bookmark_active(app);
+            return 1;
+        }
+        if !ctrl {
+            crate::linux::outline_and_bookmarks_gtk::navigate_bookmark_active(app, !shift);
+            return 1;
+        }
     }
     if keyval == GDK_KEY_F11 {
         app.mode = match app.mode {
@@ -288,7 +303,19 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             app.save_active(shift);
             1
         }
-        Some('o') => {
+        Some('k') if !shift && !alt => {
+            crate::linux::palette_gtk::open_command_palette(app);
+            1
+        }
+        Some('p') if shift && !alt => {
+            crate::linux::palette_gtk::open_command_palette(app);
+            1
+        }
+        Some('o') if shift && !alt => {
+            crate::linux::outline_and_bookmarks_gtk::toggle_outline(app);
+            1
+        }
+        Some('o') if !alt => {
             if let Some(p) = app.choose_file(GTK_FILE_CHOOSER_ACTION_OPEN, "Open File") {
                 app.open_path(&p);
             }

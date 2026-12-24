@@ -8,6 +8,8 @@ mod fold_gutter_gtk;
 mod gtk_ffi;
 mod md_live_gtk;
 mod multicursor_gtk;
+mod outline_and_bookmarks_gtk;
+mod palette_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
@@ -40,6 +42,7 @@ struct LinuxTab {
     line_ending: LineEnding,
     format: DocFormat,
     dirty: bool,
+    pub(crate) meta_dirty: bool,
     read_only: bool,
     reader_hits: Vec<reader_tags::LinuxReaderHit>,
     reader_headings: Vec<reader_tags::LinuxHeadingAnchor>,
@@ -56,6 +59,7 @@ struct LinuxTab {
     pub(crate) fold: notezero::core::code_fold::FoldState,
     pub(crate) full_text: String,
     pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
+    pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
 }
 
 struct LinuxApp {
@@ -81,6 +85,8 @@ struct LinuxApp {
     zoom_pct: i32,
     word_wrap: bool,
     pub(crate) find_files_state: GPointer,
+    pub(crate) palette_state: GPointer,
+    pub(crate) outline: outline_and_bookmarks_gtk::OutlineSidebar,
     pub(crate) pending_scroll: Option<(usize, usize, usize)>,
     pub(crate) status_notice: Option<String>,
     pub(crate) recovery: session_io::LinuxRecoveryState,
@@ -127,6 +133,7 @@ impl LinuxApp {
 
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
         reader_interactive::refresh_reader_and_status(self, idx);
+        outline_and_bookmarks_gtk::refresh_outline(self, idx);
         session_io::mark_session_dirty(self);
     }
 
@@ -223,6 +230,7 @@ impl LinuxApp {
             line_ending: eol,
             format,
             dirty: false,
+            meta_dirty: false,
             read_only: false,
             reader_hits: Vec::new(),
             reader_headings: Vec::new(),
@@ -239,6 +247,7 @@ impl LinuxApp {
             fold: notezero::core::code_fold::FoldState::default(),
             full_text: text.to_owned(),
             multi_cursor: notezero::core::multi_cursor::MultiCursorState::default(),
+            bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
         });
         self.last_find_char_offset = None;
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
@@ -338,7 +347,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         let visible = app.gtk.read_buffer(buf);
         let full = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &visible);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &full);
-        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
         source_highlight::apply_live_syntax(
             &app.gtk,
             buf,
@@ -447,7 +456,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
 
         let notebook = (gtk.gtk_notebook_new)();
         (gtk.gtk_notebook_set_scrollable)(notebook, 1);
-        (gtk.gtk_box_pack_start)(root_box, notebook, 1, 1, 0);
+        let outline =
+            outline_and_bookmarks_gtk::build_outline_sidebar(&gtk, header, root_box, notebook);
 
         let status_label = (gtk.gtk_label_new)(cstr("Ready").as_ptr());
         (gtk.gtk_label_set_xalign)(status_label, 0.0);
@@ -492,6 +502,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             zoom_pct: 100,
             word_wrap: true,
             find_files_state: std::ptr::null_mut(),
+            palette_state: std::ptr::null_mut(),
+            outline,
             pending_scroll: None,
             status_notice: None,
             recovery: session_io::LinuxRecoveryState::new(),
@@ -535,6 +547,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         app.gtk
             .connect(btn_export, "clicked", cb(export_ui::on_export_pdf), app_ptr);
         find_bar::connect_signals(&app, app_ptr);
+        outline_and_bookmarks_gtk::connect_signals(&app, app_ptr);
         app.gtk
             .connect(mode_btn, "clicked", cb(actions::on_toggle_mode), app_ptr);
         app.gtk
@@ -563,6 +576,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
 
         (app.gtk.gtk_widget_show_all)(window);
+        (app.gtk.gtk_widget_set_visible)(app.outline.container, 0);
         (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
         (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
 
