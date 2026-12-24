@@ -11,7 +11,7 @@ use crate::core::encoding::{
 use crate::core::find_in_files::{search_directory, validate_search_root, FindInFilesOptions};
 use crate::core::macros::{parse_macro, replay_macro_checked, MAX_MACRO_OUTPUT_BYTES};
 use crate::core::mcp_jail::McpPathJail;
-use crate::core::mcp_json::{parse_json, JsonValue};
+use crate::core::mcp_json::{parse_json, write_escaped_str, JsonValue};
 use crate::core::mcp_schema::mcp_tools_list_json;
 use crate::core::onenote::{is_onenote_extension, try_extract_onenote};
 use crate::core::onenote_store::is_onestore_bytes;
@@ -46,61 +46,50 @@ pub const MCP_TOOL_NAMES: &[&str] = &[
 ];
 
 #[inline(never)]
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect(),
-    )
+fn rpc_ok_raw(id: &JsonValue, result_json: &str) -> String {
+    let mut out = String::with_capacity(result_json.len() + 48);
+    out.push_str(r#"{"jsonrpc":"2.0","id":"#);
+    out.push_str(&id.to_json_string());
+    out.push_str(r#","result":"#);
+    out.push_str(result_json);
+    out.push('}');
+    out
 }
 
 #[inline(never)]
-fn s(val: &str) -> JsonValue {
-    JsonValue::Str(val.to_string())
+fn rpc_err(id: &JsonValue, code: i64, message: &str) -> String {
+    let mut out = String::with_capacity(message.len() + 80);
+    let _ = write!(
+        out,
+        r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":{code},"message":"#,
+        id.to_json_string()
+    );
+    write_escaped_str(message, &mut out);
+    out.push_str("}}");
+    out
 }
 
 #[inline(never)]
-fn rpc_ok(id: JsonValue, result: JsonValue) -> String {
-    format!(
-        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
-        id.to_json_string(),
-        result.to_json_string()
-    )
+fn tool_result(text: &str, is_error: bool) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    out.push_str(r#"{"content":[{"type":"text","text":"#);
+    write_escaped_str(text, &mut out);
+    out.push_str(if is_error {
+        r#"}],"isError":true}"#
+    } else {
+        r#"}],"isError":false}"#
+    });
+    out
 }
 
 #[inline(never)]
-fn rpc_err(id: JsonValue, code: i64, message: &str) -> String {
-    format!(
-        r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":{},"message":{}}}}}"#,
-        id.to_json_string(),
-        code,
-        JsonValue::Str(message.to_string()).to_json_string()
-    )
+fn tool_ok(text: String) -> String {
+    tool_result(&text, false)
 }
 
 #[inline(never)]
-fn tool_result(text: String, is_error: bool) -> JsonValue {
-    obj(vec![
-        (
-            "content",
-            JsonValue::Array(vec![obj(vec![
-                ("type", s("text")),
-                ("text", JsonValue::Str(text)),
-            ])]),
-        ),
-        ("isError", JsonValue::Bool(is_error)),
-    ])
-}
-
-#[inline(never)]
-fn tool_ok(text: String) -> JsonValue {
-    tool_result(text, false)
-}
-
-#[inline(never)]
-fn tool_err(msg: &str) -> JsonValue {
-    tool_result(msg.to_string(), true)
+fn tool_err(msg: &str) -> String {
+    tool_result(msg, true)
 }
 
 #[inline(never)]
@@ -109,7 +98,7 @@ fn arg_str<'a>(args: &'a JsonValue, key: &str) -> Option<&'a str> {
 }
 
 #[inline(never)]
-fn req_str<'a>(args: &'a JsonValue, key: &str) -> Result<&'a str, JsonValue> {
+fn req_str<'a>(args: &'a JsonValue, key: &str) -> Result<&'a str, String> {
     arg_str(args, key).ok_or_else(|| tool_err(&format!("Missing required parameter '{key}'.")))
 }
 
@@ -138,16 +127,16 @@ pub fn handle_jsonrpc_line_with_jail(line: &str, jail: &McpPathJail) -> Option<S
         Ok(v) => v,
         Err(e) => {
             return Some(rpc_err(
-                JsonValue::Null,
+                &JsonValue::Null,
                 -32700,
                 &format!("Parse error: {e}"),
             ))
         }
     };
-    let id = req.get("id").cloned();
+    let id = req.get("id");
     let Some(method) = req.get("method").and_then(JsonValue::as_str) else {
         return Some(rpc_err(
-            id.unwrap_or(JsonValue::Null),
+            id.unwrap_or(&JsonValue::Null),
             -32600,
             "Invalid Request: missing string 'method'",
         ));
@@ -157,26 +146,23 @@ pub fn handle_jsonrpc_line_with_jail(line: &str, jail: &McpPathJail) -> Option<S
     let id = id?;
 
     match method {
-        "initialize" => Some(rpc_ok(
+        "initialize" => Some(rpc_ok_raw(
             id,
-            obj(vec![
-                ("protocolVersion", s(MCP_PROTOCOL_VERSION)),
-                ("capabilities", obj(vec![("tools", obj(vec![]))])),
-                (
-                    "serverInfo",
-                    obj(vec![
-                        ("name", s("notezero")),
-                        ("version", s(env!("CARGO_PKG_VERSION"))),
-                    ]),
-                ),
-            ]),
+            concat!(
+                r#"{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"notezero","version":""#,
+                env!("CARGO_PKG_VERSION"),
+                r#""}}"#
+            ),
         )),
-        "ping" => Some(rpc_ok(id, obj(vec![]))),
-        "tools/list" => Some(format!(
-            r#"{{"jsonrpc":"2.0","id":{},"result":{{"tools":{}}}}}"#,
-            id.to_json_string(),
-            mcp_tools_list_json()
-        )),
+        "ping" => Some(rpc_ok_raw(id, "{}")),
+        "tools/list" => {
+            let tools = mcp_tools_list_json();
+            let mut res = String::with_capacity(tools.len() + 12);
+            res.push_str(r#"{"tools":"#);
+            res.push_str(&tools);
+            res.push('}');
+            Some(rpc_ok_raw(id, &res))
+        }
         "tools/call" => {
             let params = req.get("params");
             let name = params
@@ -185,15 +171,14 @@ pub fn handle_jsonrpc_line_with_jail(line: &str, jail: &McpPathJail) -> Option<S
                 .unwrap_or("");
             let args = params
                 .and_then(|p| p.get("arguments"))
-                .cloned()
-                .unwrap_or_else(|| obj(vec![]));
-            Some(rpc_ok(id, dispatch_tool(name, &args, jail)))
+                .unwrap_or(&JsonValue::Null);
+            Some(rpc_ok_raw(id, &dispatch_tool(name, args, jail)))
         }
         _ => Some(rpc_err(id, -32601, &format!("Method not found: {method}"))),
     }
 }
 
-fn dispatch_tool(name: &str, args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn dispatch_tool(name: &str, args: &JsonValue, jail: &McpPathJail) -> String {
     match name {
         "notezero_read_file" => tool_read_file(args, jail),
         "notezero_search_files" => tool_search_files(args, jail),
@@ -241,28 +226,27 @@ fn read_checked_bytes(path: &str, jail: &McpPathJail) -> Result<Vec<u8>, String>
     fs::read(&checked).map_err(|e| format!("Failed to read '{path}': {e}"))
 }
 
-fn read_decoded(path: &str, jail: &McpPathJail) -> Result<(String, DecodeResult), String> {
+fn read_decoded(path: &str, jail: &McpPathJail) -> Result<DecodeResult, String> {
     let bytes = read_checked_bytes(path, jail)?;
     if let Some(res) = try_extract_onenote(Some(path), &bytes) {
         let text = res.map_err(|e| format!("Failed to parse OneNote '{path}': {e}"))?;
-        let decoded = DecodeResult {
-            text: text.clone(),
+        return Ok(DecodeResult {
+            text,
             encoding: Encoding::Utf8,
             line_ending: LineEnding::Lf,
             lossy_ansi: false,
-        };
-        return Ok((text, decoded));
+        });
     }
-    let decoded = decode_bytes(&bytes);
-    Ok((decoded.text.clone(), decoded))
+    Ok(decode_bytes(&bytes))
 }
 
-fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> String {
     let path = req!(args, "path");
-    let (text, decoded) = match read_decoded(path, jail) {
+    let decoded = match read_decoded(path, jail) {
         Ok(v) => v,
         Err(e) => return tool_err(&e),
     };
+    let text = &decoded.text;
     let start = args
         .get("start_line")
         .and_then(JsonValue::as_i64)
@@ -280,7 +264,7 @@ fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     } else {
         String::new()
     };
-    let stats = compute_stats(&text);
+    let stats = compute_stats(text);
     tool_ok(format!(
         "# {path} ({}, {}, {} lines, {} words)\n{slice}",
         decoded.encoding.display_name(),
@@ -290,7 +274,7 @@ fn tool_read_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     ))
 }
 
-fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> String {
     let root = req!(args, "root");
     let checked_root = match jail.check_read(root) {
         Ok(p) => p,
@@ -338,7 +322,7 @@ fn tool_search_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     tool_ok(out)
 }
 
-fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> String {
     let path = req!(args, "path");
     if is_onenote_extension(Some(path)) {
         return tool_err("OneNote (.one/.onepkg) files are read-only in NoteZero and cannot be modified in place.");
@@ -398,30 +382,30 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     tool_ok(format!("applied: {count} replacement(s) written to {path}"))
 }
 
-fn tool_diff_files(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_diff_files(args: &JsonValue, jail: &McpPathJail) -> String {
     let left_path = req!(args, "left_path");
     let right_path = req!(args, "right_path");
-    let (left, _) = match read_decoded(left_path, jail) {
-        Ok(v) => v,
+    let left = match read_decoded(left_path, jail) {
+        Ok(v) => v.text,
         Err(e) => return tool_err(&e),
     };
-    let (right, _) = match read_decoded(right_path, jail) {
-        Ok(v) => v,
+    let right = match read_decoded(right_path, jail) {
+        Ok(v) => v.text,
         Err(e) => return tool_err(&e),
     };
     let summary = compute_unified_diff(&left, &right, 3);
     tool_ok(summary.unified_text)
 }
 
-fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> String {
     let path = req!(args, "path");
     let theme_str = args
         .get("theme")
         .and_then(JsonValue::as_str)
         .unwrap_or("light");
     let theme = ThemeMode::from_config(theme_str);
-    let (text, _) = match read_decoded(path, jail) {
-        Ok(v) => v,
+    let text = match read_decoded(path, jail) {
+        Ok(v) => v.text,
         Err(e) => return tool_err(&e),
     };
     let doc = parse_document(&text, Some(path));
@@ -434,7 +418,7 @@ fn tool_export_html(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     tool_ok(html)
 }
 
-fn tool_text_ops(args: &JsonValue) -> JsonValue {
+fn tool_text_ops(args: &JsonValue) -> String {
     let text = req!(args, "text");
     let op = req!(args, "op");
     let out = match op {
@@ -460,10 +444,10 @@ fn tool_text_ops(args: &JsonValue) -> JsonValue {
     tool_ok(out)
 }
 
-fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_outline(args: &JsonValue, jail: &McpPathJail) -> String {
     let path = req!(args, "path");
-    let (text, _) = match read_decoded(path, jail) {
-        Ok(v) => v,
+    let text = match read_decoded(path, jail) {
+        Ok(v) => v.text,
         Err(e) => return tool_err(&e),
     };
     let doc = parse_document(&text, Some(path));
@@ -492,7 +476,7 @@ fn arg_usize(args: &JsonValue, key: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-fn tool_run_macro(args: &JsonValue) -> JsonValue {
+fn tool_run_macro(args: &JsonValue) -> String {
     let text = req!(args, "text");
     let script = req!(args, "script");
     let repeat = arg_usize(args, "repeat", 1);
@@ -506,10 +490,10 @@ fn tool_run_macro(args: &JsonValue) -> JsonValue {
     }
 }
 
-fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
+fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> String {
     let (text, label) = if let Some(path) = arg_str(args, "path") {
         match read_decoded(path, jail) {
-            Ok((t, _)) => (t, Some(path)),
+            Ok(d) => (d.text, Some(path)),
             Err(e) => return tool_err(&e),
         }
     } else if let Some(t) = arg_str(args, "text") {
@@ -529,13 +513,13 @@ fn tool_stats(args: &JsonValue, jail: &McpPathJail) -> JsonValue {
     ))
 }
 
-fn tool_clean_ai(args: &JsonValue) -> JsonValue {
+fn tool_clean_ai(args: &JsonValue) -> String {
     let text = req!(args, "text");
     let report = clean_ai_output(text);
     tool_ok(report.text)
 }
 
-fn tool_column_edit(args: &JsonValue) -> JsonValue {
+fn tool_column_edit(args: &JsonValue) -> String {
     let text = req!(args, "text");
     let op = req!(args, "op");
     let start_line = arg_usize(args, "start_line", 0);

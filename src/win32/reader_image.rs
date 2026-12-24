@@ -235,7 +235,6 @@ pub(crate) fn render_standalone_image(
     Some(next_y + scale_dp(8, dpi))
 }
 
-#[inline(always)]
 unsafe fn gdi_seg(dc: windows_sys::Win32::Graphics::Gdi::HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
     MoveToEx(dc, x1, y1, std::ptr::null_mut());
     LineTo(dc, x2, y2);
@@ -251,7 +250,6 @@ struct SceneScale {
 }
 
 impl SceneScale {
-    #[inline(always)]
     fn pt(&self, vx: i32, vy: i32) -> (i32, i32) {
         (
             self.l + (vx * self.w) / self.dw,

@@ -3,7 +3,6 @@
 
 use crate::core::reader::{AlertKind, DocBlock, DocSpan, ListItem, SpanStyle};
 
-#[inline(always)]
 fn pref(a: &str, b: &str) -> String {
     let mut s = String::from(a);
     s.push_str(b);
@@ -292,7 +291,6 @@ fn resolve_mermaid_node(raw: &str, labels: &mut Vec<(String, String)>) -> String
         .unwrap_or_else(|| clean.to_owned())
 }
 
-#[inline(always)]
 fn norm_mermaid_endpoint(s: &str, state: bool, clean: bool) -> String {
     if clean {
         clean_mermaid_node(s)
@@ -326,7 +324,6 @@ fn parse_colon_arrow(
     None
 }
 
-#[inline(always)]
 fn clean_mermaid_node(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some((_, inner)) = split_node_shape(trimmed) {

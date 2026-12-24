@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
@@ -49,7 +49,7 @@ const IDC_FIF_LIST: usize = 6413;
 const IDC_FIF_REPLACE: usize = 6414;
 const IDC_FIF_REPLACE_BTN: usize = 6415;
 
-static REGISTER_FIF_CLASS: Once = Once::new();
+static REGISTER_FIF_CLASS: AtomicBool = AtomicBool::new(false);
 
 struct FifDlgState {
     hwnd: HWND,

@@ -2,18 +2,17 @@
 //! with automatic fallback to GDI `RoundRect` / `Ellipse` / `FillRect` if unavailable.
 
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, GetStockObject, LineTo,
-    MoveToEx, RoundRect, SelectObject, SetBkColor, SetTextColor, HBITMAP, HBRUSH, HDC, HFONT,
-    HGDIOBJ, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
+    DeleteObject, DrawTextW, Ellipse, FillRect, GetStockObject, LineTo, MoveToEx, RoundRect,
+    SelectObject, SetTextColor, HBITMAP, HDC, HFONT, HGDIOBJ, NULL_BRUSH, PS_SOLID, SRCCOPY,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetClientRect, SendMessageW, HMENU, WM_SETFONT,
+    CreateWindowExW, SendMessageW, HMENU, WM_SETFONT,
 };
 
 use crate::win32::to_wide;
@@ -83,7 +82,7 @@ struct GdiPlusApi {
     fill_rectangle: FillRectangleFn,
 }
 
-static GDIPLUS: OnceLock<Option<GdiPlusApi>> = OnceLock::new();
+static GDIPLUS_PTR: AtomicPtr<GdiPlusApi> = AtomicPtr::new(std::ptr::null_mut());
 
 macro_rules! load_sym {
     ($hmod:expr, $name:literal, $ty:ty) => {{
@@ -134,7 +133,26 @@ fn load_gdiplus() -> Option<GdiPlusApi> {
 }
 
 fn api() -> Option<&'static GdiPlusApi> {
-    GDIPLUS.get_or_init(load_gdiplus).as_ref()
+    let failed = std::ptr::dangling_mut::<GdiPlusApi>();
+    let mut p = GDIPLUS_PTR.load(Ordering::Acquire);
+    if p.is_null() {
+        let next = load_gdiplus().map_or(failed, |a| Box::into_raw(Box::new(a)));
+        p = match GDIPLUS_PTR.compare_exchange(
+            std::ptr::null_mut(),
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => next,
+            Err(existing) => {
+                if next != failed {
+                    unsafe { drop(Box::from_raw(next)) };
+                }
+                existing
+            }
+        };
+    }
+    (p != failed).then(|| unsafe { &*p })
 }
 
 /// Converts a Win32 BGR palette color (`0x00BBGGRR`) into a GDI+ ARGB color (`0xAARRGGBB`).
@@ -572,23 +590,4 @@ pub unsafe fn create_child_control(
         SendMessageW(hwnd, WM_SETFONT, font as WPARAM, 1);
     }
     hwnd
-}
-
-#[inline(never)]
-pub unsafe fn paint_solid_bg(hwnd: HWND, brush: HBRUSH) -> LRESULT {
-    let mut ps: PAINTSTRUCT = std::mem::zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
-    let mut cr: RECT = std::mem::zeroed();
-    GetClientRect(hwnd, &mut cr);
-    FillRect(hdc, &cr, brush);
-    EndPaint(hwnd, &ps);
-    0
-}
-
-#[inline(never)]
-pub unsafe fn ctl_color(wparam: WPARAM, fg: u32, bg: u32, brush: HBRUSH) -> LRESULT {
-    let hdc = wparam as HDC;
-    SetTextColor(hdc, fg);
-    SetBkColor(hdc, bg);
-    brush as LRESULT
 }

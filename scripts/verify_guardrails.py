@@ -767,6 +767,7 @@ def main() -> int:
     check_v084_replace_in_files_and_p2_cleanups_guard(errors)
     check_v084_pe_trim_code_outline_and_md_list_guard(errors)
     check_v084_block_indent_and_ordered_renumber_guard(errors)
+    check_v084_issue_134_and_pe_trim_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -776,7 +777,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (75/75): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (76/76): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2164,6 +2165,31 @@ def check_v084_block_indent_and_ordered_renumber_guard(errors: list[str]) -> Non
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 75: {rel} must contain {token!r}")
+
+
+def check_v084_issue_134_and_pe_trim_guard(errors: list[str]) -> None:
+    """Rule 76: Lock Issue #134 source-code PlainText detection, JS/TS function* outline, and Win64 PE trims."""
+    required_tokens = [
+        ("src/core/reader.rs", '"makefile" | "dockerfile" | "justfile" | "rakefile" | "gemfile" | "vagrantfile"'),
+        ("src/core/reader.rs", 'const SOURCE_CODE_EXTS: &str = "py pyw pyi sh bash zsh rb'),
+        ("src/core/code_outline.rs", 'has_word("fn function function* def func", kw)'),
+        ("src/win32/modal_util.rs", "pub(crate) fn spawn_bg("),
+        ("src/win32/modal_util.rs", "pub(crate) unsafe fn ctl_color("),
+        ("src/win32/fluent_draw.rs", "AtomicPtr<GdiPlusApi>"),
+        ("src/core/mcp_server.rs", "fn rpc_ok_raw("),
+        (
+            "tests/code_outline_and_md_list_tests.rs",
+            "issue_134_hash_comment_code_files_detect_as_plaintext_and_extract_outline",
+        ),
+        (
+            "tests/code_outline_and_md_list_tests.rs",
+            "issue_134_code_outline_extracts_js_ts_generator_functions",
+        ),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 76: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

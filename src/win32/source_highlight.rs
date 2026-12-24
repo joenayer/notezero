@@ -1,7 +1,7 @@
 //! Win32 live source syntax highlighting, bracket matching, and auto-indent via `RICHEDIT50W`
 //! (`Msftedit.dll`, built into Windows XP SP1–Windows 11) with graceful fallback to `"EDIT"` (#97 Slice 2).
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use windows_sys::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
@@ -103,18 +103,21 @@ pub(crate) struct Utf16HighlightSpan {
     pub(crate) kind: SyntaxTokenKind,
 }
 
-static RICHEDIT_LOADED: OnceLock<bool> = OnceLock::new();
+static RICHEDIT_LOADED: AtomicU8 = AtomicU8::new(0);
 // UTF-16 null-terminated property keys: "NZOrig" and "NZRich"
 const PROP_ORIG_PROC: [u16; 7] = [78, 90, 79, 114, 105, 103, 0];
 const PROP_IS_RICH: [u16; 7] = [78, 90, 82, 105, 99, 104, 0];
 
 /// Loads `Msftedit.dll` once per process so `RICHEDIT50W` is registered.
 pub(crate) fn ensure_richedit_loaded() -> bool {
-    *RICHEDIT_LOADED.get_or_init(|| {
-        let dll = to_wide("Msftedit.dll");
-        let h = unsafe { LoadLibraryW(dll.as_ptr()) };
-        !h.is_null()
-    })
+    let cached = RICHEDIT_LOADED.load(Ordering::Acquire);
+    if cached != 0 {
+        return cached == 2;
+    }
+    let dll = to_wide("Msftedit.dll");
+    let ok = !unsafe { LoadLibraryW(dll.as_ptr()) }.is_null();
+    RICHEDIT_LOADED.store(if ok { 2 } else { 1 }, Ordering::Release);
+    ok
 }
 
 unsafe fn create_editor_hwnd(class: &str, style: u32, parent: HWND, hinst: HINSTANCE) -> HWND {

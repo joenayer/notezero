@@ -247,6 +247,12 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
         {
             return DocFormat::EnvConfig;
         }
+        if matches!(
+            base,
+            "makefile" | "dockerfile" | "justfile" | "rakefile" | "gemfile" | "vagrantfile"
+        ) {
+            return DocFormat::PlainText;
+        }
         if let Some((_, ext)) = base.rsplit_once('.') {
             const EXT_FMTS: &[(&str, DocFormat)] = &[
                 ("md markdown mdown mkd mdx", DocFormat::Markdown),
@@ -272,6 +278,10 @@ pub fn detect_format(filename: Option<&str>, text: &str) -> DocFormat {
                 if exts.split_whitespace().any(|e| e == ext) {
                     return fmt;
                 }
+            }
+            const SOURCE_CODE_EXTS: &str = "py pyw pyi sh bash zsh rb pl r rs js jsx ts tsx mjs cjs go c h cc cpp cxx hpp hxx java cs kt kts swift php lua sql zig ps1 psm1 psd1 bat cmd css scss less sass dart scala ex exs hs ml nim v";
+            if SOURCE_CODE_EXTS.split_whitespace().any(|e| e == ext) {
+                return DocFormat::PlainText;
             }
         }
     }
