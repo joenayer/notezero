@@ -67,7 +67,7 @@ pub fn is_markdown_path(path: Option<&str>) -> bool {
 
 /// Checks if `trimmed` begins a fenced code block (```` ``` ```` or `~~~`) and returns `(ch, len)`.
 /// Per CommonMark §4.5, a backtick fence's info string cannot contain backticks.
-fn parse_fence(trimmed: &str) -> Option<(u8, usize)> {
+pub(crate) fn parse_fence(trimmed: &str) -> Option<(u8, usize)> {
     let first = *trimmed.as_bytes().first()?;
     if first != b'`' && first != b'~' {
         return None;
@@ -401,9 +401,9 @@ fn scan_inline_spans(s: &str, base: usize, conceal: MdLiveKind, out: &mut Vec<Md
 }
 
 /// Returns `true` if `cursor_byte` lies inside an open fenced code block.
-fn is_inside_code_fence(text: &str, cursor_byte: usize) -> bool {
+pub(crate) fn is_inside_code_fence(text: &str, cursor_byte: usize) -> bool {
     let pos = clamp_char_boundary(text, cursor_byte);
-    if pos > MAX_LIVE_MD_BYTES {
+    if pos > crate::core::md_table_edit::MAX_TABLE_EDIT_BYTES {
         return false;
     }
     let mut in_fence: Option<(u8, usize)> = None;

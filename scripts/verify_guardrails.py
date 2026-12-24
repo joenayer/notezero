@@ -766,6 +766,7 @@ def main() -> int:
     check_v084_multicursor_and_linux_fold_gutter_guard(errors)
     check_v084_replace_in_files_and_p2_cleanups_guard(errors)
     check_v084_pe_trim_code_outline_and_md_list_guard(errors)
+    check_v084_block_indent_and_ordered_renumber_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -775,7 +776,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (74/74): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (75/75): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2112,6 +2113,58 @@ def check_v084_pe_trim_code_outline_and_md_list_guard(errors: list[str]) -> None
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 74: {rel} must contain {token!r}")
+
+
+def check_v084_block_indent_and_ordered_renumber_guard(errors: list[str]) -> None:
+    """Rule 75: Lock Notepad++ multi-line block Tab/Shift+Tab indent and Typora ordered-list auto-renumbering."""
+    required_tokens = [
+        ("src/core/md_list_edit.rs", "pub fn block_tab_indent("),
+        ("src/core/md_list_edit.rs", "pub fn markdown_ordered_enter_edit("),
+        ("src/win32/md_live_win32.rs", "text.get(sel_s..sel_e).is_some_and("),
+        ("src/win32/md_live_win32.rs", "block_tab_indent("),
+        ("src/win32/md_live_win32.rs", "markdown_ordered_enter_edit("),
+        ("src/linux/md_live_gtk.rs", "(!is_ctrl_alt && !is_tab && !is_md)"),
+        ("src/linux/md_live_gtk.rs", "text.get(sel_s_b..sel_e_b).is_some_and("),
+        ("src/linux/md_live_gtk.rs", "block_tab_indent("),
+        ("src/linux/md_live_gtk.rs", "markdown_ordered_enter_edit("),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "block_tab_indent_and_outdent_code_preserves_selection_and_skips_blank_lines",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "block_tab_indent_respects_tabs_trailing_newline_and_ignores_single_line",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "md_single_and_multiline_list_indent_outdent_auto_renumbers_ordered_siblings",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "md_ordered_enter_inserts_next_item_and_renumbers_following_siblings",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "md_renumber_respects_nested_sublists_delimiters_and_unordered_breaks",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "block_tab_indent_preserves_crlf_and_normalizes_reversed_selection",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "md_multiline_selection_across_blank_line_and_code_fence_stays_isolated",
+        ),
+        (
+            "tests/block_indent_and_renumber_tests.rs",
+            "md_blockquoted_ordered_list_and_col0_outdent_and_oversized_enter",
+        ),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 75: {rel} must contain {token!r}")
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

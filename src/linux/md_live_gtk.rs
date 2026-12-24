@@ -3,7 +3,9 @@ use std::ffi::{c_int, c_uint};
 
 use notezero::core::code_assist::clamp_char_boundary;
 use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::md_list_edit::markdown_list_tab_indent;
+use notezero::core::md_list_edit::{
+    block_tab_indent, markdown_list_tab_indent, markdown_ordered_enter_edit,
+};
 use notezero::core::md_live::{
     collect_markdown_live_spans_focused, is_markdown_path, MdLiveKind, MAX_LIVE_MD_BYTES,
 };
@@ -67,46 +69,28 @@ pub(crate) fn collect_gtk_md_spans(
 }
 
 fn md_tag_name(kind: MdLiveKind, theme: ThemeMode) -> &'static str {
-    let dark = matches!(theme, ThemeMode::Dark);
-    let paper = matches!(theme, ThemeMode::Paper);
-    match (kind, dark, paper) {
-        (MdLiveKind::Heading1, true, _) => "md_h1_dark",
-        (MdLiveKind::Heading1, false, true) => "md_h1_paper",
-        (MdLiveKind::Heading1, false, false) => "md_h1_light",
-        (MdLiveKind::Heading2, true, _) => "md_h2_dark",
-        (MdLiveKind::Heading2, false, true) => "md_h2_paper",
-        (MdLiveKind::Heading2, false, false) => "md_h2_light",
-        (MdLiveKind::Heading3, true, _) => "md_h3_dark",
-        (MdLiveKind::Heading3, false, true) => "md_h3_paper",
-        (MdLiveKind::Heading3, false, false) => "md_h3_light",
-        (MdLiveKind::Heading4, true, _) => "md_h4_dark",
-        (MdLiveKind::Heading4, false, true) => "md_h4_paper",
-        (MdLiveKind::Heading4, false, false) => "md_h4_light",
-        (MdLiveKind::Bold, _, _) => "md_bold",
-        (MdLiveKind::Italic, _, _) => "md_italic",
-        (MdLiveKind::Strike, true, _) => "md_strike_dark",
-        (MdLiveKind::Strike, false, true) => "md_strike_paper",
-        (MdLiveKind::Strike, false, false) => "md_strike_light",
-        (MdLiveKind::InlineCode, true, _) => "md_code_dark",
-        (MdLiveKind::InlineCode, false, true) => "md_code_paper",
-        (MdLiveKind::InlineCode, false, false) => "md_code_light",
-        (MdLiveKind::LinkText, true, _) => "md_link_dark",
-        (MdLiveKind::LinkText, false, true) => "md_link_paper",
-        (MdLiveKind::LinkText, false, false) => "md_link_light",
-        (MdLiveKind::Quote, true, _) => "md_quote_dark",
-        (MdLiveKind::Quote, false, true) => "md_quote_paper",
-        (MdLiveKind::Quote, false, false) => "md_quote_light",
-        (MdLiveKind::CodeFence, true, _) => "md_fence_dark",
-        (MdLiveKind::CodeFence, false, true) => "md_fence_paper",
-        (MdLiveKind::CodeFence, false, false) => "md_fence_light",
-        (MdLiveKind::TaskDone, true, _) => "md_done_dark",
-        (MdLiveKind::TaskDone, false, true) => "md_done_paper",
-        (MdLiveKind::TaskDone, false, false) => "md_done_light",
-        (MdLiveKind::Marker, true, _) => "md_mark_dark",
-        (MdLiveKind::Marker, false, true) => "md_mark_paper",
-        (MdLiveKind::Marker, false, false) => "md_mark_light",
-        (MdLiveKind::HiddenMarker, _, _) => "md_mark_hidden",
-    }
+    let idx = match theme {
+        ThemeMode::Dark => 0,
+        ThemeMode::Paper => 1,
+        ThemeMode::Light | ThemeMode::System => 2,
+    };
+    let names: [&'static str; 3] = match kind {
+        MdLiveKind::Heading1 => ["md_h1_dark", "md_h1_paper", "md_h1_light"],
+        MdLiveKind::Heading2 => ["md_h2_dark", "md_h2_paper", "md_h2_light"],
+        MdLiveKind::Heading3 => ["md_h3_dark", "md_h3_paper", "md_h3_light"],
+        MdLiveKind::Heading4 => ["md_h4_dark", "md_h4_paper", "md_h4_light"],
+        MdLiveKind::Bold => return "md_bold",
+        MdLiveKind::Italic => return "md_italic",
+        MdLiveKind::Strike => ["md_strike_dark", "md_strike_paper", "md_strike_light"],
+        MdLiveKind::InlineCode => ["md_code_dark", "md_code_paper", "md_code_light"],
+        MdLiveKind::LinkText => ["md_link_dark", "md_link_paper", "md_link_light"],
+        MdLiveKind::Quote => ["md_quote_dark", "md_quote_paper", "md_quote_light"],
+        MdLiveKind::CodeFence => ["md_fence_dark", "md_fence_paper", "md_fence_light"],
+        MdLiveKind::TaskDone => ["md_done_dark", "md_done_paper", "md_done_light"],
+        MdLiveKind::Marker => ["md_mark_dark", "md_mark_paper", "md_mark_light"],
+        MdLiveKind::HiddenMarker => return "md_mark_hidden",
+    };
+    names[idx]
 }
 
 const ALL_MD_KINDS: [MdLiveKind; 14] = [
@@ -135,22 +119,11 @@ pub(crate) unsafe fn remove_md_tags(gtk: &GtkLib, buf: GtkTextBuffer) {
     let (mut start, mut end) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut start, 0);
     (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, -1);
-    let rm = |name: &str| {
-        let cname = cstr(name);
-        if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
-            (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
-        }
-    };
-    for name in ["md_bold", "md_italic", "md_mark_hidden"] {
-        rm(name);
-    }
     for th in [ThemeMode::Dark, ThemeMode::Paper, ThemeMode::Light] {
         for kind in ALL_MD_KINDS {
-            if !matches!(
-                kind,
-                MdLiveKind::Bold | MdLiveKind::Italic | MdLiveKind::HiddenMarker
-            ) {
-                rm(md_tag_name(kind, th));
+            let cname = cstr(md_tag_name(kind, th));
+            if !(gtk.gtk_text_tag_table_lookup)(table, cname.as_ptr()).is_null() {
+                (gtk.gtk_text_buffer_remove_tag_by_name)(buf, cname.as_ptr(), &start, &end);
             }
         }
     }
@@ -444,14 +417,12 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         let Some(tab) = app.tabs.iter().find(|t| t.src_view == src_view) else {
             return 0;
         };
-        if tab.read_only
-            || (!is_ctrl_alt && tab.path.is_some() && !is_markdown_path(tab.path.as_deref()))
-        {
+        let is_md = tab.path.is_none() || is_markdown_path(tab.path.as_deref());
+        if tab.read_only || (!is_ctrl_alt && !is_tab && !is_md) {
             return 0;
         }
         let buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-        let char_count = (app.gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize;
-        if char_count > MAX_TABLE_EDIT_BYTES {
+        if (app.gtk.gtk_text_buffer_get_char_count)(buf).max(0) as usize > MAX_TABLE_EDIT_BYTES {
             return 0;
         }
         let (mut s_it, mut e_it) = (GtkTextIter::zeroed(), GtkTextIter::zeroed());
@@ -471,24 +442,46 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         let cur_byte = gtk_char_to_byte(&text, cur_char);
         let edit_opt: Option<TableEdit> = if is_tab {
             let reverse = shift || keyval == GDK_KEY_ISO_LEFT_TAB;
-            table_tab_navigate(&text, cur_byte, reverse).or_else(|| {
-                (!has_sel)
-                    .then(|| markdown_list_tab_indent(&text, cur_byte, reverse))
+            let (sel_s_b, sel_e_b) = if has_sel {
+                let a = (app.gtk.gtk_text_iter_get_offset)(&s_it).max(0) as usize;
+                let b = (app.gtk.gtk_text_iter_get_offset)(&e_it).max(0) as usize;
+                (
+                    gtk_char_to_byte(&text, a.min(b)),
+                    gtk_char_to_byte(&text, a.max(b)),
+                )
+            } else {
+                (cur_byte, cur_byte)
+            };
+            if sel_s_b < sel_e_b && text.get(sel_s_b..sel_e_b).is_some_and(|s| s.contains('\n')) {
+                block_tab_indent(&text, sel_s_b, sel_e_b, reverse, is_md)
+            } else if is_md {
+                table_tab_navigate(&text, cur_byte, reverse).or_else(|| {
+                    (!has_sel)
+                        .then(|| markdown_list_tab_indent(&text, cur_byte, reverse))
+                        .flatten()
+                })
+            } else {
+                None
+            }
+        } else if is_enter {
+            table_smart_enter(&text, cur_byte).or_else(|| {
+                is_markdown_path(tab.path.as_deref())
+                    .then(|| markdown_ordered_enter_edit(&text, cur_byte))
                     .flatten()
             })
-        } else if is_enter {
-            table_smart_enter(&text, cur_byte)
         } else if matches!(keyval, 0x74 | 0x54) {
             let (md, sel_s, sel_e) = insert_markdown_table(3, 2);
-            let need_nl = cur_byte > 0 && !text[..cur_byte].ends_with('\n');
-            let prefix = if need_nl { "\n" } else { "" };
-            let full = format!("{prefix}{md}\n");
+            let pfx = if cur_byte > 0 && !text[..cur_byte].ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
             Some(TableEdit {
                 replace_start: cur_byte,
                 replace_end: cur_byte,
-                replacement: full,
-                select_start: cur_byte + prefix.len() + sel_s,
-                select_end: cur_byte + prefix.len() + sel_e,
+                replacement: format!("{pfx}{md}\n"),
+                select_start: cur_byte + pfx.len() + sel_s,
+                select_end: cur_byte + pfx.len() + sel_e,
             })
         } else if matches!(keyval, 0x67 | 0x47) {
             format_markdown_table(&text, cur_byte)
@@ -498,23 +491,27 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         let Some(edit) = edit_opt else {
             return 0;
         };
-        let rep_s = gtk_byte_to_char(&text, edit.replace_start);
-        let rep_e = gtk_byte_to_char(&text, edit.replace_end);
-        let (sel_s, sel_e) =
-            if edit.replace_start == edit.replace_end && edit.replacement.is_empty() {
-                (
-                    gtk_byte_to_char(&text, edit.select_start),
-                    gtk_byte_to_char(&text, edit.select_end),
-                )
-            } else {
-                let rs = clamp_char_boundary(&text, edit.replace_start);
-                let re = clamp_char_boundary(&text, edit.replace_end);
-                let updated = format!("{}{}{}", &text[..rs], edit.replacement, &text[re..]);
-                (
-                    gtk_byte_to_char(&updated, edit.select_start),
-                    gtk_byte_to_char(&updated, edit.select_end),
-                )
-            };
+        let (rep_s, rep_e) = (
+            gtk_byte_to_char(&text, edit.replace_start),
+            gtk_byte_to_char(&text, edit.replace_end),
+        );
+        let updated = if edit.replace_start == edit.replace_end && edit.replacement.is_empty() {
+            None
+        } else {
+            let rs = clamp_char_boundary(&text, edit.replace_start);
+            let re = clamp_char_boundary(&text, edit.replace_end);
+            Some(format!(
+                "{}{}{}",
+                &text[..rs],
+                edit.replacement,
+                &text[re..]
+            ))
+        };
+        let sel_src = updated.as_deref().unwrap_or(&text);
+        let (sel_s, sel_e) = (
+            gtk_byte_to_char(sel_src, edit.select_start),
+            gtk_byte_to_char(sel_src, edit.select_end),
+        );
         (
             buf,
             rep_s,
