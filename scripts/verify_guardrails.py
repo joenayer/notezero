@@ -768,6 +768,7 @@ def main() -> int:
     check_v084_pe_trim_code_outline_and_md_list_guard(errors)
     check_v084_block_indent_and_ordered_renumber_guard(errors)
     check_v084_issue_134_and_pe_trim_guard(errors)
+    check_v084_linux_outline_bookmarks_palette_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -777,7 +778,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (76/76): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (77/77): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2190,6 +2191,33 @@ def check_v084_issue_134_and_pe_trim_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 76: {rel} must contain {token!r}")
+
+
+def check_v084_linux_outline_bookmarks_palette_guard(errors: list[str]) -> None:
+    """Rule 77: Lock Linux GTK 3 Outline Sidebar, Notepad++ Bookmarks, Command Palette, and Encoding/EOL cycling."""
+    required_tokens = [
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) fn format_outline_row("),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) fn toggle_bookmark_status("),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) fn navigate_bookmark_target("),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) fn next_encoding("),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) fn next_line_ending("),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "extract_outline(&doc)"),
+        ("src/linux/palette_gtk.rs", "pub(crate) fn filter_linux_palette_commands("),
+        ("src/linux/palette_gtk.rs", "pub(crate) unsafe fn open_command_palette("),
+        ("src/linux/palette_gtk.rs", "fuzzy_score("),
+        ("src/linux/actions.rs", "const GDK_KEY_F2: c_uint = 0xffbf;"),
+        ("src/linux/actions.rs", "outline_and_bookmarks_gtk::toggle_bookmark_active(app)"),
+        ("src/linux/actions.rs", "outline_and_bookmarks_gtk::navigate_bookmark_active(app, !shift)"),
+        ("src/linux/actions.rs", "outline_and_bookmarks_gtk::toggle_outline(app)"),
+        ("src/linux/actions.rs", "palette_gtk::open_command_palette(app)"),
+        ("src/linux/mod.rs", "mod outline_and_bookmarks_gtk;"),
+        ("src/linux/mod.rs", "mod palette_gtk;"),
+        ("src/linux/mod.rs", "outline_and_bookmarks_gtk::refresh_outline(self, idx);"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 77: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
