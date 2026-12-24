@@ -160,3 +160,73 @@ fn md_list_tab_handles_blockquotes_max_indent_and_large_file_guard() {
     let uni_in = markdown_list_tab_indent(uni, 3, false).expect("mid-utf8 indent");
     assert_eq!(apply_edit(uni, &uni_in), "  - 日本語 🚀\n");
 }
+
+#[test]
+fn issue_134_hash_comment_code_files_detect_as_plaintext_and_extract_outline() {
+    use notezero::core::reader::{detect_format, export_html, DocFormat};
+
+    let py = "# Module header comment\nclass Service:\n    def __init__(self):\n        pass\n    def run(self):\n        return 42\n";
+    assert_eq!(detect_format(Some("app.py"), py), DocFormat::PlainText);
+    assert_eq!(
+        detect_format(Some("scripts/deploy.sh"), "# Deploy script\necho hi\n"),
+        DocFormat::PlainText
+    );
+    assert_eq!(
+        detect_format(Some("worker.rb"), "# Worker\nclass Job\nend\n"),
+        DocFormat::PlainText
+    );
+    assert_eq!(
+        detect_format(Some("Makefile"), "# Build targets\nall:\n\techo ok\n"),
+        DocFormat::PlainText
+    );
+    assert_eq!(
+        detect_format(
+            Some("MAKEFILE"),
+            "# Uppercase build targets\nall:\n\techo ok\n"
+        ),
+        DocFormat::PlainText
+    );
+    assert_eq!(
+        detect_format(Some("Dockerfile"), "# Base image\nFROM alpine:3.20\n"),
+        DocFormat::PlainText
+    );
+    assert_eq!(
+        detect_format(Some(r"scripts\deploy.sh"), "# Win path script\necho hi\n"),
+        DocFormat::PlainText
+    );
+    // Markdown files and extensionless Markdown prose still detect as Markdown.
+    assert_eq!(
+        detect_format(Some("README.md"), "# Heading\nBody\n"),
+        DocFormat::Markdown
+    );
+    assert_eq!(
+        detect_format(Some("Makefile.md"), "# Heading\nBody\n"),
+        DocFormat::Markdown
+    );
+    assert_eq!(
+        detect_format(None, "# Heading\nBody\n"),
+        DocFormat::Markdown
+    );
+
+    let doc = parse_document(py, Some("app.py"));
+    assert_eq!(doc.format, DocFormat::PlainText);
+    let titles: Vec<String> = extract_outline(&doc).into_iter().map(|e| e.title).collect();
+    assert_eq!(titles, vec!["class Service", "__init__()", "run()"]);
+
+    let html = export_html(&doc, "app.py", false);
+    assert!(
+        !html.contains("<h1"),
+        "Python comment rendered as h1: {html}"
+    );
+}
+
+#[test]
+fn issue_134_code_outline_extracts_js_ts_generator_functions() {
+    use notezero::core::reader::DocFormat;
+
+    let js = "function* genItems() { yield 1; }\nexport async function* streamData(x) { yield x; }\nfunction *spacedGen() { yield 2; }\n";
+    let doc = parse_document(js, Some("gen.ts"));
+    assert_eq!(doc.format, DocFormat::PlainText);
+    let titles: Vec<String> = extract_outline(&doc).into_iter().map(|e| e.title).collect();
+    assert_eq!(titles, vec!["genItems()", "streamData()", "spacedGen()"]);
+}

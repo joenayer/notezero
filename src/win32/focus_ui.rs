@@ -7,7 +7,7 @@
 //!   click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT` child dim bands (`alpha = 148`) above
 //!   and below the active paragraph, and dims non-active blocks in `ReaderView`.
 
-use std::sync::Once;
+use std::sync::atomic::AtomicBool;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -33,7 +33,7 @@ use crate::win32::modal_util::register_window_class;
 use crate::win32::to_wide;
 
 const FOCUS_BAND_ALPHA: u8 = 148;
-static REGISTER_BAND_CLASS: Once = Once::new();
+static REGISTER_BAND_CLASS: AtomicBool = AtomicBool::new(false);
 
 /// Runtime handles for Typora Focus Mode (`F8`) & Typewriter Mode (`F9`).
 pub(crate) struct FocusModeState {

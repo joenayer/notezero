@@ -1,7 +1,7 @@
 //! Native Windows 11 Fluent 2 Settings dialog with live-apply theme, accent, view mode,
 //! word wrap, document outline, and editor font size controls persisted to `notezero.ini`.
 
-use std::sync::Once;
+use std::sync::atomic::AtomicBool;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
@@ -32,7 +32,7 @@ use crate::win32::theme::{apply_dark_titlebar, UiFonts};
 const MIN_FONT_PT: i32 = 9;
 const MAX_FONT_PT: i32 = 24;
 
-static REGISTER_CLASS: Once = Once::new();
+static REGISTER_CLASS: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct SettingsDlgState<'a> {
     pub(crate) app: &'a mut AppState,

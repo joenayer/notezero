@@ -132,17 +132,15 @@ impl AsyncLoadManager {
         arm_timer(hwnd);
 
         let hwnd_raw = hwnd as usize;
-        let _ = std::thread::Builder::new()
-            .name("nz-file-load".to_owned())
-            .spawn(move || {
-                let outcome = load_file_worker(&path, force_enc, mask_secrets);
-                if let Ok(mut q) = ready.lock() {
-                    q.push(AsyncLoadResult { id, path, outcome });
-                }
-                unsafe {
-                    PostMessageW(hwnd_raw as HWND, WM_APP_FILE_LOADED, id, 0);
-                }
-            });
+        crate::win32::modal_util::spawn_bg(Box::new(move || {
+            let outcome = load_file_worker(&path, force_enc, mask_secrets);
+            if let Ok(mut q) = ready.lock() {
+                q.push(AsyncLoadResult { id, path, outcome });
+            }
+            unsafe {
+                PostMessageW(hwnd_raw as HWND, WM_APP_FILE_LOADED, id, 0);
+            }
+        }));
     }
 
     /// Consumes a completed background load by `msg_id` (draining the shared queue so

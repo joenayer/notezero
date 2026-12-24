@@ -74,13 +74,13 @@ fn spawn_worker_msg(
     drop_payload: fn(LPARAM),
 ) {
     let hwnd_raw = hwnd as usize;
-    let _ = std::thread::spawn(move || {
+    crate::win32::modal_util::spawn_bg(Box::new(move || {
         let payload = work();
         let posted = unsafe { PostMessageW(hwnd_raw as HWND, msg, 0, payload) };
         if posted == 0 {
             drop_payload(payload);
         }
-    });
+    }));
 }
 
 fn drop_fif_payload(p: LPARAM) {

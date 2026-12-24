@@ -270,7 +270,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CTLCOLOREDIT => unsafe {
-            crate::win32::fluent_draw::ctl_color(
+            crate::win32::modal_util::ctl_color(
                 wparam,
                 state.palette.text_primary,
                 state.palette.window_bg,
@@ -280,7 +280,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(
         WM_CTLCOLORSTATIC => {
             if state.find_bar.is_child_control(lparam as HWND) {
                 return unsafe {
-                    crate::win32::fluent_draw::ctl_color(
+                    crate::win32::modal_util::ctl_color(
                         wparam,
                         state.palette.text_primary,
                         state.palette.surface_bg,

@@ -1,15 +1,18 @@
 //! Shared Win32 dialog/window helpers to eliminate duplicated modal boilerplate
 //! across Settings, Go To Line, Command Palette, Find in Files, and Focus bands.
 
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{UpdateWindow, HBRUSH};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, SetBkColor, SetTextColor, UpdateWindow, HBRUSH, HDC,
+    PAINTSTRUCT,
+};
 use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL};
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowRect,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW, MessageBoxW,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, MSG, SW_SHOW,
@@ -42,14 +45,14 @@ pub(crate) struct ModalSpec<'a> {
 /// Registers a standard `CS_HREDRAW | CS_VREDRAW` Win32 window class once and returns its wide name.
 #[inline(never)]
 pub(crate) fn register_window_class(
-    once: &Once,
+    registered: &AtomicBool,
     hinst: HINSTANCE,
     class_name: &str,
     wnd_proc: WNDPROC,
     with_arrow_cursor: bool,
 ) -> Vec<u16> {
     let cls = to_wide(class_name);
-    once.call_once(|| {
+    if !registered.swap(true, Ordering::AcqRel) {
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -71,8 +74,14 @@ pub(crate) fn register_window_class(
         unsafe {
             RegisterClassExW(&wc);
         }
-    });
+    }
     cls
+}
+
+/// Spawns a single monomorphization of `std::thread::spawn` for all Win32 background workers.
+#[inline(never)]
+pub(crate) fn spawn_bg(work: Box<dyn FnOnce() + Send>) {
+    let _ = std::thread::spawn(work);
 }
 
 /// Creates a DPI-adjusted modal window positioned relative to `owner` and applies dark titlebar.
@@ -281,19 +290,31 @@ pub(crate) unsafe fn modal_color_msg(
     };
     match msg {
         WM_ERASEBKGND => Some(1),
-        WM_PAINT => Some(crate::win32::fluent_draw::paint_solid_bg(hwnd, pane_br)),
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => Some(crate::win32::fluent_draw::ctl_color(
-            wparam,
-            palette.text_primary,
-            pane_col,
-            pane_br,
-        )),
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => Some(crate::win32::fluent_draw::ctl_color(
-            wparam,
-            palette.text_primary,
-            ctrl_col,
-            ctrl_br,
-        )),
+        WM_PAINT => Some(paint_solid_bg(hwnd, pane_br)),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            Some(ctl_color(wparam, palette.text_primary, pane_col, pane_br))
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            Some(ctl_color(wparam, palette.text_primary, ctrl_col, ctrl_br))
+        }
         _ => None,
     }
+}
+
+unsafe fn paint_solid_bg(hwnd: HWND, brush: HBRUSH) -> LRESULT {
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut cr);
+    FillRect(hdc, &cr, brush);
+    EndPaint(hwnd, &ps);
+    0
+}
+
+#[inline(never)]
+pub(crate) unsafe fn ctl_color(wparam: WPARAM, fg: u32, bg: u32, brush: HBRUSH) -> LRESULT {
+    let hdc = wparam as HDC;
+    SetTextColor(hdc, fg);
+    SetBkColor(hdc, bg);
+    brush as LRESULT
 }

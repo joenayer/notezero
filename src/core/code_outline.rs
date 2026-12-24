@@ -102,7 +102,7 @@ fn parse_code_symbol(trimmed: &str, indent: usize) -> Option<(u8, String)> {
 
     let lv = if indent >= 2 { 2 } else { 1 };
     if let Some((kw, rest)) = split_tok(s) {
-        if has_word("fn function def func", kw) {
+        if has_word("fn function function* def func", kw) {
             let (r, is_meth) = if kw == "func" && rest.starts_with('(') {
                 rest.find(')')
                     .map_or((rest, false), |p| (rest[p + 1..].trim_start(), true))

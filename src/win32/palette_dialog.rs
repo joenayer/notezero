@@ -1,7 +1,7 @@
 //! Native Win32 Command Palette (`Ctrl+K` / `Ctrl+Shift+P`) powered by
 //! `notezero::core::command_palette::fuzzy_score` over commands, open tabs, and recent files.
 
-use std::sync::Once;
+use std::sync::atomic::AtomicBool;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, InvalidateRect, HBRUSH};
@@ -46,7 +46,7 @@ use crate::win32::{
 const IDC_PALETTE_SEARCH: usize = 6201;
 const IDC_PALETTE_LIST: usize = 6202;
 
-static REGISTER_CLASS: Once = Once::new();
+static REGISTER_CLASS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 enum PaletteAction {

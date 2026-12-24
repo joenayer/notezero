@@ -1,6 +1,6 @@
 //! Native Fluent 2 Win32 Go To Line modal dialog (`Ctrl+G`).
 
-use std::sync::Once;
+use std::sync::atomic::AtomicBool;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
@@ -27,7 +27,7 @@ const IDC_GOTO_INPUT: usize = 6301;
 const IDC_GOTO_OK: usize = 6302;
 const IDC_GOTO_CANCEL: usize = 6303;
 
-static REGISTER_GOTO_CLASS: Once = Once::new();
+static REGISTER_GOTO_CLASS: AtomicBool = AtomicBool::new(false);
 
 struct GotoDlgState {
     hwnd: HWND,
