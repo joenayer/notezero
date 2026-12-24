@@ -54,6 +54,10 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
                 }
                 return;
             }
+            if snap.text.is_empty() {
+                state.notify_str("File no longer exists on disk", true);
+                return;
+            }
         }
     }
 

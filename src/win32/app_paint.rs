@@ -18,6 +18,11 @@ use crate::win32::reader_view::{paint_reader_view, ReaderPaintOpts};
 use crate::win32::status_bar::{paint_status_bar, StatusInfo, StatusNoticeKind};
 use crate::win32::tab_bar::{paint_tab_bar, TabBarPaintCtx, TabSummary};
 
+#[inline]
+fn rects_intersect(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
 impl AppState {
     pub(crate) fn tab_summaries(&self) -> Vec<TabSummary> {
         self.tabs
@@ -36,34 +41,39 @@ impl AppState {
     pub(crate) fn handle_paint(&mut self) {
         let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
         let hdc = unsafe { BeginPaint(self.hwnd, &mut ps) };
+        let dirty = ps.rcPaint;
         let cr = self.client_rect();
         let tab_r = self.tab_bar_rect();
         let cmd_r = self.command_bar_rect();
         let metrics = self.metrics;
 
-        let tab_summaries = self.tab_summaries();
-        let tab_ctx = TabBarPaintCtx {
-            tabs: &tab_summaries,
-            mode: self.settings.reader_mode,
-            show_outline: self.settings.show_outline,
-            state: &self.tab_bar,
-            palette: &self.palette,
-            fonts: &self.ui_fonts,
-            metrics: &metrics,
-        };
-        paint_tab_bar(hdc, tab_r, &tab_ctx);
+        if rects_intersect(&dirty, &tab_r) {
+            let tab_summaries = self.tab_summaries();
+            let tab_ctx = TabBarPaintCtx {
+                tabs: &tab_summaries,
+                mode: self.settings.reader_mode,
+                show_outline: self.settings.show_outline,
+                state: &self.tab_bar,
+                palette: &self.palette,
+                fonts: &self.ui_fonts,
+                metrics: &metrics,
+            };
+            paint_tab_bar(hdc, tab_r, &tab_ctx);
+        }
 
-        paint_command_bar(
-            hdc,
-            cmd_r,
-            &self.command_bar,
-            &self.palette,
-            &self.ui_fonts,
-            &metrics,
-        );
-        let load_frame = self.loader.current_frame();
-        if load_frame.visible {
-            paint_load_bar(hdc, cmd_r, load_frame, &self.palette, self.dpi);
+        if rects_intersect(&dirty, &cmd_r) {
+            paint_command_bar(
+                hdc,
+                cmd_r,
+                &self.command_bar,
+                &self.palette,
+                &self.ui_fonts,
+                &metrics,
+            );
+            let load_frame = self.loader.current_frame();
+            if load_frame.visible {
+                paint_load_bar(hdc, cmd_r, load_frame, &self.palette, self.dpi);
+            }
         }
 
         if self.find_bar.visible {
@@ -74,27 +84,31 @@ impl AppState {
                 right: cr.right,
                 bottom: fb_top + self.find_bar.height(&metrics),
             };
-            unsafe {
-                FillRect(hdc, &fb_r, self.surface_brush);
-                crate::win32::fluent_draw::draw_line_color(
-                    hdc,
-                    fb_r.left,
-                    fb_r.bottom - 1,
-                    fb_r.right,
-                    fb_r.bottom - 1,
-                    self.palette.border,
-                );
+            if rects_intersect(&dirty, &fb_r) {
+                unsafe {
+                    FillRect(hdc, &fb_r, self.surface_brush);
+                    crate::win32::fluent_draw::draw_line_color(
+                        hdc,
+                        fb_r.left,
+                        fb_r.bottom - 1,
+                        fb_r.right,
+                        fb_r.bottom - 1,
+                        self.palette.border,
+                    );
+                }
+                self.find_bar
+                    .paint_badge(hdc, &self.palette, &self.ui_fonts, metrics.dpi);
             }
-            self.find_bar
-                .paint_badge(hdc, &self.palette, &self.ui_fonts, metrics.dpi);
         }
 
         if let Some(gr) = self.bookmark_gutter_rect() {
-            crate::win32::bookmarks_ui::paint_bookmark_gutter(hdc, gr, self.editor, self);
+            if rects_intersect(&dirty, &gr) {
+                crate::win32::bookmarks_ui::paint_bookmark_gutter(hdc, gr, self.editor, self);
+            }
         }
 
         let loading_label = self.loader.loading_label();
-        if let Some(rr) = self.reader_rect() {
+        if let Some(rr) = self.reader_rect().filter(|r| rects_intersect(&dirty, r)) {
             let query = if self.find_bar.visible {
                 self.find_bar.query()
             } else {
@@ -142,7 +156,10 @@ impl AppState {
             }
         }
 
-        if let Some(div_r) = self.split_divider_rect() {
+        if let Some(div_r) = self
+            .split_divider_rect()
+            .filter(|r| rects_intersect(&dirty, r))
+        {
             let bg_color = if self.split_dragging || self.split_hover {
                 self.palette.hover_bg
             } else {
@@ -180,7 +197,7 @@ impl AppState {
             }
         }
 
-        if let Some(or) = self.outline_rect() {
+        if let Some(or) = self.outline_rect().filter(|r| rects_intersect(&dirty, r)) {
             let palette = self.palette;
             if self.parity.workspace.show_files_sidebar {
                 self.parity
@@ -221,7 +238,10 @@ impl AppState {
             }
         }
 
-        if let Some(sb_r) = self.status_bar_rect() {
+        if let Some(sb_r) = self
+            .status_bar_rect()
+            .filter(|r| rects_intersect(&dirty, r))
+        {
             let tab = self.tab();
             let mc_summary = self.parity.multi_cursor.status_summary();
             let notice = if let Some(ref lbl) = loading_label {

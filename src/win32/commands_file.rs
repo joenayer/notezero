@@ -81,7 +81,7 @@ impl AppState {
             }
             Err(err_msg) => {
                 if !self.loader.has_in_flight() {
-                    self.loader.bar.cancel();
+                    self.loader.cancel_bar(self.hwnd);
                 }
                 self.invalidate();
                 show_info(self.hwnd, "NoteZero", &err_msg);
@@ -239,20 +239,31 @@ impl AppState {
             }
         }
         if self.tabs[idx].path.is_some() || !self.tabs[idx].text.trim().is_empty() {
-            let snap = crate::win32::agent_ui::ClosedTab {
-                path: self.tabs[idx].path.clone(),
-                title: self.tabs[idx].title.clone(),
-                text: self.tabs[idx].text.clone(),
-                encoding: self.tabs[idx].encoding,
-                line_ending: self.tabs[idx].line_ending,
-                follow_tail: self.tabs[idx].follow_tail,
-                dirty: self.tabs[idx].dirty,
-                cursor_byte: self.tabs[idx].cursor_byte,
-                reader_scroll_y: self.tabs[idx].reader.scroll_y,
-            };
-            self.closed_tabs.push(snap);
-            if self.closed_tabs.len() > 16 {
-                self.closed_tabs.remove(0);
+            if let Some((retained_text, retained_dirty)) =
+                notezero::core::load_progress::retain_closed_tab_snapshot(
+                    self.tabs[idx].path.is_some(),
+                    self.tabs[idx].dirty,
+                    &self.tabs[idx].text,
+                )
+            {
+                let snap = crate::win32::agent_ui::ClosedTab {
+                    path: self.tabs[idx].path.clone(),
+                    title: self.tabs[idx].title.clone(),
+                    text: retained_text,
+                    encoding: self.tabs[idx].encoding,
+                    line_ending: self.tabs[idx].line_ending,
+                    follow_tail: self.tabs[idx].follow_tail,
+                    dirty: retained_dirty,
+                    cursor_byte: self.tabs[idx].cursor_byte,
+                    reader_scroll_y: self.tabs[idx].reader.scroll_y,
+                };
+                self.closed_tabs.push(snap);
+                notezero::core::load_progress::evict_closed_tab_budget(
+                    &mut self.closed_tabs,
+                    16,
+                    notezero::core::load_progress::MAX_CLOSED_TABS_TOTAL_BYTES,
+                    |t| t.text.len(),
+                );
             }
         }
         if self.tabs.len() == 1 {

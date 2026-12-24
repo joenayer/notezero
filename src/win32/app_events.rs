@@ -4,8 +4,8 @@
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{DeleteObject, InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Controls::{
-    EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_LINESCROLL, EM_REPLACESEL, EM_SETMODIFY, EM_SETSEL,
-    WM_MOUSELEAVE,
+    EM_EMPTYUNDOBUFFER, EM_GETFIRSTVISIBLELINE, EM_GETMODIFY, EM_LINESCROLL, EM_REPLACESEL,
+    EM_SETMODIFY, EM_SETSEL, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, SetFocus, VK_DOWN, VK_END, VK_ESCAPE, VK_F6, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
@@ -548,8 +548,13 @@ pub(crate) fn hydrate_editor_step(state: &mut AppState) {
     state.suppress_change = false;
     state.tab_mut().editor_hydrated_bytes = end;
     state.loader.notify_hydration(state.hwnd, end, total);
+    let cmd_r = state.command_bar_rect();
+    unsafe {
+        InvalidateRect(state.hwnd, &cmd_r, 0);
+    }
     if end >= total {
         unsafe {
+            SendMessageW(state.editor, EM_EMPTYUNDOBUFFER, 0, 0);
             KillTimer(state.hwnd, TIMER_HYDRATE_EDITOR);
         }
     }

@@ -6,7 +6,8 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, HBRUSH, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETMODIFY, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY, EM_SETSEL,
+    EM_EMPTYUNDOBUFFER, EM_GETMODIFY, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY,
+    EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -350,6 +351,7 @@ impl AppState {
             drop(wide);
             SendMessageW(self.editor, EM_SETSEL, 0, 0);
             SendMessageW(self.editor, EM_SETMODIFY, 0, 0);
+            SendMessageW(self.editor, EM_EMPTYUNDOBUFFER, 0, 0);
             SendMessageW(
                 self.editor,
                 EM_SETREADONLY,
@@ -362,6 +364,11 @@ impl AppState {
                 SetTimer(self.hwnd, TIMER_HYDRATE_EDITOR, 16, None);
             } else {
                 KillTimer(self.hwnd, TIMER_HYDRATE_EDITOR);
+                if self.loader.has_in_flight() {
+                    self.loader.retarget_in_flight(self.hwnd);
+                } else {
+                    self.loader.complete_bar(self.hwnd);
+                }
             }
         }
         self.suppress_change = false;

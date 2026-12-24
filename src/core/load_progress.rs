@@ -84,9 +84,22 @@ impl LoadBarState {
         self.phase
     }
 
-    /// Returns `true` when the animation timer should remain armed.
+    /// Returns `true` when the loading bar is not idle.
     pub fn is_active(&self) -> bool {
         !matches!(self.phase, LoadBarPhase::Idle)
+    }
+
+    /// Returns `true` when the 60 fps animation timer should remain armed.
+    ///
+    /// `Determinate` renders a fixed fraction between hydration steps and repaints
+    /// on demand without spinning a continuous 16 ms timer.
+    pub fn needs_timer(&self) -> bool {
+        matches!(
+            self.phase,
+            LoadBarPhase::PendingDelay { .. }
+                | LoadBarPhase::Indeterminate { .. }
+                | LoadBarPhase::Finishing { .. }
+        )
     }
 
     /// Starts (or smoothly retargets) a file-open load cycle.
@@ -191,7 +204,7 @@ impl LoadBarState {
             }
             LoadBarPhase::Determinate { fraction, .. } => LoadBarFrame {
                 visible: true,
-                active: true,
+                active: false,
                 start_frac: 0.0,
                 end_frac: fraction.clamp(0.05, 1.0),
                 opacity: 1.0,
@@ -279,4 +292,51 @@ pub fn blend_colorref(bg: u32, fg: u32, alpha: f32) -> u32 {
         .round()
         .clamp(0.0, 255.0) as u32;
     r | (g << 8) | (b << 16)
+}
+
+/// Max single-tab in-memory text retained in `closed_tabs` (4 MiB).
+pub const MAX_CLOSED_TAB_TEXT_BYTES: usize = 4 * 1024 * 1024;
+/// Max aggregate in-memory text retained across all `closed_tabs` entries (16 MiB).
+pub const MAX_CLOSED_TABS_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+
+/// Decides what `(text, dirty)` payload a closed-tab snapshot should retain in RAM.
+///
+/// Clean on-disk tabs retain **0 bytes** of text (`Ctrl+Shift+T` reloads from disk).
+/// Dirty or untitled tabs exceeding `MAX_CLOSED_TAB_TEXT_BYTES` never pin hundreds of MiB
+/// in RAM: on-disk tabs degrade to a clean path-only entry, and oversized untitled scratch
+/// buffers are skipped (`None`).
+pub fn retain_closed_tab_snapshot(
+    has_path: bool,
+    dirty: bool,
+    text: &str,
+) -> Option<(String, bool)> {
+    if has_path && !dirty {
+        return Some((String::new(), false));
+    }
+    if text.len() <= MAX_CLOSED_TAB_TEXT_BYTES {
+        return Some((text.to_owned(), dirty));
+    }
+    if has_path {
+        Some((String::new(), false))
+    } else {
+        None
+    }
+}
+
+/// Evicts oldest closed-tab entries until both entry count and total retained text bytes
+/// fit within budget.
+pub fn evict_closed_tab_budget<T>(
+    items: &mut Vec<T>,
+    max_count: usize,
+    max_total_bytes: usize,
+    text_len: impl Fn(&T) -> usize,
+) {
+    while items.len() > max_count {
+        items.remove(0);
+    }
+    let mut total: usize = items.iter().map(&text_len).sum();
+    while total > max_total_bytes && !items.is_empty() {
+        let removed = items.remove(0);
+        total = total.saturating_sub(text_len(&removed));
+    }
 }
