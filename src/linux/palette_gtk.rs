@@ -32,6 +32,11 @@ pub(crate) enum LinuxCommandId {
     SaveAs,
     ToggleFold,
     UnfoldAll,
+    ReloadFromDisk,
+    ToggleSplitCompare,
+    ToggleCloneView,
+    NextDiffHunk,
+    PrevDiffHunk,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -126,6 +131,31 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
         id: LinuxCommandId::UnfoldAll,
         label: "Code: Unfold All Regions",
         shortcut: "Ctrl+Shift+]",
+    },
+    LinuxPaletteCommand {
+        id: LinuxCommandId::ReloadFromDisk,
+        label: "File: Reload Active Tab from Disk",
+        shortcut: "",
+    },
+    LinuxPaletteCommand {
+        id: LinuxCommandId::ToggleSplitCompare,
+        label: "Compare: Toggle Split-View Two-Document Compare",
+        shortcut: "Ctrl+Alt+D",
+    },
+    LinuxPaletteCommand {
+        id: LinuxCommandId::ToggleCloneView,
+        label: "View: Clone Active Tab to Other View",
+        shortcut: "Ctrl+Alt+C",
+    },
+    LinuxPaletteCommand {
+        id: LinuxCommandId::NextDiffHunk,
+        label: "Compare: Jump to Next Difference Hunk",
+        shortcut: "Alt+F7",
+    },
+    LinuxPaletteCommand {
+        id: LinuxCommandId::PrevDiffHunk,
+        label: "Compare: Jump to Previous Difference Hunk",
+        shortcut: "Shift+Alt+F7",
     },
 ];
 
@@ -353,6 +383,21 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         LinuxCommandId::SaveAs => app.save_active(true),
         LinuxCommandId::ToggleFold => fold_gutter_gtk::toggle_fold_at_cursor(app),
         LinuxCommandId::UnfoldAll => fold_gutter_gtk::unfold_all_active(app),
+        LinuxCommandId::ReloadFromDisk => {
+            crate::linux::watch_and_compare_gtk::reload_active_tab_from_disk(app)
+        }
+        LinuxCommandId::ToggleSplitCompare => {
+            crate::linux::watch_and_compare_gtk::toggle_split_compare(app)
+        }
+        LinuxCommandId::ToggleCloneView => {
+            crate::linux::watch_and_compare_gtk::toggle_clone_view(app)
+        }
+        LinuxCommandId::NextDiffHunk => {
+            crate::linux::watch_and_compare_gtk::navigate_diff_hunk(app, true)
+        }
+        LinuxCommandId::PrevDiffHunk => {
+            crate::linux::watch_and_compare_gtk::navigate_diff_hunk(app, false)
+        }
     }
 }
 
@@ -472,6 +517,11 @@ mod tests {
             LinuxCommandId::ClearBookmarks,
             LinuxCommandId::CycleEncoding,
             LinuxCommandId::CycleLineEnding,
+            LinuxCommandId::ReloadFromDisk,
+            LinuxCommandId::ToggleSplitCompare,
+            LinuxCommandId::ToggleCloneView,
+            LinuxCommandId::NextDiffHunk,
+            LinuxCommandId::PrevDiffHunk,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -518,6 +568,22 @@ mod tests {
                 .first()
                 .map(|c| c.id),
             Some(LinuxCommandId::PrevBookmark)
+        );
+        assert_eq!(
+            filter_linux_palette_commands("reload")
+                .first()
+                .map(|c| c.id),
+            Some(LinuxCommandId::ReloadFromDisk)
+        );
+        assert_eq!(
+            filter_linux_palette_commands("split-view")
+                .first()
+                .map(|c| c.id),
+            Some(LinuxCommandId::ToggleSplitCompare)
+        );
+        assert_eq!(
+            filter_linux_palette_commands("clone").first().map(|c| c.id),
+            Some(LinuxCommandId::ToggleCloneView)
         );
         assert!(filter_linux_palette_commands("zzzzzz_no_match").is_empty());
     }

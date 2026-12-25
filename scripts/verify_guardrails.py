@@ -770,6 +770,7 @@ def main() -> int:
     check_v084_issue_134_and_pe_trim_guard(errors)
     check_v084_linux_outline_bookmarks_palette_guard(errors)
     check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors)
+    check_v084_linux_watch_and_split_compare_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -779,7 +780,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (78/78): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (79/79): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2247,6 +2248,52 @@ def check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors: list[str]) -> Non
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 78: {rel} must contain {token!r}")
+
+
+def check_v084_linux_watch_and_split_compare_guard(errors: list[str]) -> None:
+    """Rule 79: Lock Linux GTK 3 External File-Change Watcher and Split-View Two-Document Compare / Clone View."""
+    required_tokens = [
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) struct TabWatchState"),
+        ("src/linux/watch_and_compare_gtk.rs", "evaluate_external_change("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) fn choose_compare_partner("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) fn reconcile_compare_after_tab_close("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) fn compute_hunk_jump_target_0based("),
+        ("src/linux/watch_and_compare_gtk.rs", "build_two_doc_compare_document("),
+        ("src/linux/watch_and_compare_gtk.rs", "build_clone_document("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn reload_active_tab_from_disk("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn toggle_split_compare("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn toggle_clone_view("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn navigate_diff_hunk("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn check_tab_external_change("),
+        ("src/linux/watch_and_compare_gtk.rs", "pub(crate) unsafe fn cancel_watch_timer("),
+        ("src/linux/watch_and_compare_gtk.rs", "tab.revealed_secrets.clear();"),
+        ("src/linux/watch_and_compare_gtk.rs", "tab_watch_state_handles_clean_reload_dirty_conflict_and_missing_cycle"),
+        ("src/linux/watch_and_compare_gtk.rs", "choose_compare_partner_wraps_and_rejects_single_tab"),
+        ("src/linux/watch_and_compare_gtk.rs", "reconcile_compare_after_tab_close_adjusts_or_exits_safely"),
+        ("src/linux/watch_and_compare_gtk.rs", "compute_hunk_jump_target_bridges_0based_cursor_and_1based_hunks"),
+        ("src/linux/mod.rs", "mod watch_and_compare_gtk;"),
+        ("src/linux/mod.rs", "watch_and_compare_gtk::start_watch_timer(&mut app, app_ptr);"),
+        ("src/linux/mod.rs", "watch_and_compare_gtk::cancel_watch_timer(app);"),
+        ("src/linux/mod.rs", "watch_and_compare_gtk::sync_active_watch_stamp(self);"),
+        ("src/linux/mod.rs", "watch_and_compare_gtk::check_tab_external_change(app, idx);"),
+        ("src/linux/mod.rs", "watch_and_compare_gtk::render_compare_or_clone_if_active(self, idx);"),
+        ("src/linux/outline_and_bookmarks_gtk.rs", "pub(crate) unsafe fn current_cursor_line_0based("),
+        ("src/linux/actions.rs", "const GDK_KEY_F7: c_uint = 0xffc4;"),
+        ("src/linux/actions.rs", "watch_and_compare_gtk::on_tab_closed(app, idx);"),
+        ("src/linux/actions.rs", "watch_and_compare_gtk::exit_split_compare(app);"),
+        ("src/linux/actions.rs", "watch_and_compare_gtk::toggle_split_compare(app);"),
+        ("src/linux/actions.rs", "watch_and_compare_gtk::toggle_clone_view(app);"),
+        ("src/linux/actions.rs", "watch_and_compare_gtk::navigate_diff_hunk(app, !shift);"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::ReloadFromDisk"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::ToggleSplitCompare"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::ToggleCloneView"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::NextDiffHunk"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::PrevDiffHunk"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 79: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

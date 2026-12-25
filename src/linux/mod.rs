@@ -17,6 +17,7 @@ mod replace_in_files_gtk;
 mod session_io;
 mod single_instance;
 mod source_highlight;
+mod watch_and_compare_gtk;
 
 use std::ffi::c_int;
 use std::path::Path;
@@ -60,6 +61,7 @@ struct LinuxTab {
     pub(crate) full_text: String,
     pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
     pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
+    pub(crate) watch: watch_and_compare_gtk::TabWatchState,
 }
 
 struct LinuxApp {
@@ -91,6 +93,8 @@ struct LinuxApp {
     pub(crate) status_notice: Option<String>,
     pub(crate) recovery: session_io::LinuxRecoveryState,
     pub(crate) gutter_ffi: Option<fold_gutter_gtk::GutterFfi>,
+    pub(crate) split_compare: notezero::core::split_compare::SplitCompareSession,
+    pub(crate) watch_timer_id: u32,
 }
 
 impl LinuxApp {
@@ -133,6 +137,7 @@ impl LinuxApp {
 
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
         reader_interactive::refresh_reader_and_status(self, idx);
+        watch_and_compare_gtk::render_compare_or_clone_if_active(self, idx);
         outline_and_bookmarks_gtk::refresh_outline(self, idx);
         session_io::mark_session_dirty(self);
     }
@@ -145,21 +150,16 @@ impl LinuxApp {
         };
         let ml = cstr(mode_lbl);
         (self.gtk.gtk_button_set_label)(self.mode_btn, ml.as_ptr());
+        let (src_vis, rdr_vis) = match self.mode {
+            ReaderMode::Source => (1, 0),
+            ReaderMode::Reader => (0, 1),
+            ReaderMode::Split => (1, 1),
+        };
         for tab in &self.tabs {
-            match self.mode {
-                ReaderMode::Source => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 1);
-                    (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 0);
-                }
-                ReaderMode::Reader => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 0);
-                    (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 1);
-                }
-                ReaderMode::Split => {
-                    (self.gtk.gtk_widget_set_visible)(tab.src_wrap, 1);
-                    (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, 1);
-                    (self.gtk.gtk_paned_set_position)(tab.paned, 540);
-                }
+            (self.gtk.gtk_widget_set_visible)(tab.src_wrap, src_vis);
+            (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, rdr_vis);
+            if self.mode == ReaderMode::Split {
+                (self.gtk.gtk_paned_set_position)(tab.paned, 540);
             }
         }
     }
@@ -223,6 +223,7 @@ impl LinuxApp {
         source_highlight::connect_editor_assist(&self.gtk, src_view, src_buf, self_ptr);
         reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
 
+        let watch = watch_and_compare_gtk::TabWatchState::from_path(path.as_deref());
         self.tabs.push(LinuxTab {
             path,
             title,
@@ -248,6 +249,7 @@ impl LinuxApp {
             full_text: text.to_owned(),
             multi_cursor: notezero::core::multi_cursor::MultiCursorState::default(),
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
+            watch,
         });
         self.last_find_char_offset = None;
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
@@ -319,7 +321,9 @@ impl LinuxApp {
     }
 
     unsafe fn save_active(&mut self, save_as: bool) {
-        reader_interactive::save_active_tab(self, save_as);
+        if reader_interactive::save_active_tab(self, save_as) {
+            watch_and_compare_gtk::sync_active_watch_stamp(self);
+        }
     }
 
     unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
@@ -330,6 +334,7 @@ impl LinuxApp {
 unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     session_io::cancel_recovery_timer(app);
+    watch_and_compare_gtk::cancel_watch_timer(app);
     (app.gtk.gtk_main_quit)();
 }
 
@@ -367,7 +372,9 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
 unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u32, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
-    app.refresh_reader_and_status(page_num as usize);
+    let idx = page_num as usize;
+    watch_and_compare_gtk::check_tab_external_change(app, idx);
+    app.refresh_reader_and_status(idx);
 }
 
 unsafe extern "C" fn on_ipc_tick(data: GPointer) -> c_int {
@@ -429,19 +436,17 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         (gtk.gtk_window_set_titlebar)(window, header);
 
         let btn_new = (gtk.gtk_button_new_with_label)(cstr("+").as_ptr());
+        let btn_close = (gtk.gtk_button_new_with_label)(cstr("×").as_ptr());
         (gtk.gtk_widget_set_tooltip_text)(btn_new, cstr("New Tab (Ctrl+N)").as_ptr());
         gtk.set_accessible_name(btn_new, "New Tab");
-        let btn_close = (gtk.gtk_button_new_with_label)(cstr("×").as_ptr());
         (gtk.gtk_widget_set_tooltip_text)(btn_close, cstr("Close Tab (Ctrl+W)").as_ptr());
         gtk.set_accessible_name(btn_close, "Close Tab");
         let btn_open = (gtk.gtk_button_new_with_label)(cstr("Open").as_ptr());
         let btn_save = (gtk.gtk_button_new_with_label)(cstr("Save").as_ptr());
         let btn_find = (gtk.gtk_button_new_with_label)(cstr("Find").as_ptr());
-        (gtk.gtk_header_bar_pack_start)(header, btn_new);
-        (gtk.gtk_header_bar_pack_start)(header, btn_close);
-        (gtk.gtk_header_bar_pack_start)(header, btn_open);
-        (gtk.gtk_header_bar_pack_start)(header, btn_save);
-        (gtk.gtk_header_bar_pack_start)(header, btn_find);
+        for w in [btn_new, btn_close, btn_open, btn_save, btn_find] {
+            (gtk.gtk_header_bar_pack_start)(header, w);
+        }
         let btn_export = export_ui::build_export_pdf_button(&gtk, header);
 
         let theme_btn = (gtk.gtk_button_new_with_label)(cstr("Light").as_ptr());
@@ -508,50 +513,44 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             status_notice: None,
             recovery: session_io::LinuxRecoveryState::new(),
             gutter_ffi: fold_gutter_gtk::GutterFfi::load(),
+            split_compare: notezero::core::split_compare::SplitCompareSession::default(),
+            watch_timer_id: 0,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 
         app.apply_theme();
-        let cb = |f: unsafe extern "C" fn(GPointer, GPointer)| -> GCallback {
-            std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer), GCallback>(f)
-        };
+        type Cb2 = unsafe extern "C" fn(GPointer, GPointer);
+        type Cb3 = unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int;
+        let cb = |f: Cb2| -> GCallback { std::mem::transmute::<Cb2, GCallback>(f) };
+        let cb3 = |f: Cb3| -> GCallback { std::mem::transmute::<Cb3, GCallback>(f) };
         app.gtk.connect(window, "destroy", cb(on_destroy), app_ptr);
         app.gtk.connect(
             window,
             "delete-event",
-            std::mem::transmute::<
-                unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int,
-                GCallback,
-            >(actions::on_delete_event),
+            cb3(actions::on_delete_event),
             app_ptr,
         );
         app.gtk.connect(
             window,
             "key-press-event",
-            std::mem::transmute::<
-                unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int,
-                GCallback,
-            >(actions::on_key_press),
+            cb3(actions::on_key_press),
             app_ptr,
         );
-        app.gtk
-            .connect(btn_new, "clicked", cb(actions::on_new_tab), app_ptr);
-        app.gtk
-            .connect(btn_close, "clicked", cb(actions::on_close_tab), app_ptr);
-        app.gtk
-            .connect(btn_open, "clicked", cb(actions::on_open), app_ptr);
-        app.gtk
-            .connect(btn_save, "clicked", cb(actions::on_save), app_ptr);
-        app.gtk
-            .connect(btn_find, "clicked", cb(find_bar::on_toggle_find), app_ptr);
-        app.gtk
-            .connect(btn_export, "clicked", cb(export_ui::on_export_pdf), app_ptr);
+        let btns: [(GtkWidget, Cb2); 8] = [
+            (btn_new, actions::on_new_tab),
+            (btn_close, actions::on_close_tab),
+            (btn_open, actions::on_open),
+            (btn_save, actions::on_save),
+            (btn_find, find_bar::on_toggle_find),
+            (btn_export, export_ui::on_export_pdf),
+            (mode_btn, actions::on_toggle_mode),
+            (theme_btn, actions::on_toggle_theme),
+        ];
+        for (w, f) in btns {
+            app.gtk.connect(w, "clicked", cb(f), app_ptr);
+        }
         find_bar::connect_signals(&app, app_ptr);
         outline_and_bookmarks_gtk::connect_signals(&app, app_ptr);
-        app.gtk
-            .connect(mode_btn, "clicked", cb(actions::on_toggle_mode), app_ptr);
-        app.gtk
-            .connect(theme_btn, "clicked", cb(actions::on_toggle_theme), app_ptr);
         app.gtk.connect(
             notebook,
             "switch-page",
@@ -583,12 +582,14 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         if app.ipc.is_some() {
             (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);
         }
+        watch_and_compare_gtk::start_watch_timer(&mut app, app_ptr);
         if args.benchmark_exit {
             (app.gtk.g_timeout_add)(40, on_benchmark_quit, app_ptr);
         }
 
         (app.gtk.gtk_main)();
         session_io::cancel_recovery_timer(&mut app);
+        watch_and_compare_gtk::cancel_watch_timer(&mut app);
         drop(app);
     }
     0
