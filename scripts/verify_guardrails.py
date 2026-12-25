@@ -794,6 +794,7 @@ def main() -> int:
     check_v084_linux_sync_scroll_parity_guard(errors)
     check_v084_linux_recent_files_parity_guard(errors)
     check_v084_linux_reader_search_parity_guard(errors)
+    check_v084_linux_search_badge_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -803,7 +804,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (102/102): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (103/103): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3988,6 +3989,89 @@ def check_v084_linux_reader_search_parity_guard(errors: list[str]) -> None:
     if switch_body is None or "reader_search_gtk::clear_reader_find_highlights(" not in switch_body:
         errors.append(
             "Rule 102: on_switch_page() in src/linux/mod.rs must clear stale Reader find highlights"
+        )
+
+
+def check_v084_linux_search_badge_parity_guard(errors: list[str]) -> None:
+    """Rule 103: Linux GTK 3 Find bar must expose a live Match Count badge backed by core::search_badge."""
+    required = [
+        "src/linux/search_badge_gtk.rs",
+        "src/linux/find_bar.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 103: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    sb_src = sources["src/linux/search_badge_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn compute_live_find_badge(",
+            [
+                "match_summary_capped(",
+                "format_match_badge(",
+                "MAX_LIVE_MATCH_BADGE",
+                "Invalid regex",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn clear_find_badge(",
+            ["match_badge", "gtk_label_set_text"],
+        ),
+        (
+            "pub(crate) unsafe fn refresh_find_badge_for_tab(",
+            [
+                "compute_live_find_badge(",
+                "ReaderMode::Reader",
+                "gtk_label_set_text",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(sb_src, sig)
+        if body is None:
+            errors.append(f"Rule 103: {sig!r} missing in src/linux/search_badge_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 103: {sig!r} in src/linux/search_badge_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_search_badge_live_counts_caps_and_regex(" not in sb_src:
+        errors.append(
+            "Rule 103: src/linux/search_badge_gtk.rs must include #[test] fn linux_search_badge_live_counts_caps_and_regex()"
+        )
+
+    fb_src = sources["src/linux/find_bar.rs"]
+    if "pub(crate) match_badge: GtkWidget" not in fb_src:
+        errors.append("Rule 103: FindBarWidgets in src/linux/find_bar.rs must include match_badge")
+    build_body = _extract_rust_fn_body(fb_src, "pub(crate) unsafe fn build_find_bar(")
+    if build_body is None or 'set_accessible_name(match_badge, "Match Count")' not in build_body:
+        errors.append(
+            'Rule 103: build_find_bar() in src/linux/find_bar.rs must set accessible name "Match Count" on match_badge'
+        )
+    for fn_sig in [
+        "pub(crate) unsafe fn find_in_active(",
+        'pub(crate) unsafe extern "C" fn on_toggle_find(',
+        'pub(crate) unsafe extern "C" fn on_find_criteria_changed(',
+    ]:
+        body = _extract_rust_fn_body(fb_src, fn_sig)
+        if body is None or "search_badge_gtk::refresh_find_badge(" not in body:
+            errors.append(
+                f"Rule 103: {fn_sig!r} in src/linux/find_bar.rs must refresh the live Find match badge"
+            )
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod search_badge_gtk;" not in mod_src:
+        errors.append("Rule 103: src/linux/mod.rs must declare `mod search_badge_gtk;`")
+    switch_body = _extract_rust_fn_body(mod_src, 'unsafe extern "C" fn on_switch_page(')
+    if switch_body is None or "search_badge_gtk::refresh_find_badge_for_tab(" not in switch_body:
+        errors.append(
+            "Rule 103: on_switch_page() in src/linux/mod.rs must refresh the live Find match badge"
         )
 
 

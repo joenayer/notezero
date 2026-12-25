@@ -16,12 +16,13 @@ use crate::linux::reader_interactive::{
     guarded_replace_all, guarded_replace_first, record_undo_transition, reject_if_read_only,
     set_status_notice,
 };
-use crate::linux::{reader_search_gtk, session_io, LinuxApp};
+use crate::linux::{reader_search_gtk, search_badge_gtk, session_io, LinuxApp};
 
 /// Widgets composing the collapsible Linux Find + Replace bar.
 pub(crate) struct FindBarWidgets {
     pub(crate) find_box: GtkWidget,
     pub(crate) find_entry: GtkWidget,
+    pub(crate) match_badge: GtkWidget,
     pub(crate) find_prev_btn: GtkWidget,
     pub(crate) find_next_btn: GtkWidget,
     pub(crate) chk_case: GtkWidget,
@@ -95,6 +96,8 @@ pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBa
         cstr("Find in document (Enter / Shift+Enter)…").as_ptr(),
     );
     let find_prev_btn = (gtk.gtk_button_new_with_label)(cstr("Prev").as_ptr());
+    let match_badge = (gtk.gtk_label_new)(cstr("").as_ptr());
+    gtk.set_accessible_name(match_badge, "Match Count");
     gtk.set_accessible_name(find_prev_btn, "Find Previous");
     let find_next_btn = (gtk.gtk_button_new_with_label)(cstr("Next").as_ptr());
     gtk.set_accessible_name(find_next_btn, "Find Next");
@@ -108,6 +111,7 @@ pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBa
     gtk.set_accessible_name(chk_extended, "Extended Escapes");
 
     (gtk.gtk_box_pack_start)(find_row, find_entry, 1, 1, 6);
+    (gtk.gtk_box_pack_start)(find_row, match_badge, 0, 0, 4);
     (gtk.gtk_box_pack_start)(find_row, find_prev_btn, 0, 0, 2);
     (gtk.gtk_box_pack_start)(find_row, find_next_btn, 0, 0, 2);
     (gtk.gtk_box_pack_start)(find_row, chk_case, 0, 0, 2);
@@ -131,6 +135,7 @@ pub(crate) unsafe fn build_find_bar(gtk: &GtkLib, root_box: GtkWidget) -> FindBa
     FindBarWidgets {
         find_box,
         find_entry,
+        match_badge,
         find_prev_btn,
         find_next_btn,
         chk_case,
@@ -216,7 +221,7 @@ pub(crate) unsafe fn connect_signals(app: &LinuxApp, app_ptr: GPointer) {
     );
 }
 
-unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String {
+pub(crate) unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String {
     let raw = (app.gtk.gtk_entry_get_text)(entry);
     if raw.is_null() {
         String::new()
@@ -234,6 +239,7 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     };
     if query.is_empty() {
         reader_search_gtk::clear_reader_find_highlights(app, idx);
+        search_badge_gtk::refresh_find_badge(app);
         set_status_notice(app, "Find: enter search text");
         return;
     }
@@ -241,11 +247,13 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     let mode = app.find_bar.mode(&app.gtk);
     if mode == SearchMode::Regex && CompiledRegex::compile(&query, opts.case_sensitive).is_none() {
         reader_search_gtk::clear_reader_find_highlights(app, idx);
+        search_badge_gtk::refresh_find_badge(app);
         set_status_notice(app, &format!("Find '{query}': invalid regex"));
         return;
     }
     if app.mode == ReaderMode::Reader {
         reader_search_gtk::find_in_reader_active(app, idx, &query, opts, mode, forward);
+        search_badge_gtk::refresh_find_badge(app);
         return;
     }
     reader_search_gtk::sync_reader_highlights_for_split(app, idx, &query, opts, mode);
@@ -255,6 +263,7 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     let spans: Vec<MatchSpan> = find_all_mode(&text, &query, opts, mode);
     if spans.is_empty() {
         app.last_find_char_offset = None;
+        search_badge_gtk::refresh_find_badge(app);
         set_status_notice(app, &format!("Find '{query}': 0 matches"));
         return;
     }
@@ -278,6 +287,7 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
         app,
         &format!("Find '{query}': match {}/{}", next_pos + 1, spans.len()),
     );
+    search_badge_gtk::refresh_find_badge(app);
 }
 
 /// Replaces the next match at or after the active selection/caret in the current Linux tab.
@@ -352,6 +362,7 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     (app.gtk.gtk_text_view_scroll_to_iter)(src_view, &mut it, 0.15, 0, 0.0, 0.5);
     app.refresh_reader_and_status(idx);
     session_io::mark_session_dirty(app);
+    search_badge_gtk::refresh_find_badge(app);
     set_status_notice(app, &format!("Replaced 1 occurrence of '{query}'"));
 }
 
@@ -423,6 +434,7 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     );
     app.refresh_reader_and_status(idx);
     session_io::mark_session_dirty(app);
+    search_badge_gtk::refresh_find_badge(app);
     set_status_notice(app, &format!("Replaced {count} occurrence(s) of '{query}'"));
 }
 
@@ -436,9 +448,11 @@ pub(crate) unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
         if let Some(idx) = app.active_index() {
             reader_search_gtk::clear_reader_find_highlights(app, idx);
         }
+        search_badge_gtk::clear_find_badge(app);
     } else {
         (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, i32::from(app.replace_visible));
         (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
+        search_badge_gtk::refresh_find_badge(app);
     }
 }
 
@@ -448,6 +462,7 @@ pub(crate) unsafe extern "C" fn on_find_criteria_changed(_w: GPointer, data: GPo
     if let Some(idx) = app.active_index() {
         reader_search_gtk::clear_reader_find_highlights(app, idx);
     }
+    search_badge_gtk::refresh_find_badge(app);
 }
 
 pub(crate) unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {
