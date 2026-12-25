@@ -20,6 +20,7 @@ mod reader_search_gtk;
 mod reader_tags;
 mod recent_files_gtk;
 mod replace_in_files_gtk;
+mod search_badge_gtk;
 mod secret_shield_gtk;
 mod session_io;
 mod settings_io_gtk;
@@ -369,6 +370,9 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         fold_gutter_gtk::queue_gutter_redraw(app, idx);
         if app.active_index() == Some(idx) {
             app.refresh_reader_and_status(idx);
+            if app.find_visible {
+                search_badge_gtk::refresh_find_badge_for_tab(app, idx);
+            }
         }
     }
 }
@@ -387,6 +391,7 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
     status_inspector_gtk::clear_transient_status_notice(app, idx);
     watch_and_compare_gtk::check_tab_external_change(app, idx);
     app.refresh_reader_and_status(idx);
+    search_badge_gtk::refresh_find_badge_for_tab(app, idx);
     tab_ops_gtk::schedule_focus_active_tab(app);
 }
 
