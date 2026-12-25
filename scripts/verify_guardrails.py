@@ -774,6 +774,7 @@ def main() -> int:
     check_v084_linux_macros_guard(errors)
     check_v084_linux_spellcheck_guard(errors)
     check_v084_linux_print_guard(errors)
+    check_v084_linux_workspace_tree_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -783,7 +784,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (82/82): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (83/83): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2395,6 +2396,52 @@ def check_v084_linux_print_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 82 (Print): {rel} must contain {token!r}")
+
+
+def check_v084_linux_workspace_tree_guard(errors: list[str]) -> None:
+    """Rule 83 (Workspace Tree): Lock Linux GTK 3 Workspace Tree Sidebar & Quick Open."""
+    required_tokens = [
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) enum RowAction"),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) struct WorkspaceSidebar"),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) fn format_workspace_header("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) fn format_workspace_row("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) fn format_workspace_status("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) fn rescan_preserving_expanded("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) fn resolve_row_activation("),
+        ("src/linux/workspace_tree_gtk.rs", "MAX_VISIBLE_TREE_ROWS"),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) unsafe fn build_workspace_sidebar("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) unsafe fn toggle_workspace_tree("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) unsafe fn open_workspace_folder_dialog("),
+        ("src/linux/workspace_tree_gtk.rs", "pub(crate) unsafe fn refresh_workspace("),
+        ("src/linux/quick_open_gtk.rs", "pub(crate) fn format_quick_open_row("),
+        ("src/linux/quick_open_gtk.rs", "pub(crate) fn step_selection_index("),
+        ("src/linux/quick_open_gtk.rs", "pub(crate) unsafe fn close_quick_open_if_open("),
+        ("src/linux/quick_open_gtk.rs", "pub(crate) unsafe fn open_quick_open_dialog("),
+        ("src/linux/quick_open_gtk.rs", "MAX_QUICK_OPEN_RESULTS"),
+        ("src/linux/quick_open_gtk.rs", "on_quick_open_destroy"),
+        ("src/linux/quick_open_gtk.rs", "gtk_window_set_destroy_with_parent"),
+        ("src/linux/quick_open_gtk.rs", "GDK_KEY_ESCAPE"),
+        ("src/linux/quick_open_gtk.rs", "GDK_KEY_UP"),
+        ("src/linux/quick_open_gtk.rs", "GDK_KEY_DOWN"),
+        ("src/linux/quick_open_gtk.rs", "non-UTF-8"),
+        ("src/linux/mod.rs", "mod quick_open_gtk;"),
+        ("src/linux/mod.rs", "mod workspace_tree_gtk;"),
+        ("src/linux/mod.rs", "pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,"),
+        ("src/linux/mod.rs", "workspace_tree_gtk::build_workspace_sidebar("),
+        ("src/linux/mod.rs", "workspace_tree_gtk::connect_signals("),
+        ("src/linux/mod.rs", "gtk_widget_set_visible)(app.workspace.container, 0)"),
+        ("src/linux/mod.rs", "workspace_tree_gtk::close_quick_open_if_open("),
+        ("src/linux/actions.rs", "workspace_tree_gtk::toggle_workspace_tree(app);"),
+        ("src/linux/actions.rs", "workspace_tree_gtk::open_quick_open_dialog(app);"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::WorkspaceToggle"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::WorkspaceOpenFolder"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::WorkspaceRefresh"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::WorkspaceQuickOpen"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 83 (Workspace Tree): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

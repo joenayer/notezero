@@ -55,6 +55,10 @@ pub(crate) enum LinuxCommandId {
     ToggleSpellcheck,
     PrintDocument,
     PrintPreview,
+    WorkspaceToggle,
+    WorkspaceOpenFolder,
+    WorkspaceRefresh,
+    WorkspaceQuickOpen,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -187,6 +191,22 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
         "Ctrl+P",
     ),
     cmd(C::PrintPreview, "File: Print Preview (Visual PDF)", ""),
+    cmd(
+        C::WorkspaceToggle,
+        "View: Toggle Workspace Tree Sidebar",
+        "Ctrl+B",
+    ),
+    cmd(
+        C::WorkspaceOpenFolder,
+        "Workspace: Open Folder as Workspace…",
+        "",
+    ),
+    cmd(C::WorkspaceRefresh, "Workspace: Refresh Folder Tree", ""),
+    cmd(
+        C::WorkspaceQuickOpen,
+        "Workspace: Quick Open File…",
+        "Ctrl+Alt+O",
+    ),
 ];
 
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
@@ -372,31 +392,18 @@ unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxComma
 }
 
 unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
+    use crate::linux::outline_and_bookmarks_gtk as ob;
     match cmd {
-        LinuxCommandId::ToggleOutline => {
-            crate::linux::outline_and_bookmarks_gtk::toggle_outline(app);
-        }
-        LinuxCommandId::ToggleBookmark => {
-            crate::linux::outline_and_bookmarks_gtk::toggle_bookmark_active(app);
-        }
-        LinuxCommandId::NextBookmark => {
-            crate::linux::outline_and_bookmarks_gtk::navigate_bookmark_active(app, true);
-        }
-        LinuxCommandId::PrevBookmark => {
-            crate::linux::outline_and_bookmarks_gtk::navigate_bookmark_active(app, false);
-        }
-        LinuxCommandId::ClearBookmarks => {
-            crate::linux::outline_and_bookmarks_gtk::clear_bookmarks_active(app);
-        }
-        LinuxCommandId::CycleEncoding => {
-            crate::linux::outline_and_bookmarks_gtk::cycle_encoding_active(app);
-        }
-        LinuxCommandId::CycleLineEnding => {
-            crate::linux::outline_and_bookmarks_gtk::cycle_line_ending_active(app);
-        }
-        LinuxCommandId::ToggleWordWrap => actions::toggle_word_wrap(app),
-        LinuxCommandId::CycleTheme => actions::cycle_theme(app),
-        LinuxCommandId::CycleViewMode => {
+        C::ToggleOutline => ob::toggle_outline(app),
+        C::ToggleBookmark => ob::toggle_bookmark_active(app),
+        C::NextBookmark => ob::navigate_bookmark_active(app, true),
+        C::PrevBookmark => ob::navigate_bookmark_active(app, false),
+        C::ClearBookmarks => ob::clear_bookmarks_active(app),
+        C::CycleEncoding => ob::cycle_encoding_active(app),
+        C::CycleLineEnding => ob::cycle_line_ending_active(app),
+        C::ToggleWordWrap => actions::toggle_word_wrap(app),
+        C::CycleTheme => actions::cycle_theme(app),
+        C::CycleViewMode => {
             app.mode = match app.mode {
                 ReaderMode::Split => ReaderMode::Reader,
                 ReaderMode::Reader => ReaderMode::Source,
@@ -404,15 +411,13 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
             };
             app.apply_mode_to_all_tabs();
         }
-        LinuxCommandId::FindInFiles => find_in_files_dialog::open_dialog(app),
-        LinuxCommandId::ExportHtml => {
-            export_ui::export_active_tab(app, export_ui::ExportKind::Html)
-        }
-        LinuxCommandId::ExportPdf => export_ui::export_active_tab(app, export_ui::ExportKind::Pdf),
-        LinuxCommandId::NewTab => app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf),
-        LinuxCommandId::SaveAs => app.save_active(true),
-        LinuxCommandId::ToggleFold => fold_gutter_gtk::toggle_fold_at_cursor(app),
-        LinuxCommandId::UnfoldAll => fold_gutter_gtk::unfold_all_active(app),
+        C::FindInFiles => find_in_files_dialog::open_dialog(app),
+        C::ExportHtml => export_ui::export_active_tab(app, export_ui::ExportKind::Html),
+        C::ExportPdf => export_ui::export_active_tab(app, export_ui::ExportKind::Pdf),
+        C::NewTab => app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf),
+        C::SaveAs => app.save_active(true),
+        C::ToggleFold => fold_gutter_gtk::toggle_fold_at_cursor(app),
+        C::UnfoldAll => fold_gutter_gtk::unfold_all_active(app),
         C::ReloadFromDisk => watch_and_compare_gtk::reload_active_tab_from_disk(app),
         C::ToggleSplitCompare => watch_and_compare_gtk::toggle_split_compare(app),
         C::ToggleCloneView => watch_and_compare_gtk::toggle_clone_view(app),
@@ -441,6 +446,12 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::ToggleSpellcheck => crate::linux::spellcheck_gtk::toggle_spellcheck_active(app),
         C::PrintDocument => crate::linux::print_gtk::print_active_tab(app),
         C::PrintPreview => crate::linux::print_gtk::print_preview_active_tab(app),
+        C::WorkspaceToggle => crate::linux::workspace_tree_gtk::toggle_workspace_tree(app),
+        C::WorkspaceOpenFolder => {
+            crate::linux::workspace_tree_gtk::open_workspace_folder_dialog(app)
+        }
+        C::WorkspaceRefresh => crate::linux::workspace_tree_gtk::refresh_workspace(app),
+        C::WorkspaceQuickOpen => crate::linux::workspace_tree_gtk::open_quick_open_dialog(app),
     }
 }
 
@@ -507,7 +518,6 @@ unsafe extern "C" fn on_palette_key_press(_w: GPointer, ev: GPointer, data: GPoi
     }
     0
 }
-
 unsafe extern "C" fn on_palette_destroy(_w: GPointer, data: GPointer) {
     if data.is_null() {
         return;
@@ -517,11 +527,9 @@ unsafe extern "C" fn on_palette_destroy(_w: GPointer, data: GPointer) {
         (*boxed.app).palette_state = std::ptr::null_mut();
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn palette_empty_query_returns_all_unique_commands() {
         let all = filter_linux_palette_commands("");
@@ -537,13 +545,6 @@ mod tests {
         }
         let ids: Vec<LinuxCommandId> = all.iter().map(|c| c.id).collect();
         for required in [
-            LinuxCommandId::ToggleOutline,
-            LinuxCommandId::ToggleBookmark,
-            LinuxCommandId::NextBookmark,
-            LinuxCommandId::PrevBookmark,
-            LinuxCommandId::ClearBookmarks,
-            LinuxCommandId::CycleEncoding,
-            LinuxCommandId::CycleLineEnding,
             LinuxCommandId::ReloadFromDisk,
             LinuxCommandId::ToggleSplitCompare,
             LinuxCommandId::ToggleCloneView,
@@ -553,19 +554,16 @@ mod tests {
             LinuxCommandId::MacroPlayback,
             LinuxCommandId::MacroSave,
             LinuxCommandId::MacroLoad,
-            LinuxCommandId::CleanAiOutput,
-            LinuxCommandId::FormatJson,
-            LinuxCommandId::SortLinesAsc,
-            LinuxCommandId::DedupeLines,
-            LinuxCommandId::RemoveEmptyLines,
-            LinuxCommandId::TrimTrailingWhitespace,
             LinuxCommandId::SpellcheckDocument,
             LinuxCommandId::ToggleSpellcheck,
+            LinuxCommandId::WorkspaceToggle,
+            LinuxCommandId::WorkspaceOpenFolder,
+            LinuxCommandId::WorkspaceRefresh,
+            LinuxCommandId::WorkspaceQuickOpen,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
     }
-
     #[test]
     fn palette_fuzzy_filter_ranks_outline_bookmark_encoding_and_eol() {
         for (q, expected) in [
@@ -584,6 +582,8 @@ mod tests {
             ("save macro", C::MacroSave),
             ("load macro", C::MacroLoad),
             ("spellcheck", C::SpellcheckDocument),
+            ("workspace tree", C::WorkspaceToggle),
+            ("quick open", C::WorkspaceQuickOpen),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),

@@ -1,5 +1,4 @@
 //! Native Linux GTK 3 desktop GUI for NoteZero (X11 & Wayland, single-instance, zero crates).
-
 mod actions;
 mod export_ui;
 mod find_bar;
@@ -12,6 +11,7 @@ mod multicursor_gtk;
 mod outline_and_bookmarks_gtk;
 mod palette_gtk;
 mod print_gtk;
+mod quick_open_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
@@ -21,6 +21,7 @@ mod single_instance;
 mod source_highlight;
 mod spellcheck_gtk;
 mod watch_and_compare_gtk;
+mod workspace_tree_gtk;
 
 use std::ffi::c_int;
 use std::path::Path;
@@ -100,6 +101,7 @@ struct LinuxApp {
     pub(crate) watch_timer_id: u32,
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
+    pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
 }
 
 impl LinuxApp {
@@ -133,11 +135,7 @@ impl LinuxApp {
 
     unsafe fn active_index(&self) -> Option<usize> {
         let idx = (self.gtk.gtk_notebook_get_current_page)(self.notebook);
-        if idx >= 0 && (idx as usize) < self.tabs.len() {
-            Some(idx as usize)
-        } else {
-            None
-        }
+        (idx >= 0 && (idx as usize) < self.tabs.len()).then_some(idx as usize)
     }
 
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
@@ -466,8 +464,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
 
         let notebook = (gtk.gtk_notebook_new)();
         (gtk.gtk_notebook_set_scrollable)(notebook, 1);
+        let (workspace, ws_paned) =
+            workspace_tree_gtk::build_workspace_sidebar(&gtk, header, notebook);
         let outline =
-            outline_and_bookmarks_gtk::build_outline_sidebar(&gtk, header, root_box, notebook);
+            outline_and_bookmarks_gtk::build_outline_sidebar(&gtk, header, root_box, ws_paned);
 
         let status_label = (gtk.gtk_label_new)(cstr("Ready").as_ptr());
         (gtk.gtk_label_set_xalign)(status_label, 0.0);
@@ -522,9 +522,9 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             watch_timer_id: 0,
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
             spellcheck_enabled: true,
+            workspace,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
-
         app.apply_theme();
         type Cb2 = unsafe extern "C" fn(GPointer, GPointer);
         type Cb3 = unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int;
@@ -552,6 +552,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
         find_bar::connect_signals(&app, app_ptr);
         outline_and_bookmarks_gtk::connect_signals(&app, app_ptr);
+        workspace_tree_gtk::connect_signals(&app, app_ptr);
         app.gtk.connect(
             notebook,
             "switch-page",
@@ -560,7 +561,6 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             ),
             app_ptr,
         );
-
         if args.files.is_empty() {
             if !session_io::restore_session_tabs(&mut app) {
                 app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
@@ -574,12 +574,11 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
                 app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
             }
         }
-
         (app.gtk.gtk_widget_show_all)(window);
         (app.gtk.gtk_widget_set_visible)(app.outline.container, 0);
+        (app.gtk.gtk_widget_set_visible)(app.workspace.container, 0);
         (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
         (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
-
         if app.ipc.is_some() {
             (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);
         }
@@ -589,6 +588,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         }
 
         (app.gtk.gtk_main)();
+        workspace_tree_gtk::close_quick_open_if_open(&mut app);
         session_io::cancel_recovery_timer(&mut app);
         watch_and_compare_gtk::cancel_watch_timer(&mut app);
         drop(app);
