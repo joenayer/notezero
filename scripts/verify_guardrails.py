@@ -792,6 +792,7 @@ def main() -> int:
     check_v084_linux_secret_shield_parity_guard(errors)
     check_v084_linux_settings_persistence_guard(errors)
     check_v084_linux_sync_scroll_parity_guard(errors)
+    check_v084_linux_recent_files_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -801,7 +802,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (100/100): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (101/101): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3758,6 +3759,134 @@ def check_v084_linux_sync_scroll_parity_guard(errors: list[str]) -> None:
     ):
         errors.append(
             "Rule 100: src/linux/palette_gtk.rs must expose and dispatch ToggleSyncScroll to sync_scroll_gtk::toggle_sync_scroll()"
+        )
+
+
+def check_v084_linux_recent_files_parity_guard(errors: list[str]) -> None:
+    """Rule 101: Linux GTK 3 Recent Files MRU tracking, settings.ini persistence & Command Palette parity."""
+    required_files = [
+        "src/linux/recent_files_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/settings_io_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 101: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    rf_src = sources["src/linux/recent_files_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn format_recent_label(",
+            ["sanitize_recent_path(", "Recent:"],
+        ),
+        (
+            "pub(crate) fn filter_palette_actions(",
+            [
+                "score_linux_palette_command(",
+                "LinuxPaletteAction::Command",
+                "LinuxPaletteAction::OpenRecent",
+                "compact_sort_by",
+            ],
+        ),
+        (
+            "fn persist_recent_files(",
+            ["app.benchmark_exit", "settings_io_gtk::save_settings_to_path("],
+        ),
+        (
+            "pub(crate) fn record_recent_file(",
+            ["resolve_recent_path(", "add_recent", "persist_recent_files"],
+        ),
+        (
+            "pub(crate) unsafe fn record_active_tab_recent(",
+            ["record_recent_file"],
+        ),
+        (
+            "fn remove_recent_from_settings(",
+            ["sanitize_recent_path(", "retain("],
+        ),
+        (
+            "pub(crate) fn remove_recent_file(",
+            ["remove_recent_from_settings", "persist_recent_files"],
+        ),
+        (
+            "pub(crate) unsafe fn clear_recent_files(",
+            ["recent_files.clear()", "persist_recent_files"],
+        ),
+        (
+            "pub(crate) unsafe fn open_recent_file(",
+            [
+                "std::fs::metadata(",
+                "ErrorKind::NotFound",
+                "remove_recent_file(",
+                "app.open_path(",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(rf_src, sig)
+        if body is None:
+            errors.append(f"Rule 101: {sig!r} missing in src/linux/recent_files_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 101: {sig!r} in src/linux/recent_files_gtk.rs must reference {must!r}"
+                    )
+
+    if "eq_ignore_ascii_case" in (_extract_rust_fn_body(rf_src, "fn remove_recent_from_settings(") or ""):
+        errors.append(
+            "Rule 101: remove_recent_from_settings() must compare Linux paths case-sensitively (no eq_ignore_ascii_case)"
+        )
+    if "#[test]\n    fn linux_recent_files_mru_and_palette_filter(" not in rf_src:
+        errors.append(
+            "Rule 101: src/linux/recent_files_gtk.rs must include #[test] fn linux_recent_files_mru_and_palette_filter()"
+        )
+
+    set_src = sources["src/linux/settings_io_gtk.rs"]
+    if "pub(crate) fn save_settings_to_path(" not in set_src:
+        errors.append("Rule 101: src/linux/settings_io_gtk.rs must expose save_settings_to_path()")
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod recent_files_gtk;" not in mod_src:
+        errors.append("Rule 101: src/linux/mod.rs must declare `mod recent_files_gtk;`")
+    open_body = _extract_rust_fn_body(mod_src, "pub(crate) unsafe fn open_path(")
+    if open_body is None or "recent_files_gtk::record_recent_file(" not in open_body:
+        errors.append(
+            "Rule 101: open_path() in src/linux/mod.rs must call recent_files_gtk::record_recent_file()"
+        )
+    save_body = _extract_rust_fn_body(mod_src, "unsafe fn save_active(")
+    if save_body is None or "recent_files_gtk::record_active_tab_recent(" not in save_body:
+        errors.append(
+            "Rule 101: save_active() in src/linux/mod.rs must call recent_files_gtk::record_active_tab_recent()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    pal_exec = _extract_rust_fn_body(pal_src, "unsafe fn execute_linux_command(")
+    if (
+        "C::ClearRecentFiles =>" not in pal_src
+        or pal_exec is None
+        or "C::ClearRecentFiles => crate::linux::recent_files_gtk::clear_recent_files(app)" not in pal_exec
+    ):
+        errors.append(
+            "Rule 101: src/linux/palette_gtk.rs must register ClearRecentFiles in LINUX_PALETTE_COMMANDS and dispatch it to recent_files_gtk::clear_recent_files(app)"
+        )
+    pal_pop = _extract_rust_fn_body(pal_src, "unsafe fn populate_palette(")
+    if pal_pop is None or "recent_files_gtk::filter_palette_actions(" not in pal_pop:
+        errors.append(
+            "Rule 101: populate_palette() in src/linux/palette_gtk.rs must use recent_files_gtk::filter_palette_actions()"
+        )
+    pal_run = _extract_rust_fn_body(pal_src, "unsafe fn run_action_and_close(")
+    if (
+        pal_run is None
+        or "LinuxPaletteAction::OpenRecent(" not in pal_run
+        or "recent_files_gtk::open_recent_file(" not in pal_run
+    ):
+        errors.append(
+            "Rule 101: run_action_and_close() in src/linux/palette_gtk.rs must match LinuxPaletteAction::OpenRecent and call recent_files_gtk::open_recent_file()"
         )
 
 
