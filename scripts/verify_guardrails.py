@@ -782,6 +782,7 @@ def main() -> int:
     check_v084_issue_155_session_restore_dirty_tab_label_guard(errors)
     check_v084_linux_focus_typewriter_goto_guard(errors)
     check_v084_issue_159_unsaved_dialog_escape_guard(errors)
+    check_v084_linux_text_ops_and_md_format_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -791,7 +792,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (90/90): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (91/91): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2617,6 +2618,38 @@ def check_v084_issue_159_unsaved_dialog_escape_guard(errors: list[str]) -> None:
         if "decide_unsaved_close(resp)" not in body:
             errors.append(
                 f"Rule 90 (Issue #159): {fn_name} in src/linux/actions.rs must route through decide_unsaved_close(resp)"
+            )
+
+
+def check_v084_linux_text_ops_and_md_format_guard(errors: list[str]) -> None:
+    """Rule 91: Lock Linux GTK 3 Notepad++ line/text ops & Typora Markdown formatting shortcuts."""
+    required_tokens = [
+        ("src/linux/text_ops_gtk.rs", "pub(crate) enum LinuxTextOp"),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) fn char_offset_to_byte("),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) fn byte_offset_to_char("),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) fn apply_linux_text_op("),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) fn resolve_text_op_shortcut("),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) unsafe fn handle_key_press("),
+        ("src/linux/text_ops_gtk.rs", "pub(crate) unsafe fn run_text_op_active("),
+        (
+            "src/linux/text_ops_gtk.rs",
+            "fn linux_text_ops_move_duplicate_wrap_case_and_utf8_roundtrip(",
+        ),
+        (
+            "src/linux/text_ops_gtk.rs",
+            "fn linux_text_ops_shortcuts_map_without_conflicts(",
+        ),
+        ("src/linux/mod.rs", "mod text_ops_gtk;"),
+        (
+            "src/linux/actions.rs",
+            "crate::linux::text_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt)",
+        ),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(
+                f"Rule 91 (Linux TextOps/MD Format): {rel} must contain {token!r}"
             )
 
 if __name__ == "__main__":

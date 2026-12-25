@@ -218,6 +218,9 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     if crate::linux::multicursor_gtk::handle_key_press(app, keyval, ctrl, shift, alt) {
         return 1;
     }
+    if crate::linux::text_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt) {
+        return 1;
+    }
     if ctrl && shift && !alt && (keyval == b'[' as c_uint || keyval == b'{' as c_uint) {
         crate::linux::fold_gutter_gtk::toggle_fold_at_cursor(app);
         return 1;
