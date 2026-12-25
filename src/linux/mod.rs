@@ -18,6 +18,7 @@ mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
 mod replace_in_files_gtk;
+mod secret_shield_gtk;
 mod session_io;
 mod single_instance;
 mod source_highlight;
@@ -106,6 +107,7 @@ struct LinuxApp {
     pub(crate) pending_notice_clear: std::cell::RefCell<Option<(u32, String)>>,
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
+    pub(crate) mask_secrets: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
     pub(crate) focus: focus_and_goto_gtk::FocusModeState,
     pub(crate) closed_tabs: tab_ops_gtk::ClosedTabHistory,
@@ -427,11 +429,9 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             eprintln!("NoteZero: failed to initialize GTK display");
             return 1;
         }
-
         let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
         (gtk.gtk_window_set_default_size)(window, 1120, 740);
         (gtk.gtk_window_set_title)(window, cstr("Untitled — NoteZero").as_ptr());
-
         let header = (gtk.gtk_header_bar_new)();
         (gtk.gtk_header_bar_set_show_close_button)(header, 1);
         (gtk.gtk_header_bar_set_title)(header, cstr("NoteZero").as_ptr());
@@ -522,6 +522,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             pending_notice_clear: std::cell::RefCell::new(None),
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
             spellcheck_enabled: true,
+            mask_secrets: true,
             workspace,
             focus: focus_and_goto_gtk::FocusModeState::default(),
             closed_tabs: tab_ops_gtk::ClosedTabHistory::default(),
@@ -539,8 +540,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         ] {
             app.gtk.connect(window, sig, cb3(f), app_ptr);
         }
-        let btns: [(GtkWidget, Cb2); 8] = [
-            (btn_new, actions::on_new_tab),
+        for (w, f) in [
+            (btn_new, actions::on_new_tab as Cb2),
             (btn_close, actions::on_close_tab),
             (btn_open, actions::on_open),
             (btn_save, actions::on_save),
@@ -548,8 +549,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             (btn_export, export_ui::on_export_pdf),
             (mode_btn, actions::on_toggle_mode),
             (theme_btn, actions::on_toggle_theme),
-        ];
-        for (w, f) in btns {
+        ] {
             app.gtk.connect(w, "clicked", cb(f), app_ptr);
         }
         find_bar::connect_signals(&app, app_ptr);
@@ -586,7 +586,6 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         if args.benchmark_exit {
             (app.gtk.g_timeout_add)(40, on_benchmark_quit, app_ptr);
         }
-
         (app.gtk.gtk_main)();
         workspace_tree_gtk::close_quick_open_if_open(&mut app);
         session_io::cancel_recovery_timer(&mut app);

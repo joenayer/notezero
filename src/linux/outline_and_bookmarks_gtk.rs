@@ -269,6 +269,7 @@ pub(crate) unsafe fn refresh_outline(app: &mut LinuxApp, tab_idx: usize) {
             &full,
             total_bytes,
             path_owned.as_deref(),
+            app.mask_secrets,
         );
         extract_outline(&doc)
     };
