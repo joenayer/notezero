@@ -779,6 +779,7 @@ def main() -> int:
     check_v084_issue_149_xdg_open_guard(errors)
     check_v084_issue_150_151_large_file_memory_guard(errors)
     check_v084_issue_153_startup_editor_focus_guard(errors)
+    check_v084_issue_155_session_restore_dirty_tab_label_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -788,7 +789,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (87/87): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (88/88): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2526,6 +2527,23 @@ def check_v084_issue_153_startup_editor_focus_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 87 (Issue #153): {rel} must contain {token!r}")
+
+
+def check_v084_issue_155_session_restore_dirty_tab_label_guard(errors: list[str]) -> None:
+    """Rule 88 (Issue #155): Lock Linux GTK 3 '*' dirty tab label on all restored unsaved tabs."""
+    required_tokens = [
+        ("src/linux/session_io.rs", "pub(crate) fn format_tab_label("),
+        ("src/linux/session_io.rs", "gtk_notebook_set_tab_label_text"),
+        (
+            "src/linux/session_io.rs",
+            "fn issue_155_format_tab_label_prefixes_dirty_tabs_and_preserves_clean(",
+        ),
+        ("src/linux/reader_interactive.rs", "crate::linux::session_io::format_tab_label("),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 88 (Issue #155): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
