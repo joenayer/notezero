@@ -103,6 +103,7 @@ struct LinuxApp {
     pub(crate) split_compare: notezero::core::split_compare::SplitCompareSession,
     pub(crate) watch_timer_id: u32,
     pub(crate) pending_focus_source_id: u32,
+    pub(crate) pending_notice_clear: std::cell::RefCell<Option<(u32, String)>>,
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
@@ -372,6 +373,7 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
     let idx = page_num as usize;
+    status_inspector_gtk::clear_transient_status_notice(app, idx);
     watch_and_compare_gtk::check_tab_external_change(app, idx);
     app.refresh_reader_and_status(idx);
     tab_ops_gtk::schedule_focus_active_tab(app);
@@ -517,6 +519,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             split_compare: notezero::core::split_compare::SplitCompareSession::default(),
             watch_timer_id: 0,
             pending_focus_source_id: 0,
+            pending_notice_clear: std::cell::RefCell::new(None),
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
             spellcheck_enabled: true,
             workspace,
@@ -589,6 +592,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         session_io::cancel_recovery_timer(&mut app);
         watch_and_compare_gtk::cancel_watch_timer(&mut app);
         tab_ops_gtk::cancel_pending_tab_focus(&mut app);
+        status_inspector_gtk::cancel_pending_notice_clear(&mut app);
         drop(app);
     }
     0
