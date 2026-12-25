@@ -41,8 +41,13 @@ pub(crate) fn format_outline_row(entry: &OutlineEntry) -> String {
     } else {
         entry.title.clone()
     };
-    let line_1based = entry.source_line.saturating_add(1);
+    let line_1based = entry.source_line.max(1);
     format!("{indent}{title}  (L{line_1based})")
+}
+
+/// Converts a 1-based `OutlineEntry::source_line` to a 0-based editor line index.
+pub(crate) fn outline_entry_target_line_0based(source_line_1based: usize) -> usize {
+    source_line_1based.saturating_sub(1)
 }
 
 /// Returns the 0-based logical line index containing `char_offset` in `text`.
@@ -398,14 +403,10 @@ unsafe extern "C" fn on_outline_row_activated(_lb: GPointer, row: GPointer, data
     let idx = (app.gtk.gtk_list_box_row_get_index)(row);
     if idx >= 0 {
         if let Some(entry) = app.outline.entries.get(idx as usize).cloned() {
-            jump_active_tab_to_line(app, entry.source_line);
+            jump_active_tab_to_line(app, outline_entry_target_line_0based(entry.source_line));
             set_status_notice(
                 app,
-                &format!(
-                    "Jumped to {} (L{})",
-                    entry.title,
-                    entry.source_line.saturating_add(1)
-                ),
+                &format!("Jumped to {} (L{})", entry.title, entry.source_line.max(1)),
             );
         }
     }
@@ -417,50 +418,56 @@ mod tests {
 
     #[test]
     fn format_outline_row_indents_clamps_and_truncates_utf8() {
-        let h0 = OutlineEntry {
-            level: 0,
-            title: "Root".to_owned(),
-            source_line: 0,
+        let mk = |level, title: &str, source_line| OutlineEntry {
+            level,
+            title: title.to_owned(),
+            source_line,
         };
-        assert_eq!(format_outline_row(&h0), "Root  (L1)");
-
-        let h1 = OutlineEntry {
-            level: 1,
-            title: "Intro".to_owned(),
-            source_line: 0,
-        };
-        assert_eq!(format_outline_row(&h1), "Intro  (L1)");
-
-        let exact64 = OutlineEntry {
-            level: 1,
-            title: "a".repeat(64),
-            source_line: 1,
-        };
-        assert!(!format_outline_row(&exact64).contains('…'));
-
-        let over65 = OutlineEntry {
-            level: 1,
-            title: "a".repeat(65),
-            source_line: 1,
-        };
-        assert!(format_outline_row(&over65).contains('…'));
-
-        let h3 = OutlineEntry {
-            level: 3,
-            title: "fn parse_doc".to_owned(),
-            source_line: 41,
-        };
-        assert_eq!(format_outline_row(&h3), "    fn parse_doc  (L42)");
-
-        let long_utf8 = OutlineEntry {
-            level: 9,
-            title: "α".repeat(90),
-            source_line: 9,
-        };
-        let formatted = format_outline_row(&long_utf8);
-        assert!(formatted.starts_with("          "));
-        assert!(formatted.ends_with("…  (L10)"));
+        assert_eq!(format_outline_row(&mk(0, "Root", 0)), "Root  (L1)");
+        assert_eq!(outline_entry_target_line_0based(0), 0);
+        assert_eq!(format_outline_row(&mk(1, "Intro", 1)), "Intro  (L1)");
+        assert_eq!(outline_entry_target_line_0based(1), 0);
+        assert!(!format_outline_row(&mk(1, &"a".repeat(64), 2)).contains('…'));
+        assert!(format_outline_row(&mk(1, &"a".repeat(65), 2)).contains('…'));
+        assert_eq!(
+            format_outline_row(&mk(3, "fn parse_doc", 42)),
+            "    fn parse_doc  (L42)"
+        );
+        assert_eq!(outline_entry_target_line_0based(42), 41);
+        let formatted = format_outline_row(&mk(9, &"α".repeat(90), 10));
+        assert!(formatted.starts_with("          ") && formatted.ends_with("…  (L10)"));
         assert!(formatted.chars().count() < 110);
+    }
+
+    #[test]
+    fn issue_138_extract_outline_1based_lines_format_and_jump_accurately() {
+        let mut lines = vec!["# Intro Section".to_owned()];
+        lines.extend((2..=6).map(|i| format!("Body line {i}.")));
+        lines.push("## Café 🚀 Unicode Heading".to_owned());
+        lines.extend((8..=24).map(|i| format!("Body line {i}.")));
+        lines.push("## Final Section Target".to_owned());
+        lines.push("Line 26 final body.".to_owned());
+        let md = lines.join("\n");
+
+        let doc = notezero::core::reader::parse_document(&md, Some("demo.md"));
+        let entries = extract_outline(&doc);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(format_outline_row(&entries[0]), "Intro Section  (L1)");
+        assert_eq!(
+            format_outline_row(&entries[1]),
+            "  Café 🚀 Unicode Heading  (L7)"
+        );
+        assert_eq!(
+            format_outline_row(&entries[2]),
+            "  Final Section Target  (L25)"
+        );
+        let jump_line = outline_entry_target_line_0based(entries[2].source_line);
+        assert_eq!(jump_line, 24);
+        let off = char_offset_for_line(&md, jump_line);
+        assert_eq!(
+            md.chars().skip(off).take(23).collect::<String>(),
+            "## Final Section Target"
+        );
     }
 
     #[test]
