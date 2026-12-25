@@ -485,3 +485,41 @@ pub(crate) unsafe fn choose_file(app: &LinuxApp, action: c_int, title: &str) -> 
     (app.gtk.gtk_widget_destroy)(dlg);
     chosen
 }
+
+/// Returns `true` when startup keyboard focus should land on the source editor (`src_view`)
+/// rather than the read-only Reader View (`rdr_view`).
+pub(crate) fn startup_focus_uses_source(mode: ReaderMode) -> bool {
+    !matches!(mode, ReaderMode::Reader)
+}
+
+/// Hides initially-closed sidebars and the Find Bar after `gtk_widget_show_all`, reapplies
+/// active `ReaderMode` pane visibility, and focuses the active tab's editor (#153).
+pub(crate) unsafe fn finalize_startup_window(app: &mut LinuxApp) {
+    (app.gtk.gtk_widget_set_visible)(app.outline.container, 0);
+    (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
+    (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
+    app.apply_mode_to_all_tabs();
+    if let Some(idx) = app
+        .active_index()
+        .or_else(|| (!app.tabs.is_empty()).then_some(0))
+    {
+        let target = if startup_focus_uses_source(app.mode) {
+            app.tabs[idx].src_view
+        } else {
+            app.tabs[idx].rdr_view
+        };
+        (app.gtk.gtk_widget_grab_focus)(target);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_153_startup_focus_prefers_source_unless_reader_only() {
+        assert!(startup_focus_uses_source(ReaderMode::Split));
+        assert!(startup_focus_uses_source(ReaderMode::Source));
+        assert!(!startup_focus_uses_source(ReaderMode::Reader));
+    }
+}

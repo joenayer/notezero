@@ -577,10 +577,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             }
         }
         (app.gtk.gtk_widget_show_all)(window);
-        (app.gtk.gtk_widget_set_visible)(app.outline.container, 0);
         (app.gtk.gtk_widget_set_visible)(app.workspace.container, 0);
-        (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
-        (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 0);
+        actions::finalize_startup_window(&mut app);
         if app.ipc.is_some() {
             (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);
         }
