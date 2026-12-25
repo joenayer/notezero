@@ -307,12 +307,12 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::ToggleWordWrap => actions::toggle_word_wrap(app),
         C::CycleTheme => actions::cycle_theme(app),
         C::CycleViewMode => {
-            app.mode = match app.mode {
+            let next = match app.mode {
                 ReaderMode::Split => ReaderMode::Reader,
                 ReaderMode::Reader => ReaderMode::Source,
                 ReaderMode::Source => ReaderMode::Split,
             };
-            app.apply_mode_to_all_tabs();
+            crate::linux::settings_io_gtk::apply_user_mode(app, next);
         }
         C::FindInFiles => find_in_files_dialog::open_dialog(app),
         C::ExportHtml => export_ui::export_active_tab(app, export_ui::ExportKind::Html),

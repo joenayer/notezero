@@ -77,6 +77,7 @@ pub(crate) unsafe fn toggle_secret_shield(app: &mut LinuxApp) {
     }
     let msg = format_secret_shield_notice(app.mask_secrets);
     crate::linux::reader_interactive::set_status_notice(app, msg);
+    crate::linux::settings_io_gtk::persist_settings(app);
 }
 
 #[cfg(test)]

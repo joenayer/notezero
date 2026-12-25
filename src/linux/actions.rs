@@ -44,7 +44,9 @@ pub(crate) unsafe fn cycle_theme(app: &mut LinuxApp) {
         ThemeMode::Light | ThemeMode::System => ThemeMode::Paper,
         ThemeMode::Paper => ThemeMode::Dark,
     };
+    app.theme_overridden = false;
     app.apply_theme();
+    crate::linux::settings_io_gtk::persist_settings(app);
 }
 /// Switches to the next (`delta = 1`) or previous (`delta = -1`) tab with wrap-around.
 pub(crate) unsafe fn cycle_tab(app: &mut LinuxApp, delta: isize) {
@@ -73,6 +75,7 @@ pub(crate) unsafe fn toggle_word_wrap(app: &mut LinuxApp) {
         "Word Wrap: OFF"
     });
     (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
+    crate::linux::settings_io_gtk::persist_settings(app);
 }
 /// Shows a non-variadic Save / Discard / Cancel dialog for unsaved changes.
 pub(crate) unsafe fn prompt_unsaved_changes(app: &LinuxApp, message: &str) -> c_int {
@@ -279,12 +282,12 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         return 1;
     }
     if keyval == GDK_KEY_F11 {
-        app.mode = match app.mode {
+        let next = match app.mode {
             ReaderMode::Split => ReaderMode::Reader,
             ReaderMode::Reader => ReaderMode::Source,
             ReaderMode::Source => ReaderMode::Split,
         };
-        app.apply_mode_to_all_tabs();
+        crate::linux::settings_io_gtk::apply_user_mode(app, next);
         return 1;
     }
     if alt && !ctrl {
@@ -323,18 +326,15 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     let ch = char::from_u32(keyval).map(|c| c.to_ascii_lowercase());
     match ch {
         Some('=') | Some('+') => {
-            app.zoom_pct = step_zoom(app.zoom_pct, 10);
-            app.apply_theme();
+            crate::linux::settings_io_gtk::apply_user_zoom(app, step_zoom(app.zoom_pct, 10));
             1
         }
         Some('-') | Some('_') => {
-            app.zoom_pct = step_zoom(app.zoom_pct, -10);
-            app.apply_theme();
+            crate::linux::settings_io_gtk::apply_user_zoom(app, step_zoom(app.zoom_pct, -10));
             1
         }
         Some('0') => {
-            app.zoom_pct = 100;
-            app.apply_theme();
+            crate::linux::settings_io_gtk::apply_user_zoom(app, 100);
             1
         }
         Some('z') if !shift => {
@@ -448,18 +448,15 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             1
         }
         Some('1') => {
-            app.mode = ReaderMode::Reader;
-            app.apply_mode_to_all_tabs();
+            crate::linux::settings_io_gtk::apply_user_mode(app, ReaderMode::Reader);
             1
         }
         Some('2') => {
-            app.mode = ReaderMode::Split;
-            app.apply_mode_to_all_tabs();
+            crate::linux::settings_io_gtk::apply_user_mode(app, ReaderMode::Split);
             1
         }
         Some('3') => {
-            app.mode = ReaderMode::Source;
-            app.apply_mode_to_all_tabs();
+            crate::linux::settings_io_gtk::apply_user_mode(app, ReaderMode::Source);
             1
         }
         _ => 0,
@@ -487,12 +484,12 @@ pub(crate) unsafe extern "C" fn on_save(_w: GPointer, data: GPointer) {
 
 pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
-    app.mode = match app.mode {
+    let next = match app.mode {
         ReaderMode::Split => ReaderMode::Source,
         ReaderMode::Source => ReaderMode::Reader,
         ReaderMode::Reader => ReaderMode::Split,
     };
-    app.apply_mode_to_all_tabs();
+    crate::linux::settings_io_gtk::apply_user_mode(app, next);
 }
 
 pub(crate) unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {

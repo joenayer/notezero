@@ -140,6 +140,11 @@ pub(crate) fn set_portable_mode(enabled: bool) {
     PORTABLE_MODE.store(enabled, Ordering::Relaxed);
 }
 
+/// Returns `true` when portable mode (`--portable`) was enabled for this Linux process.
+pub(crate) fn is_portable_mode() -> bool {
+    PORTABLE_MODE.load(Ordering::Relaxed)
+}
+
 /// Pure-Rust session path resolver (unit-testable without mutating process env):
 /// returns `<exe_dir>/session.nzs1` when `--portable` or a `portable.txt`/`notezero.portable`
 /// marker is present beside the executable; otherwise `$XDG_CONFIG_HOME/notezero/session.nzs1`.

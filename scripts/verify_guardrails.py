@@ -790,6 +790,7 @@ def main() -> int:
     check_v084_issue_167_linux_transient_status_notice_guard(errors)
     check_v084_issue_169_linux_mode_switch_focus_guard(errors)
     check_v084_linux_secret_shield_parity_guard(errors)
+    check_v084_linux_settings_persistence_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -799,7 +800,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (98/98): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (99/99): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3266,10 +3267,13 @@ def check_v084_linux_secret_shield_parity_guard(errors: list[str]) -> None:
         app_struct is None
         or "mask_secrets: bool" not in app_struct
         or run_body is None
-        or "mask_secrets: true" not in run_body
+        or (
+            "mask_secrets: true" not in run_body
+            and "mask_secrets: prefs.mask_secrets" not in run_body
+        )
     ):
         errors.append(
-            "Rule 98: LinuxApp in src/linux/mod.rs must declare mask_secrets: bool and initialize mask_secrets: true in run()"
+            "Rule 98: LinuxApp in src/linux/mod.rs must declare mask_secrets: bool and initialize mask_secrets in run()"
         )
 
     lf_src = sources["src/linux/large_file_gtk.rs"]
@@ -3402,6 +3406,228 @@ def check_v084_linux_secret_shield_parity_guard(errors: list[str]) -> None:
         errors.append(
             "Rule 98: execute_linux_command() in src/linux/palette_gtk.rs must dispatch C::ToggleSecretShield and C::CopyRedacted to secret_shield_gtk"
         )
+
+
+def check_v084_linux_settings_persistence_guard(errors: list[str]) -> None:
+    """Rule 99: Linux GTK 3 settings.ini persistence (XDG/portable load, idempotent atomic save)."""
+    required_files = [
+        "src/linux/settings_io_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/session_io.rs",
+        "src/linux/actions.rs",
+        "src/linux/large_file_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/secret_shield_gtk.rs",
+        "src/linux/spellcheck_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 99: missing {rel}")
+            return
+        sources[rel] = _strip_rust_comments(p.read_text(encoding="utf-8"))
+
+    sess_body = _extract_rust_fn_body(
+        sources["src/linux/session_io.rs"], "pub(crate) fn is_portable_mode("
+    )
+    if sess_body is None or "PORTABLE_MODE" not in sess_body:
+        errors.append(
+            "Rule 99: src/linux/session_io.rs must expose is_portable_mode() reading PORTABLE_MODE"
+        )
+
+    set_src = sources["src/linux/settings_io_gtk.rs"]
+    for sig, must_list in [
+        (
+            "pub(crate) fn resolve_settings_file_path(",
+            ["notezero.portable", "portable.txt", "settings.ini"],
+        ),
+        (
+            "pub(crate) fn load_startup_settings(",
+            ["benchmark_exit", "linux_default_settings()"],
+        ),
+        (
+            "pub(crate) fn load_settings_from_path(",
+            ["Settings::parse_ini(", "linux_default_settings()"],
+        ),
+        (
+            "pub(crate) fn resolve_launch_prefs(",
+            ["ThemeMode::System", "theme_overridden"],
+        ),
+        (
+            "pub(crate) fn save_settings_to_path(",
+            ["settings.to_ini()", "atomic_write_file("],
+        ),
+        (
+            "pub(crate) fn build_updated_settings(",
+            [
+                "!snap.theme_overridden",
+                "reader_mode",
+                "zoom_percent",
+                "word_wrap",
+                "spellcheck_enabled",
+                "mask_secrets",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn apply_user_mode(",
+            ["app.mode = mode", "app.user_mode = mode", "app.apply_mode_to_all_tabs()", "persist_settings(app)"],
+        ),
+        (
+            "pub(crate) unsafe fn apply_user_zoom(",
+            ["app.zoom_pct = zoom_pct", "app.apply_theme()", "persist_settings(app)"],
+        ),
+    ]:
+        body = _extract_rust_fn_body(set_src, sig)
+        if body is None:
+            errors.append(f"Rule 99: {sig!r} missing in src/linux/settings_io_gtk.rs")
+        else:
+            for must in must_list:
+                if must not in body:
+                    errors.append(
+                        f"Rule 99: {sig!r} in src/linux/settings_io_gtk.rs must reference {must!r}"
+                    )
+
+    ps_body = _extract_rust_fn_body(set_src, "pub(crate) fn persist_settings(")
+    ps_tokens = [
+        "app.benchmark_exit",
+        "app.user_mode",
+        "build_updated_settings(",
+        "next == app.settings",
+        "save_settings_to_path(",
+        "app.settings = next",
+    ]
+    if ps_body is None or any(tok not in ps_body for tok in ps_tokens):
+        errors.append(
+            "Rule 99: persist_settings() in src/linux/settings_io_gtk.rs must guard benchmark_exit, use app.user_mode, check idempotence, save atomically, and update app.settings"
+        )
+    elif not (
+        ps_body.index("app.benchmark_exit")
+        < ps_body.index("build_updated_settings(")
+        < ps_body.index("next == app.settings")
+        < ps_body.index("save_settings_to_path(")
+        < ps_body.index("app.settings = next")
+    ):
+        errors.append(
+            "Rule 99: persist_settings() must execute benchmark_exit -> build_updated_settings -> next == app.settings -> save_settings_to_path -> app.settings = next in order"
+        )
+
+    test_body = _extract_rust_fn_body(
+        set_src, "fn linux_settings_persistence_roundtrip_and_guards("
+    )
+    if test_body is None or any(
+        tok not in test_body
+        for tok in [
+            "resolve_settings_file_path(",
+            "portable.txt",
+            "load_settings_from_path(",
+            "resolve_launch_prefs(",
+            "ThemeMode::System",
+            "build_updated_settings(",
+            "save_settings_to_path(",
+            "load_startup_settings(true)",
+        ]
+    ):
+        errors.append(
+            "Rule 99: unit test linux_settings_persistence_roundtrip_and_guards must cover path resolution, portable.txt, System theme preservation, roundtrip save/load, and benchmark guard"
+        )
+
+    mod_src = sources["src/linux/mod.rs"]
+    app_struct = _extract_rust_fn_body(mod_src, "struct LinuxApp")
+    run_body = _extract_rust_fn_body(mod_src, "pub fn run(")
+    if (
+        app_struct is None
+        or "settings: notezero::core::settings::Settings" not in app_struct
+        or "theme_overridden: bool" not in app_struct
+        or "user_mode: ReaderMode" not in app_struct
+    ):
+        errors.append(
+            "Rule 99: LinuxApp in src/linux/mod.rs must store settings, theme_overridden, and user_mode"
+        )
+    run_tokens = [
+        "session_io::set_portable_mode(",
+        "settings_io_gtk::load_startup_settings(",
+        "settings_io_gtk::resolve_launch_prefs(",
+        "settings_io_gtk::persist_settings(",
+    ]
+    if run_body is None or any(tok not in run_body for tok in run_tokens):
+        errors.append(
+            "Rule 99: run() in src/linux/mod.rs must set portable mode, load startup settings, resolve launch prefs, and persist settings on exit"
+        )
+    elif not (
+        run_body.index("session_io::set_portable_mode(")
+        < run_body.index("settings_io_gtk::load_startup_settings(")
+        < run_body.index("settings_io_gtk::resolve_launch_prefs(")
+        < run_body.index("settings_io_gtk::persist_settings(")
+    ):
+        errors.append(
+            "Rule 99: run() must execute set_portable_mode -> load_startup_settings -> resolve_launch_prefs -> persist_settings in order"
+        )
+
+    act_src = sources["src/linux/actions.rs"]
+    ct_body = _extract_rust_fn_body(act_src, "pub(crate) unsafe fn cycle_theme(")
+    ww_body = _extract_rust_fn_body(act_src, "pub(crate) unsafe fn toggle_word_wrap(")
+    kp_body = _extract_rust_fn_body(act_src, "pub(crate) unsafe extern \"C\" fn on_key_press(")
+    tm_body = _extract_rust_fn_body(act_src, "pub(crate) unsafe extern \"C\" fn on_toggle_mode(")
+    if (
+        ct_body is None
+        or "app.theme_overridden = false" not in ct_body
+        or "app.apply_theme()" not in ct_body
+        or "settings_io_gtk::persist_settings(" not in ct_body
+        or not (
+            ct_body.index("app.theme_overridden = false")
+            < ct_body.index("app.apply_theme()")
+            < ct_body.index("settings_io_gtk::persist_settings(")
+        )
+    ):
+        errors.append(
+            "Rule 99: cycle_theme() in src/linux/actions.rs must clear app.theme_overridden BEFORE app.apply_theme() and persist_settings()"
+        )
+    if ww_body is None or "settings_io_gtk::persist_settings(" not in ww_body:
+        errors.append(
+            "Rule 99: toggle_word_wrap() in src/linux/actions.rs must call settings_io_gtk::persist_settings()"
+        )
+    if (
+        kp_body is None
+        or "settings_io_gtk::apply_user_mode(" not in kp_body
+        or "settings_io_gtk::apply_user_zoom(" not in kp_body
+    ):
+        errors.append(
+            "Rule 99: on_key_press() in src/linux/actions.rs must route user mode and zoom shortcuts through apply_user_mode/apply_user_zoom"
+        )
+    if tm_body is None or "settings_io_gtk::apply_user_mode(" not in tm_body:
+        errors.append(
+            "Rule 99: on_toggle_mode() in src/linux/actions.rs must call settings_io_gtk::apply_user_mode()"
+        )
+
+    pal_body = _extract_rust_fn_body(
+        sources["src/linux/palette_gtk.rs"], "unsafe fn execute_linux_command("
+    )
+    if pal_body is None or "settings_io_gtk::apply_user_mode(" not in pal_body:
+        errors.append(
+            "Rule 99: execute_linux_command() in src/linux/palette_gtk.rs must route CycleViewMode through settings_io_gtk::apply_user_mode()"
+        )
+
+    lf_src = sources["src/linux/large_file_gtk.rs"]
+    for sig in [
+        "pub(crate) unsafe fn apply_theme_all_tabs(",
+        "pub(crate) unsafe fn apply_mode_all_tabs(",
+    ]:
+        body = _extract_rust_fn_body(lf_src, sig)
+        if body is None or "persist_settings(" in body:
+            errors.append(
+                f"Rule 99: low-level {sig!r} in src/linux/large_file_gtk.rs must NOT call persist_settings() directly (prevents programmatic clobber)"
+            )
+
+    for rel, sig in [
+        ("src/linux/secret_shield_gtk.rs", "pub(crate) unsafe fn toggle_secret_shield("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) unsafe fn toggle_spellcheck_active("),
+    ]:
+        body = _extract_rust_fn_body(sources[rel], sig)
+        if body is None or "settings_io_gtk::persist_settings(" not in body:
+            errors.append(
+                f"Rule 99: {sig!r} in {rel} must call settings_io_gtk::persist_settings()"
+            )
 
 
 if __name__ == "__main__":
