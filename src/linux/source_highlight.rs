@@ -370,6 +370,7 @@ unsafe extern "C" fn on_src_mark_set(
             app.theme,
         );
     }
+    crate::linux::focus_and_goto_gtk::on_cursor_moved(app, buf);
 }
 
 enum GtkEnterOp {

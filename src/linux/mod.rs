@@ -3,6 +3,7 @@ mod actions;
 mod export_ui;
 mod find_bar;
 mod find_in_files_dialog;
+mod focus_and_goto_gtk;
 mod fold_gutter_gtk;
 mod gtk_ffi;
 mod large_file_gtk;
@@ -28,12 +29,14 @@ use gtk_ffi::{
     GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
     GTK_WRAP_WORD,
 };
-use notezero::core::cli::GuiLaunchArgs;
-use notezero::core::encoding::{compute_stats, Encoding, LineEnding, TextStats};
-use notezero::core::reader::{detect_format, DocFormat};
-use notezero::core::reader_cache::IncrementalReaderCache;
-use notezero::core::settings::{ReaderMode, ThemeMode};
-use notezero::core::undo::UndoStack;
+use notezero::core::{
+    cli::GuiLaunchArgs,
+    encoding::{compute_stats, Encoding, LineEnding, TextStats},
+    reader::{detect_format, DocFormat},
+    reader_cache::IncrementalReaderCache,
+    settings::{ReaderMode, ThemeMode},
+    undo::UndoStack,
+};
 use single_instance::{try_forward_to_existing, IpcServer};
 use std::ffi::c_int;
 use std::path::Path;
@@ -99,29 +102,27 @@ struct LinuxApp {
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
+    pub(crate) focus: focus_and_goto_gtk::FocusModeState,
 }
-
 impl LinuxApp {
     unsafe fn apply_theme(&mut self) {
         large_file_gtk::apply_theme_all_tabs(self);
+        focus_and_goto_gtk::refresh_all_tabs_focus(self);
     }
-
     unsafe fn active_index(&self) -> Option<usize> {
         let idx = (self.gtk.gtk_notebook_get_current_page)(self.notebook);
         (idx >= 0 && (idx as usize) < self.tabs.len()).then_some(idx as usize)
     }
-
     unsafe fn refresh_reader_and_status(&mut self, idx: usize) {
         reader_interactive::refresh_reader_and_status(self, idx);
         watch_and_compare_gtk::render_compare_or_clone_if_active(self, idx);
         outline_and_bookmarks_gtk::refresh_outline(self, idx);
+        focus_and_goto_gtk::sync_focus_and_typewriter(self, idx);
         session_io::mark_session_dirty(self);
     }
-
     unsafe fn apply_mode_to_all_tabs(&mut self) {
         large_file_gtk::apply_mode_all_tabs(self);
     }
-
     unsafe fn add_tab(&mut self, path: Option<String>, text: &str, enc: Encoding, eol: LineEnding) {
         self.add_tab_with_stats(path, text, enc, eol, None);
     }
@@ -525,6 +526,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
             spellcheck_enabled: true,
             workspace,
+            focus: focus_and_goto_gtk::FocusModeState::default(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
         app.apply_theme();
