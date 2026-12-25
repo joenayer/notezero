@@ -364,8 +364,8 @@ pub(crate) unsafe fn apply_theme_all_tabs(app: &mut LinuxApp) {
     }
 }
 
-/// Applies `app.mode` visibility across all tabs, clearing hidden Reader buffers in Source mode
-/// and lazily rendering the active tab's Reader preview when switching into Split/Reader.
+/// Applies `app.mode` visibility across all tabs, clearing hidden Reader buffers in Source mode,
+/// lazily rendering Reader preview, and restoring active-pane focus (unless an overlay is open).
 pub(crate) unsafe fn apply_mode_all_tabs(app: &mut LinuxApp) {
     let mode_lbl = match app.mode {
         ReaderMode::Reader => "View: Reader",
@@ -395,6 +395,7 @@ pub(crate) unsafe fn apply_mode_all_tabs(app: &mut LinuxApp) {
             app.refresh_reader_and_status(idx);
         }
     }
+    crate::linux::focus_and_goto_gtk::restore_active_pane_focus_for_mode(app);
 }
 
 /// Refreshes or clears the Reader View pane for `idx` respecting `app.mode` and the 256 KiB cap.
