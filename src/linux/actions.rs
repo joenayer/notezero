@@ -232,6 +232,16 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app);
         return 1;
     }
+    const GDK_KEY_F8: c_uint = 0xffc5;
+    const GDK_KEY_F9: c_uint = 0xffc6;
+    if keyval == GDK_KEY_F8 && !ctrl && !alt && !shift {
+        crate::linux::focus_and_goto_gtk::toggle_focus_mode(app);
+        return 1;
+    }
+    if keyval == GDK_KEY_F9 && !ctrl && !alt && !shift {
+        crate::linux::focus_and_goto_gtk::toggle_typewriter_mode(app);
+        return 1;
+    }
     if keyval == GDK_KEY_F11 {
         app.mode = match app.mode {
             ReaderMode::Split => ReaderMode::Reader,
@@ -381,6 +391,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
             (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
             (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
+            1
+        }
+        Some('g') if !shift && !alt => {
+            crate::linux::focus_and_goto_gtk::open_goto_line_dialog(app);
             1
         }
         Some('h') => {

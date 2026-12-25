@@ -187,6 +187,7 @@ pub struct GtkLib {
         *const c_char,
     ) -> GtkWidget,
     pub gtk_dialog_run: unsafe extern "C" fn(GtkWidget) -> c_int,
+    pub gtk_dialog_response: unsafe extern "C" fn(GtkWidget, c_int),
     pub gtk_file_chooser_get_filename: unsafe extern "C" fn(GtkWidget) -> *mut c_char,
     pub gtk_file_chooser_set_current_name: unsafe extern "C" fn(GtkWidget, *const c_char),
     pub gtk_file_chooser_set_current_folder:
@@ -469,6 +470,8 @@ impl GtkLib {
                 gtk_file_chooser_dialog_new: load_sym(handle, b"gtk_file_chooser_dialog_new\0")
                     .ok_or("gtk_file_chooser_dialog_new")?,
                 gtk_dialog_run: load_sym(handle, b"gtk_dialog_run\0").ok_or("gtk_dialog_run")?,
+                gtk_dialog_response: load_sym(handle, b"gtk_dialog_response\0")
+                    .ok_or("gtk_dialog_response")?,
                 gtk_file_chooser_get_filename: load_sym(handle, b"gtk_file_chooser_get_filename\0")
                     .ok_or("gtk_file_chooser_get_filename")?,
                 gtk_file_chooser_set_current_name: load_sym(

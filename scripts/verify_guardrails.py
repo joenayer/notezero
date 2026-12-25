@@ -780,6 +780,7 @@ def main() -> int:
     check_v084_issue_150_151_large_file_memory_guard(errors)
     check_v084_issue_153_startup_editor_focus_guard(errors)
     check_v084_issue_155_session_restore_dirty_tab_label_guard(errors)
+    check_v084_linux_focus_typewriter_goto_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -789,7 +790,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (88/88): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (89/89): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2544,6 +2545,41 @@ def check_v084_issue_155_session_restore_dirty_tab_label_guard(errors: list[str]
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 88 (Issue #155): {rel} must contain {token!r}")
+
+
+def check_v084_linux_focus_typewriter_goto_guard(errors: list[str]) -> None:
+    """Rule 89: Lock Linux GTK 3 Go To Line (Ctrl+G), Focus Mode (F8), and Typewriter Mode (F9)."""
+    required_tokens = [
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) struct FocusModeState"),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) fn compute_focus_dim_char_ranges("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) fn resolve_goto_input("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) unsafe fn open_goto_line_dialog("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) unsafe fn toggle_focus_mode("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) unsafe fn toggle_typewriter_mode("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) unsafe fn sync_focus_and_typewriter("),
+        ("src/linux/focus_and_goto_gtk.rs", "pub(crate) unsafe fn on_cursor_moved("),
+        (
+            "src/linux/focus_and_goto_gtk.rs",
+            "fn focus_dim_char_ranges_handles_paragraphs_fences_headings_and_utf8(",
+        ),
+        (
+            "src/linux/focus_and_goto_gtk.rs",
+            "fn goto_input_resolution_validates_bounds_and_formats_prompt(",
+        ),
+        ("src/linux/mod.rs", "mod focus_and_goto_gtk;"),
+        ("src/linux/mod.rs", "focus_and_goto_gtk::sync_focus_and_typewriter(self, idx);"),
+        ("src/linux/actions.rs", "focus_and_goto_gtk::open_goto_line_dialog(app);"),
+        ("src/linux/actions.rs", "focus_and_goto_gtk::toggle_focus_mode(app);"),
+        ("src/linux/actions.rs", "focus_and_goto_gtk::toggle_typewriter_mode(app);"),
+        ("src/linux/source_highlight.rs", "focus_and_goto_gtk::on_cursor_moved(app, buf);"),
+        ("src/linux/palette_gtk.rs", "GoToLine,"),
+        ("src/linux/palette_gtk.rs", "ToggleFocusMode,"),
+        ("src/linux/palette_gtk.rs", "ToggleTypewriterMode,"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 89 (Linux Focus/Typewriter/GoTo): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

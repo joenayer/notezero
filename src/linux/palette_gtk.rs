@@ -59,6 +59,9 @@ pub(crate) enum LinuxCommandId {
     WorkspaceOpenFolder,
     WorkspaceRefresh,
     WorkspaceQuickOpen,
+    GoToLine,
+    ToggleFocusMode,
+    ToggleTypewriterMode,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -207,6 +210,13 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
         "Workspace: Quick Open File…",
         "Ctrl+Alt+O",
     ),
+    cmd(C::GoToLine, "Navigation: Go To Line…", "Ctrl+G"),
+    cmd(C::ToggleFocusMode, "View: Toggle Focus Mode (Typora)", "F8"),
+    cmd(
+        C::ToggleTypewriterMode,
+        "View: Toggle Typewriter Mode (Typora)",
+        "F9",
+    ),
 ];
 
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
@@ -222,17 +232,10 @@ pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPa
         .enumerate()
         .filter_map(|(idx, cmd)| {
             let score_label = fuzzy_score(trimmed, cmd.label);
-            let score_combo = if cmd.shortcut.is_empty() {
-                None
-            } else {
-                fuzzy_score(trimmed, &format!("{} {}", cmd.label, cmd.shortcut))
-            };
-            let mut best = match (score_label, score_combo) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            }?;
+            let score_combo = (!cmd.shortcut.is_empty())
+                .then(|| fuzzy_score(trimmed, &format!("{} {}", cmd.label, cmd.shortcut)))
+                .flatten();
+            let mut best = score_label.into_iter().chain(score_combo).max()?;
             if cmd.label.to_ascii_lowercase().contains(&q_lower) {
                 best = best.saturating_add(500);
             }
@@ -452,9 +455,11 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         }
         C::WorkspaceRefresh => crate::linux::workspace_tree_gtk::refresh_workspace(app),
         C::WorkspaceQuickOpen => crate::linux::workspace_tree_gtk::open_quick_open_dialog(app),
+        C::GoToLine => crate::linux::focus_and_goto_gtk::open_goto_line_dialog(app),
+        C::ToggleFocusMode => crate::linux::focus_and_goto_gtk::toggle_focus_mode(app),
+        C::ToggleTypewriterMode => crate::linux::focus_and_goto_gtk::toggle_typewriter_mode(app),
     }
 }
-
 unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
     if data.is_null() {
         return;
@@ -468,7 +473,6 @@ unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
     };
     populate_palette(state, &query);
 }
-
 unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
     let s = data as *mut PaletteState;
     if s.is_null() {
@@ -485,7 +489,6 @@ unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
         run_command_and_close(s, cmd_id);
     }
 }
-
 unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data: GPointer) {
     let s = data as *mut PaletteState;
     if row.is_null() || s.is_null() {
