@@ -1,8 +1,9 @@
 //! Unit tests for NoteZero's Fluent 2 loading progress state machine.
 
 use notezero::core::load_progress::{
-    blend_colorref, ease_out_cubic, LoadBarPhase, LoadBarState, FINISH_DURATION_MS, SHOW_DELAY_MS,
-    SWEEP_PERIOD_MS,
+    blend_colorref, ease_out_cubic, evict_closed_tab_budget, retain_closed_tab_snapshot,
+    LoadBarPhase, LoadBarState, FINISH_DURATION_MS, MAX_CLOSED_TABS_TOTAL_BYTES,
+    MAX_CLOSED_TAB_TEXT_BYTES, SHOW_DELAY_MS, SWEEP_PERIOD_MS,
 };
 
 #[test]
@@ -93,4 +94,69 @@ fn colorref_blend_interpolates_smoothly_without_snaps() {
     assert_eq!(mid & 0xFF, 0x30);
     assert_eq!((mid >> 8) & 0xFF, 0x50);
     assert_eq!((mid >> 16) & 0xFF, 0x80);
+}
+
+#[test]
+fn determinate_hydration_does_not_spin_animation_timer() {
+    let mut bar = LoadBarState::new();
+    bar.set_hydration(512, 4096, 100);
+    assert!(matches!(bar.phase(), LoadBarPhase::Determinate { .. }));
+    assert!(
+        bar.is_active(),
+        "bar remains active/visible during hydration"
+    );
+    assert!(
+        !bar.needs_timer(),
+        "determinate hydration must not keep a 60fps animation timer spinning"
+    );
+    let f = bar.tick(116, false);
+    assert!(f.visible);
+    assert!(!f.active);
+
+    // Completing hydration transitions to Finishing, which briefly animates and disarms.
+    bar.complete(200);
+    assert!(bar.needs_timer());
+    let done = bar.tick(200 + FINISH_DURATION_MS, false);
+    assert!(!done.visible && !done.active);
+    assert!(!bar.is_active() && !bar.needs_timer());
+}
+
+#[test]
+fn closed_tab_retention_pins_zero_bytes_for_clean_files_and_caps_dirty_budget() {
+    // Exact boundary (4 MiB) is retained for dirty tabs; +1 byte degrades/skips.
+    let exact_cap = "a".repeat(MAX_CLOSED_TAB_TEXT_BYTES);
+    assert_eq!(
+        retain_closed_tab_snapshot(true, true, &exact_cap).map(|(t, d)| (t.len(), d)),
+        Some((MAX_CLOSED_TAB_TEXT_BYTES, true))
+    );
+    // Clean on-disk file (even huge 200+ MB JSON): pins 0 bytes in RAM.
+    let huge_sample = "x".repeat(MAX_CLOSED_TAB_TEXT_BYTES + 1);
+    assert_eq!(
+        retain_closed_tab_snapshot(true, false, &huge_sample),
+        Some((String::new(), false))
+    );
+    // Dirty on-disk file over single-tab cap degrades to clean path-only entry.
+    assert_eq!(
+        retain_closed_tab_snapshot(true, true, &huge_sample),
+        Some((String::new(), false))
+    );
+    // Oversized untitled scratch buffer is skipped rather than pinning RAM.
+    assert_eq!(retain_closed_tab_snapshot(false, true, &huge_sample), None);
+    // Small dirty/untitled tab is retained verbatim.
+    assert_eq!(
+        retain_closed_tab_snapshot(false, true, "draft note"),
+        Some(("draft note".to_owned(), true))
+    );
+
+    // Aggregate byte budget evicts oldest entries first while preserving newest.
+    let mut stack = vec![
+        vec![1u8; 6 * 1024 * 1024],
+        vec![2u8; 6 * 1024 * 1024],
+        vec![3u8; 6 * 1024 * 1024],
+    ];
+    evict_closed_tab_budget(&mut stack, 16, MAX_CLOSED_TABS_TOTAL_BYTES, Vec::len);
+    assert_eq!(stack.len(), 2);
+    assert_eq!(stack[0][0], 2);
+    assert_eq!(stack[1][0], 3);
+    assert!(stack.iter().map(Vec::len).sum::<usize>() <= MAX_CLOSED_TABS_TOTAL_BYTES);
 }

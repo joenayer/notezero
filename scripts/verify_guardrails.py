@@ -769,6 +769,7 @@ def main() -> int:
     check_v084_block_indent_and_ordered_renumber_guard(errors)
     check_v084_issue_134_and_pe_trim_guard(errors)
     check_v084_linux_outline_bookmarks_palette_guard(errors)
+    check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -778,7 +779,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (77/77): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (78/78): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2218,6 +2219,34 @@ def check_v084_linux_outline_bookmarks_palette_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 77: {rel} must contain {token!r}")
+
+
+def check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors: list[str]) -> None:
+    """Rule 78: Lock Win32 closed-tab RAM cap, Determinate load-bar timer disarm, and WM_PAINT dirty-rect gating."""
+    required_tokens = [
+        ("src/core/load_progress.rs", "pub const MAX_CLOSED_TAB_TEXT_BYTES: usize = 4 * 1024 * 1024;"),
+        ("src/core/load_progress.rs", "pub const MAX_CLOSED_TABS_TOTAL_BYTES: usize = 16 * 1024 * 1024;"),
+        ("src/core/load_progress.rs", "pub fn needs_timer(&self) -> bool"),
+        ("src/core/load_progress.rs", "pub fn retain_closed_tab_snapshot("),
+        ("src/core/load_progress.rs", "pub fn evict_closed_tab_budget<T>("),
+        ("src/win32/commands_file.rs", "retain_closed_tab_snapshot("),
+        ("src/win32/commands_file.rs", "evict_closed_tab_budget("),
+        ("src/win32/commands_file.rs", "self.loader.cancel_bar(self.hwnd);"),
+        ("src/win32/async_load.rs", "pub(crate) fn cancel_bar(&mut self, hwnd: HWND)"),
+        ("src/win32/async_load.rs", "pub(crate) fn retarget_in_flight(&mut self, hwnd: HWND)"),
+        ("src/win32/app.rs", "EM_EMPTYUNDOBUFFER"),
+        ("src/win32/app.rs", "self.loader.complete_bar(self.hwnd);"),
+        ("src/win32/app_events.rs", "EM_EMPTYUNDOBUFFER"),
+        ("src/win32/app_paint.rs", "fn rects_intersect(a: &RECT, b: &RECT) -> bool"),
+        ("src/win32/app_paint.rs", "let dirty = ps.rcPaint;"),
+        ("src/win32/agent_ui.rs", '"File no longer exists on disk"'),
+        ("tests/load_progress_tests.rs", "determinate_hydration_does_not_spin_animation_timer"),
+        ("tests/load_progress_tests.rs", "closed_tab_retention_pins_zero_bytes_for_clean_files_and_caps_dirty_budget"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 78: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

@@ -163,19 +163,34 @@ impl AsyncLoadManager {
     pub(crate) fn notify_hydration(&mut self, hwnd: HWND, hydrated: usize, total: usize) {
         let now = self.now_ms();
         self.bar.set_hydration(hydrated, total, now);
-        if self.bar.is_active() {
+        if self.bar.needs_timer() {
             arm_timer(hwnd);
+        } else {
+            disarm_timer(hwnd);
         }
     }
 
     pub(crate) fn complete_bar(&mut self, hwnd: HWND) {
         let now = self.now_ms();
         self.bar.complete(now);
-        if self.bar.is_active() {
+        if self.bar.needs_timer() {
             arm_timer(hwnd);
         } else {
             disarm_timer(hwnd);
         }
+    }
+
+    pub(crate) fn retarget_in_flight(&mut self, hwnd: HWND) {
+        let now = self.now_ms();
+        self.bar.begin_load(now);
+        if self.bar.needs_timer() {
+            arm_timer(hwnd);
+        }
+    }
+
+    pub(crate) fn cancel_bar(&mut self, hwnd: HWND) {
+        self.bar.cancel();
+        disarm_timer(hwnd);
     }
 
     pub(crate) fn tick_frame(&mut self, hwnd: HWND) -> LoadBarFrame {
