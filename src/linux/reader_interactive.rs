@@ -116,7 +116,6 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     }
     crate::linux::large_file_gtk::sync_reader_pane(app, idx);
     let tab = &app.tabs[idx];
-    let stats = tab.stats;
     let prefix = if tab.dirty { "*" } else { "" };
     let ro = if tab.read_only { " [Read-Only]" } else { "" };
     let tab_lbl = cstr(&crate::linux::session_io::format_tab_label(
@@ -130,22 +129,7 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     let sub = cstr(tab.path.as_deref().unwrap_or("Unsaved buffer"));
     (app.gtk.gtk_header_bar_set_subtitle)(app.header, sub.as_ptr());
 
-    let status_text = if let Some(notice) = app.status_notice.as_deref() {
-        notice.to_owned()
-    } else {
-        format!(
-            "{} lines  |  {} words  |  {} chars  |  {} min read  |  {}  |  {}  |  {}{ro}",
-            stats.lines,
-            stats.words,
-            stats.chars,
-            stats.reading_minutes,
-            tab.format.badge(),
-            tab.line_ending.short_name(),
-            tab.encoding.display_name(),
-        )
-    };
-    let status = cstr(&status_text);
-    (app.gtk.gtk_label_set_text)(app.status_label, status.as_ptr());
+    crate::linux::status_inspector_gtk::refresh_active_status_bar(app, idx);
 }
 
 pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool {
