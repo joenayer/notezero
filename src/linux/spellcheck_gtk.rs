@@ -358,6 +358,7 @@ pub(crate) unsafe fn toggle_spellcheck_active(app: &mut LinuxApp) {
         "OS Spellcheck disabled for code files"
     };
     set_status_notice(app, msg);
+    crate::linux::settings_io_gtk::persist_settings(app);
 }
 
 /// Runs interactive GTK 3 spellcheck (`F7`) over the active tab.

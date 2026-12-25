@@ -20,6 +20,7 @@ mod reader_tags;
 mod replace_in_files_gtk;
 mod secret_shield_gtk;
 mod session_io;
+mod settings_io_gtk;
 mod single_instance;
 mod source_highlight;
 mod spellcheck_gtk;
@@ -84,6 +85,7 @@ struct LinuxApp {
     theme_btn: GtkWidget,
     css_provider: GPointer,
     mode: ReaderMode,
+    pub(crate) user_mode: ReaderMode,
     theme: ThemeMode,
     tabs: Vec<LinuxTab>,
     ipc: Option<IpcServer>,
@@ -108,6 +110,8 @@ struct LinuxApp {
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) mask_secrets: bool,
+    pub(crate) settings: notezero::core::settings::Settings,
+    pub(crate) theme_overridden: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
     pub(crate) focus: focus_and_goto_gtk::FocusModeState,
     pub(crate) closed_tabs: tab_ops_gtk::ClosedTabHistory,
@@ -429,8 +433,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             eprintln!("NoteZero: failed to initialize GTK display");
             return 1;
         }
+        let loaded_settings = settings_io_gtk::load_startup_settings(args.benchmark_exit);
+        let prefs = settings_io_gtk::resolve_launch_prefs(&loaded_settings, args.theme_override);
         let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
-        (gtk.gtk_window_set_default_size)(window, 1120, 740);
+        (gtk.gtk_window_set_default_size)(window, prefs.window_w, prefs.window_h);
         (gtk.gtk_window_set_title)(window, cstr("Untitled — NoteZero").as_ptr());
         let header = (gtk.gtk_header_bar_new)();
         (gtk.gtk_header_bar_set_show_close_button)(header, 1);
@@ -450,29 +456,23 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             (gtk.gtk_header_bar_pack_start)(header, w);
         }
         let btn_export = export_ui::build_export_pdf_button(&gtk, header);
-
         let theme_btn = (gtk.gtk_button_new_with_label)(cstr("Light").as_ptr());
         let mode_btn = (gtk.gtk_button_new_with_label)(cstr("View: Split").as_ptr());
         (gtk.gtk_header_bar_pack_end)(header, theme_btn);
         (gtk.gtk_header_bar_pack_end)(header, mode_btn);
-
         let root_box = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 0);
         (gtk.gtk_container_add)(window, root_box);
-
         let fb = find_bar::build_find_bar(&gtk, root_box);
-
         let notebook = (gtk.gtk_notebook_new)();
         (gtk.gtk_notebook_set_scrollable)(notebook, 1);
         let (workspace, ws_paned) =
             workspace_tree_gtk::build_workspace_sidebar(&gtk, header, notebook);
         let outline =
             outline_and_bookmarks_gtk::build_outline_sidebar(&gtk, header, root_box, ws_paned);
-
         let status_label = (gtk.gtk_label_new)(cstr("Ready").as_ptr());
         (gtk.gtk_label_set_xalign)(status_label, 0.0);
         (gtk.gtk_widget_set_size_request)(status_label, -1, 26);
         (gtk.gtk_box_pack_end)(root_box, status_label, 0, 0, 6);
-
         let css_provider = (gtk.gtk_css_provider_new)();
         let screen = (gtk.gdk_screen_get_default)();
         if !screen.is_null() {
@@ -482,12 +482,9 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
         }
-
-        let ipc = if !args.new_window && !args.benchmark_exit {
-            IpcServer::bind()
-        } else {
-            None
-        };
+        let ipc = (!args.new_window && !args.benchmark_exit)
+            .then(IpcServer::bind)
+            .flatten();
         let mut app = Box::new(LinuxApp {
             gtk,
             window,
@@ -498,8 +495,9 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             mode_btn,
             theme_btn,
             css_provider,
-            mode: ReaderMode::Split,
-            theme: args.theme_override.unwrap_or(ThemeMode::Dark),
+            mode: prefs.mode,
+            user_mode: prefs.mode,
+            theme: prefs.theme,
             tabs: Vec::new(),
             ipc,
             find_visible: false,
@@ -507,8 +505,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             benchmark_exit: args.benchmark_exit,
             force_encoding: args.force_encoding,
             last_find_char_offset: None,
-            zoom_pct: 100,
-            word_wrap: true,
+            zoom_pct: prefs.zoom_pct,
+            word_wrap: prefs.word_wrap,
             find_files_state: std::ptr::null_mut(),
             palette_state: std::ptr::null_mut(),
             outline,
@@ -521,8 +519,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             pending_focus_source_id: 0,
             pending_notice_clear: std::cell::RefCell::new(None),
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
-            spellcheck_enabled: true,
-            mask_secrets: true,
+            spellcheck_enabled: prefs.spellcheck_enabled,
+            mask_secrets: prefs.mask_secrets,
+            settings: loaded_settings,
+            theme_overridden: prefs.theme_overridden,
             workspace,
             focus: focus_and_goto_gtk::FocusModeState::default(),
             closed_tabs: tab_ops_gtk::ClosedTabHistory::default(),
@@ -587,6 +587,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             (app.gtk.g_timeout_add)(40, on_benchmark_quit, app_ptr);
         }
         (app.gtk.gtk_main)();
+        settings_io_gtk::persist_settings(&mut app);
         workspace_tree_gtk::close_quick_open_if_open(&mut app);
         session_io::cancel_recovery_timer(&mut app);
         watch_and_compare_gtk::cancel_watch_timer(&mut app);
