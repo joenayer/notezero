@@ -6,6 +6,7 @@ mod find_bar;
 mod find_in_files_dialog;
 mod fold_gutter_gtk;
 mod gtk_ffi;
+mod macros_gtk;
 mod md_live_gtk;
 mod multicursor_gtk;
 mod outline_and_bookmarks_gtk;
@@ -95,6 +96,7 @@ struct LinuxApp {
     pub(crate) gutter_ffi: Option<fold_gutter_gtk::GutterFfi>,
     pub(crate) split_compare: notezero::core::split_compare::SplitCompareSession,
     pub(crate) watch_timer_id: u32,
+    pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
 }
 
 impl LinuxApp {
@@ -515,6 +517,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             gutter_ffi: fold_gutter_gtk::GutterFfi::load(),
             split_compare: notezero::core::split_compare::SplitCompareSession::default(),
             watch_timer_id: 0,
+            macro_recorder: notezero::core::macros::MacroRecorder::default(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 

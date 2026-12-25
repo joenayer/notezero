@@ -329,6 +329,14 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             crate::linux::palette_gtk::open_command_palette(app);
             1
         }
+        Some('p') if alt && !shift => {
+            crate::linux::macros_gtk::playback_macro_active(app);
+            1
+        }
+        Some('r') if shift && !alt => {
+            crate::linux::macros_gtk::toggle_macro_recording_active(app);
+            1
+        }
         Some('o') if shift && !alt => {
             crate::linux::outline_and_bookmarks_gtk::toggle_outline(app);
             1
