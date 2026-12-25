@@ -1,8 +1,6 @@
+# Manual fallback only. Public repository CI runs exclusively on GitHub Actions
+# (.github/workflows/ci.yml) per standing repository policy (2026-12-25).
 when:
-  - event: push
-    branch: main
-  - event: pull_request
-    branch: main
   - event: manual
 
 steps:
