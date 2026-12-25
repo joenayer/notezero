@@ -119,7 +119,9 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     let stats = tab.stats;
     let prefix = if tab.dirty { "*" } else { "" };
     let ro = if tab.read_only { " [Read-Only]" } else { "" };
-    let tab_lbl = cstr(&format!("{prefix}{}", tab.title));
+    let tab_lbl = cstr(&crate::linux::session_io::format_tab_label(
+        &tab.title, tab.dirty,
+    ));
     (app.gtk.gtk_notebook_set_tab_label_text)(app.notebook, tab.page_root, tab_lbl.as_ptr());
 
     let win_title = cstr(&format!("{prefix}{}{ro} — NoteZero", tab.title));

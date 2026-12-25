@@ -337,6 +337,12 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
             tab.dirty = dirty;
             if dirty {
                 tab.undo.clear_saved();
+                let tab_lbl = cstr(&format_tab_label(&tab.title, true));
+                (app.gtk.gtk_notebook_set_tab_label_text)(
+                    app.notebook,
+                    tab.page_root,
+                    tab_lbl.as_ptr(),
+                );
             }
             if st.cursor_byte > 0 {
                 let char_off = byte_to_char(&text, st.cursor_byte) as c_int;
@@ -367,6 +373,15 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
         (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
     }
     true
+}
+
+/// Formats a `GtkNotebook` tab label with the leading `*` dirty marker when unsaved.
+pub(crate) fn format_tab_label(title: &str, dirty: bool) -> String {
+    if dirty {
+        format!("*{title}")
+    } else {
+        title.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -448,5 +463,14 @@ mod tests {
         assert!(!state.is_dirty());
         assert_eq!(state.source_id(), 0);
         assert_eq!(state.disarm_at(2_200), 0);
+    }
+
+    #[test]
+    fn issue_155_format_tab_label_prefixes_dirty_tabs_and_preserves_clean() {
+        assert_eq!(format_tab_label("mc_unicode.txt", false), "mc_unicode.txt");
+        assert_eq!(format_tab_label("md_table2.md", true), "*md_table2.md");
+        assert_eq!(format_tab_label("utf16_crlf.txt", false), "utf16_crlf.txt");
+        assert_eq!(format_tab_label("Untitled", true), "*Untitled");
+        assert_eq!(format_tab_label("Untitled", false), "Untitled");
     }
 }
