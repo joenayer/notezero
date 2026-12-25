@@ -23,14 +23,12 @@ const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
 const GDK_KEY_F2: c_uint = 0xffbf;
 const GDK_KEY_F7: c_uint = 0xffc4;
 const GDK_KEY_F11: c_uint = 0xffc8;
-
 /// Converts a Unicode scalar (`char`) offset into a UTF-8 byte offset in `text`.
 pub(crate) fn char_to_byte(text: &str, char_idx: usize) -> usize {
     text.char_indices()
         .nth(char_idx)
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
-
 /// Converts a UTF-8 byte offset (clamped to a valid char boundary) into a `char` offset.
 pub(crate) fn byte_to_char(text: &str, byte_idx: usize) -> usize {
     let mut clamped = byte_idx.min(text.len());
@@ -39,7 +37,6 @@ pub(crate) fn byte_to_char(text: &str, byte_idx: usize) -> usize {
     }
     text[..clamped].chars().count()
 }
-
 /// Cycles the Linux theme across Dark -> Light -> Paper and refreshes CSS + status.
 pub(crate) unsafe fn cycle_theme(app: &mut LinuxApp) {
     app.theme = match app.theme {
@@ -49,7 +46,6 @@ pub(crate) unsafe fn cycle_theme(app: &mut LinuxApp) {
     };
     app.apply_theme();
 }
-
 /// Switches to the next (`delta = 1`) or previous (`delta = -1`) tab with wrap-around.
 pub(crate) unsafe fn cycle_tab(app: &mut LinuxApp, delta: isize) {
     let count = app.tabs.len();
@@ -61,7 +57,6 @@ pub(crate) unsafe fn cycle_tab(app: &mut LinuxApp, delta: isize) {
     (app.gtk.gtk_notebook_set_current_page)(app.notebook, next as c_int);
     app.refresh_reader_and_status(next as usize);
 }
-
 /// Toggles word wrap (`Alt+Z`) across all open source views.
 pub(crate) unsafe fn toggle_word_wrap(app: &mut LinuxApp) {
     app.word_wrap = !app.word_wrap;
@@ -80,7 +75,6 @@ pub(crate) unsafe fn toggle_word_wrap(app: &mut LinuxApp) {
     });
     (app.gtk.gtk_label_set_text)(app.status_label, msg.as_ptr());
 }
-
 /// Shows a non-variadic Save / Discard / Cancel dialog for unsaved changes.
 pub(crate) unsafe fn prompt_unsaved_changes(app: &LinuxApp, message: &str) -> c_int {
     let dlg = (app.gtk.gtk_dialog_new)();
@@ -146,6 +140,7 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
             UnsavedCloseDecision::DiscardAndClose => {}
         }
     }
+    crate::linux::tab_ops_gtk::record_closed_tab(app, idx);
     crate::linux::large_file_gtk::release_and_remove_tab(app, idx);
     crate::linux::watch_and_compare_gtk::on_tab_closed(app, idx);
     app.last_find_char_offset = None;
@@ -218,7 +213,9 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     if crate::linux::multicursor_gtk::handle_key_press(app, keyval, ctrl, shift, alt) {
         return 1;
     }
-    if crate::linux::text_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt) {
+    if crate::linux::text_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt)
+        || crate::linux::tab_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt)
+    {
         return 1;
     }
     if ctrl && shift && !alt && (keyval == b'[' as c_uint || keyval == b'{' as c_uint) {

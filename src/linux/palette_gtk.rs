@@ -14,9 +14,7 @@ use crate::linux::{
     actions, export_ui, find_in_files_dialog, fold_gutter_gtk, macros_gtk, watch_and_compare_gtk,
     LinuxApp,
 };
-
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinuxCommandId {
     ToggleOutline,
@@ -62,15 +60,18 @@ pub(crate) enum LinuxCommandId {
     GoToLine,
     ToggleFocusMode,
     ToggleTypewriterMode,
+    ReopenClosedTab,
+    ToggleReadOnly,
+    CopyFilePath,
+    CloseOtherTabs,
+    CloseTabsToRight,
 }
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinuxPaletteCommand {
     pub(crate) id: LinuxCommandId,
     pub(crate) label: &'static str,
     pub(crate) shortcut: &'static str,
 }
-
 const fn cmd(
     id: LinuxCommandId,
     label: &'static str,
@@ -82,9 +83,7 @@ const fn cmd(
         shortcut,
     }
 }
-
 use LinuxCommandId as C;
-
 pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
     cmd(
         C::ToggleOutline,
@@ -217,8 +216,20 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
         "View: Toggle Typewriter Mode (Typora)",
         "F9",
     ),
+    cmd(C::ReopenClosedTab, "Tab: Reopen Closed Tab", "Ctrl+Shift+T"),
+    cmd(
+        C::ToggleReadOnly,
+        "File: Toggle Read-Only Mode",
+        "Ctrl+Alt+R",
+    ),
+    cmd(C::CopyFilePath, "File: Copy Active File Path", ""),
+    cmd(C::CloseOtherTabs, "Tab: Close Other Clean Tabs", ""),
+    cmd(
+        C::CloseTabsToRight,
+        "Tab: Close Clean Tabs to the Right",
+        "",
+    ),
 ];
-
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
 /// boosting contiguous case-insensitive substring matches so exact words outrank scattered matches.
 pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPaletteCommand> {
@@ -247,7 +258,6 @@ pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPa
     });
     scored.into_iter().map(|(_, _, cmd)| cmd).collect()
 }
-
 struct PaletteState {
     app: *mut LinuxApp,
     window: GtkWidget,
@@ -255,12 +265,10 @@ struct PaletteState {
     list_box: GtkWidget,
     filtered: Vec<LinuxCommandId>,
 }
-
 unsafe extern "C" fn destroy_child_widget(child: GtkWidget, gtk_ptr: GPointer) {
     let gtk = &*(gtk_ptr as *const GtkLib);
     (gtk.gtk_widget_destroy)(child);
 }
-
 /// Opens (or focuses if already open) the non-blocking Linux GTK 3 Command Palette.
 pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     if !app.palette_state.is_null() {
@@ -269,7 +277,6 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
         (app.gtk.gtk_widget_grab_focus)(state.entry);
         return;
     }
-
     let app_ptr: *mut LinuxApp = app;
     let gtk = &(*app_ptr).gtk;
     let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
@@ -277,10 +284,8 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     (gtk.gtk_window_set_default_size)(window, 560, 380);
     (gtk.gtk_window_set_transient_for)(window, (*app_ptr).window);
     (gtk.gtk_window_set_destroy_with_parent)(window, 1);
-
     let root = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 6);
     (gtk.gtk_container_add)(window, root);
-
     let entry = (gtk.gtk_entry_new)();
     gtk.set_accessible_name(entry, "Command Palette Search");
     (gtk.gtk_entry_set_placeholder_text)(
@@ -288,13 +293,11 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
         cstr("Type a command… (Enter to run, Esc to close)").as_ptr(),
     );
     (gtk.gtk_box_pack_start)(root, entry, 0, 0, 8);
-
     let scroll = (gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
     let list_box = (gtk.gtk_list_box_new)();
     gtk.set_accessible_name(list_box, "Command Palette Results");
     (gtk.gtk_container_add)(scroll, list_box);
     (gtk.gtk_box_pack_start)(root, scroll, 1, 1, 4);
-
     let mut state = Box::new(PaletteState {
         app: app_ptr,
         window,
@@ -305,7 +308,6 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     populate_palette(&mut state, "");
     let state_ptr: GPointer = Box::into_raw(state).cast();
     (*app_ptr).palette_state = state_ptr;
-
     let cb2 = |f: unsafe extern "C" fn(GPointer, GPointer)| -> GCallback {
         std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer), GCallback>(f)
     };
@@ -328,17 +330,14 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
         ),
         state_ptr,
     );
-
     (gtk.gtk_widget_show_all)(window);
     (gtk.gtk_widget_grab_focus)(entry);
 }
-
 unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
     let app = &*state.app;
     let gtk_ptr: GPointer = (&app.gtk as *const GtkLib).cast_mut().cast();
     (app.gtk.gtk_container_foreach)(state.list_box, destroy_child_widget, gtk_ptr);
     state.filtered.clear();
-
     let matches = filter_linux_palette_commands(query);
     if matches.is_empty() {
         let lbl = (app.gtk.gtk_label_new)(cstr("(No matching commands)").as_ptr());
@@ -359,7 +358,6 @@ unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
     }
     (app.gtk.gtk_widget_show_all)(state.list_box);
 }
-
 /// Closes the Command Palette if currently open (safe no-op if closed).
 pub(crate) unsafe fn close_command_palette(app: &mut LinuxApp) {
     let state_ptr = app.palette_state as *mut PaletteState;
@@ -378,7 +376,6 @@ pub(crate) unsafe fn close_command_palette(app: &mut LinuxApp) {
         (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
     }
 }
-
 unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxCommandId) {
     if state_ptr.is_null() {
         return;
@@ -393,7 +390,6 @@ unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxComma
     ((*app_ptr).gtk.gtk_widget_destroy)(window);
     execute_linux_command(&mut *app_ptr, cmd_id);
 }
-
 unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
     use crate::linux::outline_and_bookmarks_gtk as ob;
     match cmd {
@@ -458,6 +454,11 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::GoToLine => crate::linux::focus_and_goto_gtk::open_goto_line_dialog(app),
         C::ToggleFocusMode => crate::linux::focus_and_goto_gtk::toggle_focus_mode(app),
         C::ToggleTypewriterMode => crate::linux::focus_and_goto_gtk::toggle_typewriter_mode(app),
+        C::ReopenClosedTab => crate::linux::tab_ops_gtk::reopen_closed_tab(app),
+        C::ToggleReadOnly => crate::linux::tab_ops_gtk::toggle_read_only_active(app),
+        C::CopyFilePath => crate::linux::tab_ops_gtk::copy_active_tab_path(app),
+        C::CloseOtherTabs => crate::linux::tab_ops_gtk::close_other_tabs(app),
+        C::CloseTabsToRight => crate::linux::tab_ops_gtk::close_tabs_to_right(app),
     }
 }
 unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
@@ -502,7 +503,6 @@ unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data
         run_command_and_close(s, cmd_id);
     }
 }
-
 unsafe extern "C" fn on_palette_key_press(_w: GPointer, ev: GPointer, data: GPointer) -> c_int {
     let state_ptr = data as *mut PaletteState;
     if ev.is_null() || state_ptr.is_null() {

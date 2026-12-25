@@ -783,6 +783,7 @@ def main() -> int:
     check_v084_linux_focus_typewriter_goto_guard(errors)
     check_v084_issue_159_unsaved_dialog_escape_guard(errors)
     check_v084_linux_text_ops_and_md_format_guard(errors)
+    check_v084_linux_tab_productivity_suite_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -792,7 +793,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (91/91): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (92/92): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2650,6 +2651,36 @@ def check_v084_linux_text_ops_and_md_format_guard(errors: list[str]) -> None:
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(
                 f"Rule 91 (Linux TextOps/MD Format): {rel} must contain {token!r}"
+            )
+
+
+def check_v084_linux_tab_productivity_suite_guard(errors: list[str]) -> None:
+    """Rule 92: Lock Linux GTK 3 Tab Productivity Suite (Reopen Closed Tab, Read-Only, Copy Path, Close Other/Right)."""
+    required_tokens = [
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) struct ClosedTabHistory"),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn record_closed_tab("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn reopen_closed_tab("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn toggle_read_only_active("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn copy_active_tab_path("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn close_other_tabs("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn close_tabs_to_right("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn handle_key_press("),
+        ("src/linux/tab_ops_gtk.rs", "fn closed_tab_history_enforces_budget_and_lifo_order("),
+        ("src/linux/tab_ops_gtk.rs", "fn bulk_close_indices_and_shortcut_routing_are_safe("),
+        ("src/linux/mod.rs", "mod tab_ops_gtk;"),
+        ("src/linux/actions.rs", "tab_ops_gtk::record_closed_tab(app, idx)"),
+        ("src/linux/actions.rs", "tab_ops_gtk::handle_key_press("),
+        ("src/linux/palette_gtk.rs", "ReopenClosedTab"),
+        ("src/linux/palette_gtk.rs", "ToggleReadOnly"),
+        ("src/linux/palette_gtk.rs", "CopyFilePath"),
+        ("src/linux/palette_gtk.rs", "CloseOtherTabs"),
+        ("src/linux/palette_gtk.rs", "CloseTabsToRight"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(
+                f"Rule 92 (Linux Tab Productivity): {rel} must contain {token!r}"
             )
 
 if __name__ == "__main__":
