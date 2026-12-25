@@ -299,7 +299,7 @@ pub(crate) unsafe fn jump_active_tab_to_line(app: &mut LinuxApp, line_0based: us
     (app.gtk.gtk_widget_grab_focus)(src_view);
 }
 
-unsafe fn current_cursor_line_0based(app: &LinuxApp, tab_idx: usize) -> usize {
+pub(crate) unsafe fn current_cursor_line_0based(app: &LinuxApp, tab_idx: usize) -> usize {
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[tab_idx].src_view);
     let mark = (app.gtk.gtk_text_buffer_get_insert)(src_buf);
     if mark.is_null() {

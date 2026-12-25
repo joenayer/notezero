@@ -160,9 +160,9 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     (app.gtk.gtk_label_set_text)(app.status_label, status.as_ptr());
 }
 
-pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
+pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool {
     let Some(idx) = app.active_index() else {
-        return;
+        return false;
     };
     let is_one = notezero::core::onenote::is_onenote_extension(app.tabs[idx].path.as_deref());
     let target_path = if !save_as && !is_one && !app.tabs[idx].read_only {
@@ -172,7 +172,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
     }
     .or_else(|| app.choose_file(GTK_FILE_CHOOSER_ACTION_SAVE, "Save File"));
     let Some(path) = target_path else {
-        return;
+        return false;
     };
     let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
     let (bytes, _) = encode_bytes(&text, app.tabs[idx].encoding, app.tabs[idx].line_ending);
@@ -193,11 +193,13 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) {
             (app.gtk.gtk_text_view_set_editable)(app.tabs[idx].src_view, 1);
             crate::linux::source_highlight::refresh_tab_syntax(app, idx);
             app.refresh_reader_and_status(idx);
+            true
         }
         Err(e) => {
             let msg = format!("Save failed ({path}): {e}");
             eprintln!("notezero: {msg}");
             set_status_notice(app, &msg);
+            false
         }
     }
 }

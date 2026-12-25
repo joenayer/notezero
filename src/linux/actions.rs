@@ -21,6 +21,7 @@ const GDK_KEY_PAGE_DOWN: c_uint = 0xff56;
 const GDK_KEY_RETURN: c_uint = 0xff0d;
 const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
 const GDK_KEY_F2: c_uint = 0xffbf;
+const GDK_KEY_F7: c_uint = 0xffc4;
 const GDK_KEY_F11: c_uint = 0xffc8;
 
 /// Converts a Unicode scalar (`char`) offset into a UTF-8 byte offset in `text`.
@@ -117,6 +118,7 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
     }
     (app.gtk.gtk_notebook_remove_page)(app.notebook, idx as c_int);
     app.tabs.remove(idx);
+    crate::linux::watch_and_compare_gtk::on_tab_closed(app, idx);
     app.last_find_char_offset = None;
     if app.tabs.is_empty() {
         app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
@@ -208,6 +210,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         }
         return 1;
     }
+    if keyval == GDK_KEY_ESCAPE && app.split_compare.is_active() {
+        crate::linux::watch_and_compare_gtk::exit_split_compare(app);
+        return 1;
+    }
     if app.find_visible && shift && (keyval == GDK_KEY_RETURN || keyval == GDK_KEY_KP_ENTER) {
         find_in_active(app, false);
         return 1;
@@ -232,6 +238,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         return 1;
     }
     if alt && !ctrl {
+        if keyval == GDK_KEY_F7 {
+            crate::linux::watch_and_compare_gtk::navigate_diff_hunk(app, !shift);
+            return 1;
+        }
         if char::from_u32(keyval).map(|c| c.to_ascii_lowercase()) == Some('z') {
             toggle_word_wrap(app);
             return 1;
@@ -283,6 +293,14 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         }
         Some('y') | Some('z') => {
             redo_active_tab(app);
+            1
+        }
+        Some('d') if alt && !shift => {
+            crate::linux::watch_and_compare_gtk::toggle_split_compare(app);
+            1
+        }
+        Some('c') if alt && !shift => {
+            crate::linux::watch_and_compare_gtk::toggle_clone_view(app);
             1
         }
         Some('e') if alt && !shift => {
