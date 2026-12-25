@@ -791,6 +791,7 @@ def main() -> int:
     check_v084_issue_169_linux_mode_switch_focus_guard(errors)
     check_v084_linux_secret_shield_parity_guard(errors)
     check_v084_linux_settings_persistence_guard(errors)
+    check_v084_linux_sync_scroll_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -800,7 +801,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (99/99): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (100/100): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3628,6 +3629,136 @@ def check_v084_linux_settings_persistence_guard(errors: list[str]) -> None:
             errors.append(
                 f"Rule 99: {sig!r} in {rel} must call settings_io_gtk::persist_settings()"
             )
+
+
+def check_v084_linux_sync_scroll_parity_guard(errors: list[str]) -> None:
+    """Rule 100: Linux GTK 3 bidirectional split-view sync scroll parity + settings.ini persistence."""
+    required_files = [
+        "src/linux/sync_scroll_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/settings_io_gtk.rs",
+        "src/linux/palette_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 100: missing {rel}")
+            return
+        sources[rel] = _strip_rust_comments(p.read_text(encoding="utf-8"))
+
+    ss_src = sources["src/linux/sync_scroll_gtk.rs"]
+    for sig, must_list in [
+        (
+            "pub(crate) fn compute_synced_scroll_value(",
+            ["sync_from_editor(", "sync_from_reader("],
+        ),
+        (
+            "pub(crate) unsafe fn connect_tab_sync_scroll(",
+            ["gtk_scrolled_window_get_vadjustment", '"value-changed"', "on_src_vadj_changed", "on_rdr_vadj_changed"],
+        ),
+        (
+            "unsafe fn handle_vadj_changed(",
+            [
+                "is_sync_scroll_suppressed()",
+                "is_change_suppressed()",
+                "sync_scroll_enabled",
+                "compute_synced_scroll_value(",
+                "SyncScrollReentrancyGuard::enter()",
+                "gtk_adjustment_set_value",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn toggle_sync_scroll(",
+            [
+                "sync_scroll_enabled",
+                "sync_scroll_guard.reset()",
+                "align_active_tab_now(",
+                "settings_io_gtk::persist_settings(",
+            ],
+        ),
+        (
+            "fn linux_sync_scroll_math_reentrancy_and_guards(",
+            [
+                "compute_synced_scroll_value(",
+                "SyncScrollGuard::new()",
+                "SyncScrollReentrancyGuard::enter()",
+                "is_sync_scroll_suppressed()",
+                "catch_unwind",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(ss_src, sig)
+        if body is None:
+            errors.append(f"Rule 100: {sig!r} missing in src/linux/sync_scroll_gtk.rs")
+        else:
+            for must in must_list:
+                if must not in body:
+                    errors.append(
+                        f"Rule 100: {sig!r} in src/linux/sync_scroll_gtk.rs must reference {must!r}"
+                    )
+    if "struct SyncScrollReentrancyGuard" not in ss_src or "pub(crate) fn is_sync_scroll_suppressed(" not in ss_src:
+        errors.append(
+            "Rule 100: src/linux/sync_scroll_gtk.rs must define RAII SyncScrollReentrancyGuard and is_sync_scroll_suppressed()"
+        )
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod sync_scroll_gtk;" not in mod_src:
+        errors.append("Rule 100: src/linux/mod.rs must declare `mod sync_scroll_gtk;`")
+    tab_struct = _extract_rust_fn_body(mod_src, "struct LinuxTab")
+    if (
+        tab_struct is None
+        or "src_scroll: GtkWidget" not in tab_struct
+        or "SyncScrollGuard" not in tab_struct
+    ):
+        errors.append(
+            "Rule 100: LinuxTab in src/linux/mod.rs must store src_scroll and SyncScrollGuard"
+        )
+    app_struct = _extract_rust_fn_body(mod_src, "struct LinuxApp")
+    if app_struct is None or "sync_scroll_enabled: bool" not in app_struct:
+        errors.append("Rule 100: LinuxApp in src/linux/mod.rs must store sync_scroll_enabled: bool")
+    add_tab_body = _extract_rust_fn_body(mod_src, "unsafe fn add_tab_with_stats(")
+    if add_tab_body is None or "sync_scroll_gtk::connect_tab_sync_scroll(" not in add_tab_body:
+        errors.append(
+            "Rule 100: add_tab_with_stats() in src/linux/mod.rs must call sync_scroll_gtk::connect_tab_sync_scroll()"
+        )
+    for fn_sig in [
+        "unsafe extern \"C\" fn on_buffer_changed(",
+        "unsafe extern \"C\" fn on_switch_page(",
+    ]:
+        fn_body = _extract_rust_fn_body(mod_src, fn_sig)
+        if fn_body is None or "sync_scroll_guard.reset()" not in fn_body:
+            errors.append(
+                f"Rule 100: {fn_sig!r} in src/linux/mod.rs must reset sync_scroll_guard"
+            )
+    run_body = _extract_rust_fn_body(mod_src, "pub fn run(")
+    if run_body is None or "sync_scroll_enabled: prefs.sync_scroll" not in run_body:
+        errors.append(
+            "Rule 100: run() in src/linux/mod.rs must initialize sync_scroll_enabled from prefs.sync_scroll"
+        )
+
+    set_src = sources["src/linux/settings_io_gtk.rs"]
+    for sig in [
+        "pub(crate) fn resolve_launch_prefs(",
+        "pub(crate) fn build_updated_settings(",
+        "pub(crate) fn persist_settings(",
+    ]:
+        body = _extract_rust_fn_body(set_src, sig)
+        if body is None or "sync_scroll" not in body:
+            errors.append(
+                f"Rule 100: {sig!r} in src/linux/settings_io_gtk.rs must wire sync_scroll"
+            )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    pal_body = _extract_rust_fn_body(pal_src, "unsafe fn execute_linux_command(")
+    if (
+        "ToggleSyncScroll" not in pal_src
+        or pal_body is None
+        or "sync_scroll_gtk::toggle_sync_scroll(" not in pal_body
+    ):
+        errors.append(
+            "Rule 100: src/linux/palette_gtk.rs must expose and dispatch ToggleSyncScroll to sync_scroll_gtk::toggle_sync_scroll()"
+        )
 
 
 if __name__ == "__main__":

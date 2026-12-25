@@ -21,6 +21,7 @@ pub(crate) struct LinuxLaunchPrefs {
     pub(crate) word_wrap: bool,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) mask_secrets: bool,
+    pub(crate) sync_scroll: bool,
     pub(crate) window_w: i32,
     pub(crate) window_h: i32,
 }
@@ -116,6 +117,7 @@ pub(crate) fn resolve_launch_prefs(
         word_wrap: loaded.word_wrap,
         spellcheck_enabled: loaded.spellcheck_enabled,
         mask_secrets: loaded.mask_secrets,
+        sync_scroll: loaded.sync_scroll,
         window_w: loaded.window_w.clamp(320, 7680),
         window_h: loaded.window_h.clamp(240, 4320),
     }
@@ -131,6 +133,7 @@ pub(crate) struct LinuxSettingsSnapshot {
     pub(crate) word_wrap: bool,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) mask_secrets: bool,
+    pub(crate) sync_scroll: bool,
 }
 
 /// Returns a copy of `base` updated with live Linux GTK 3 preferences, preserving all untouched
@@ -146,6 +149,7 @@ pub(crate) fn build_updated_settings(base: &Settings, snap: &LinuxSettingsSnapsh
     next.word_wrap = snap.word_wrap;
     next.spellcheck_enabled = snap.spellcheck_enabled;
     next.mask_secrets = snap.mask_secrets;
+    next.sync_scroll = snap.sync_scroll;
     next
 }
 
@@ -173,6 +177,7 @@ pub(crate) fn persist_settings(app: &mut LinuxApp) {
         word_wrap: app.word_wrap,
         spellcheck_enabled: app.spellcheck_enabled,
         mask_secrets: app.mask_secrets,
+        sync_scroll: app.sync_scroll_enabled,
     };
     let next = build_updated_settings(&app.settings, &snap);
     if next == app.settings {
@@ -291,6 +296,7 @@ mod tests {
                 word_wrap: false,
                 spellcheck_enabled: true,
                 mask_secrets: true,
+                sync_scroll: true,
             },
         );
         assert_eq!(kept_sys.theme, ThemeMode::System);
@@ -312,6 +318,7 @@ mod tests {
                 word_wrap: false,
                 spellcheck_enabled: false,
                 mask_secrets: false,
+                sync_scroll: false,
             },
         );
         assert_eq!(kept_theme.theme, ThemeMode::Dark);
@@ -320,6 +327,7 @@ mod tests {
         assert!(!kept_theme.word_wrap);
         assert!(!kept_theme.spellcheck_enabled);
         assert!(!kept_theme.mask_secrets);
+        assert!(!kept_theme.sync_scroll);
         assert_eq!(kept_theme.font_name, "JetBrains Mono");
         assert_eq!(kept_theme.recent_files, vec!["/tmp/a.md".to_owned()]);
 
@@ -335,6 +343,7 @@ mod tests {
                 word_wrap: true,
                 spellcheck_enabled: true,
                 mask_secrets: false,
+                sync_scroll: false,
             },
         );
         save_settings_to_path(&ini_path, &updated).expect("atomic overwrite settings.ini");
@@ -355,6 +364,7 @@ mod tests {
         assert!(reloaded.word_wrap);
         assert!(reloaded.spellcheck_enabled);
         assert!(!reloaded.mask_secrets);
+        assert!(!reloaded.sync_scroll);
         assert_eq!(reloaded.font_name, "JetBrains Mono");
         assert_eq!(reloaded.recent_files, vec!["/tmp/a.md".to_owned()]);
 

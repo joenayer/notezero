@@ -25,6 +25,7 @@ mod single_instance;
 mod source_highlight;
 mod spellcheck_gtk;
 mod status_inspector_gtk;
+mod sync_scroll_gtk;
 mod tab_ops_gtk;
 mod text_ops_gtk;
 mod watch_and_compare_gtk;
@@ -61,9 +62,11 @@ struct LinuxTab {
     paned: GtkWidget,
     src_wrap: GtkWidget,
     gutter_area: GtkWidget,
+    pub(crate) src_scroll: GtkWidget,
     rdr_scroll: GtkWidget,
     src_view: GtkWidget,
     rdr_view: GtkWidget,
+    pub(crate) sync_scroll_guard: notezero::core::sync_scroll::SyncScrollGuard,
     ast_cache: IncrementalReaderCache,
     pub(crate) undo: UndoStack,
     pub(crate) fold: notezero::core::code_fold::FoldState,
@@ -110,6 +113,7 @@ struct LinuxApp {
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
     pub(crate) spellcheck_enabled: bool,
     pub(crate) mask_secrets: bool,
+    pub(crate) sync_scroll_enabled: bool,
     pub(crate) settings: notezero::core::settings::Settings,
     pub(crate) theme_overridden: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
@@ -159,10 +163,9 @@ impl LinuxApp {
             large_file_gtk::slice_reader_prefix(text, 8192),
         );
         let paned = (self.gtk.gtk_paned_new)(GTK_ORIENTATION_HORIZONTAL);
-        let src_scroll =
-            (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
-        let rdr_scroll =
-            (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
+        let null = std::ptr::null_mut();
+        let src_scroll = (self.gtk.gtk_scrolled_window_new)(null, null);
+        let rdr_scroll = (self.gtk.gtk_scrolled_window_new)(null, null);
         let src_view = (self.gtk.gtk_text_view_new)();
         self.gtk.set_accessible_name(src_view, "Editor");
         large_file_gtk::configure_source_view(&self.gtk, src_view, self.word_wrap, text.len());
@@ -186,13 +189,8 @@ impl LinuxApp {
             let _suppress = gtk_ffi::SuppressChangeGuard::enter();
             self.gtk.write_buffer(src_buf, text);
             if !large {
-                source_highlight::apply_live_syntax(
-                    &self.gtk,
-                    src_buf,
-                    path.as_deref(),
-                    text,
-                    self.theme,
-                );
+                let p = path.as_deref();
+                source_highlight::apply_live_syntax(&self.gtk, src_buf, p, text, self.theme);
             }
         }
         self.gtk.connect(
@@ -205,6 +203,7 @@ impl LinuxApp {
         );
         source_highlight::connect_editor_assist(&self.gtk, src_view, src_buf, self_ptr);
         reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
+        sync_scroll_gtk::connect_tab_sync_scroll(self, src_scroll, rdr_scroll, self_ptr);
         let watch = watch_and_compare_gtk::TabWatchState::from_path(path.as_deref());
         self.tabs.push(LinuxTab {
             path,
@@ -222,9 +221,11 @@ impl LinuxApp {
             paned,
             src_wrap,
             gutter_area,
+            src_scroll,
             rdr_scroll,
             src_view,
             rdr_view,
+            sync_scroll_guard: notezero::core::sync_scroll::SyncScrollGuard::new(),
             ast_cache: IncrementalReaderCache::new(),
             undo: reader_interactive::new_undo_stack(text),
             fold: notezero::core::code_fold::FoldState::default(),
@@ -356,13 +357,9 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         app.tabs[idx].stats = compute_stats(&full);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &full);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
-        source_highlight::apply_live_syntax(
-            &app.gtk,
-            buf,
-            app.tabs[idx].path.as_deref(),
-            &visible,
-            app.theme,
-        );
+        app.tabs[idx].sync_scroll_guard.reset();
+        let path_ref = app.tabs[idx].path.as_deref();
+        source_highlight::apply_live_syntax(&app.gtk, buf, path_ref, &visible, app.theme);
         app.status_notice = None;
         session_io::mark_session_dirty(app);
         fold_gutter_gtk::queue_gutter_redraw(app, idx);
@@ -379,6 +376,9 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
     let idx = page_num as usize;
+    if let Some(tab) = app.tabs.get_mut(idx) {
+        tab.sync_scroll_guard.reset();
+    }
     status_inspector_gtk::clear_transient_status_notice(app, idx);
     watch_and_compare_gtk::check_tab_external_change(app, idx);
     app.refresh_reader_and_status(idx);
@@ -387,16 +387,13 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
 
 unsafe extern "C" fn on_ipc_tick(data: GPointer) -> c_int {
     let app = &mut *(data as *mut LinuxApp);
-    let incoming = app
-        .ipc
-        .as_ref()
-        .map(IpcServer::poll_incoming)
-        .unwrap_or_default();
-    if !incoming.is_empty() {
-        for p in incoming {
-            app.open_path(&p);
+    if let Some(incoming) = app.ipc.as_ref().map(IpcServer::poll_incoming) {
+        if !incoming.is_empty() {
+            for p in incoming {
+                app.open_path(&p);
+            }
+            (app.gtk.gtk_window_present)(app.window);
         }
-        (app.gtk.gtk_window_present)(app.window);
     }
     1
 }
@@ -443,21 +440,18 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         (gtk.gtk_header_bar_set_title)(header, cstr("NoteZero").as_ptr());
         (gtk.gtk_window_set_titlebar)(window, header);
 
-        let btn_new = (gtk.gtk_button_new_with_label)(cstr("+").as_ptr());
-        let btn_close = (gtk.gtk_button_new_with_label)(cstr("×").as_ptr());
+        let [btn_new, btn_close, btn_open, btn_save, btn_find] = ["+", "×", "Open", "Save", "Find"]
+            .map(|l| (gtk.gtk_button_new_with_label)(cstr(l).as_ptr()));
         (gtk.gtk_widget_set_tooltip_text)(btn_new, cstr("New Tab (Ctrl+N)").as_ptr());
         gtk.set_accessible_name(btn_new, "New Tab");
         (gtk.gtk_widget_set_tooltip_text)(btn_close, cstr("Close Tab (Ctrl+W)").as_ptr());
         gtk.set_accessible_name(btn_close, "Close Tab");
-        let btn_open = (gtk.gtk_button_new_with_label)(cstr("Open").as_ptr());
-        let btn_save = (gtk.gtk_button_new_with_label)(cstr("Save").as_ptr());
-        let btn_find = (gtk.gtk_button_new_with_label)(cstr("Find").as_ptr());
         for w in [btn_new, btn_close, btn_open, btn_save, btn_find] {
             (gtk.gtk_header_bar_pack_start)(header, w);
         }
         let btn_export = export_ui::build_export_pdf_button(&gtk, header);
-        let theme_btn = (gtk.gtk_button_new_with_label)(cstr("Light").as_ptr());
-        let mode_btn = (gtk.gtk_button_new_with_label)(cstr("View: Split").as_ptr());
+        let [theme_btn, mode_btn] =
+            ["Light", "View: Split"].map(|l| (gtk.gtk_button_new_with_label)(cstr(l).as_ptr()));
         (gtk.gtk_header_bar_pack_end)(header, theme_btn);
         (gtk.gtk_header_bar_pack_end)(header, mode_btn);
         let root_box = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 0);
@@ -521,6 +515,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
             spellcheck_enabled: prefs.spellcheck_enabled,
             mask_secrets: prefs.mask_secrets,
+            sync_scroll_enabled: prefs.sync_scroll,
             settings: loaded_settings,
             theme_overridden: prefs.theme_overridden,
             workspace,
