@@ -787,6 +787,7 @@ def main() -> int:
     check_v084_issue_162_linux_cycle_tab_focus_guard(errors)
     check_v084_linux_selection_status_inspector_guard(errors)
     check_v084_issue_165_linux_tab_click_close_focus_guard(errors)
+    check_v084_issue_167_linux_transient_status_notice_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -796,7 +797,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (95/95): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (96/96): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2978,6 +2979,157 @@ def check_v084_issue_165_linux_tab_click_close_focus_guard(errors: list[str]) ->
                         errors.append(
                             f"Rule 95 (Issue #165): {sig!r} must reference {must!r}"
                         )
+
+
+def check_v084_issue_167_linux_transient_status_notice_guard(errors: list[str]) -> None:
+    """Rule 96 (Issue #167): Linux GTK 3 tab switch, tab close, and cursor/selection movement
+    must clear stale transient app.status_notice while preserving persistent mode notices
+    (active Multi-Cursor and active Split-View Compare/Clone) without &mut aliasing in on_src_mark_set."""
+    required = [
+        "src/linux/status_inspector_gtk.rs",
+        "src/linux/source_highlight.rs",
+        "src/linux/mod.rs",
+        "src/linux/actions.rs",
+    ]
+    clean_cache: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 96 (Issue #167): missing {rel}")
+            continue
+        clean_cache[rel] = strip_comments_and_strings(
+            path.read_text(encoding="utf-8", errors="ignore")
+        )
+
+    if "src/linux/mod.rs" in clean_cache:
+        mod_clean = clean_cache["src/linux/mod.rs"]
+        sw_body = _extract_rust_fn_body(mod_clean, "fn on_switch_page(")
+        if sw_body is None or "status_inspector_gtk::clear_transient_status_notice(" not in sw_body:
+            errors.append(
+                "Rule 96 (Issue #167): on_switch_page() in src/linux/mod.rs must call status_inspector_gtk::clear_transient_status_notice()"
+            )
+        elif (
+            "check_tab_external_change(" in sw_body
+            and sw_body.index("status_inspector_gtk::clear_transient_status_notice(")
+            > sw_body.index("check_tab_external_change(")
+        ):
+            errors.append(
+                "Rule 96 (Issue #167): on_switch_page() must clear transient status_notice BEFORE check_tab_external_change() so new external-change notices are preserved"
+            )
+        if "status_inspector_gtk::cancel_pending_notice_clear(" not in mod_clean:
+            errors.append(
+                "Rule 96 (Issue #167): src/linux/mod.rs must cancel pending deferred notice clear via status_inspector_gtk::cancel_pending_notice_clear() on teardown"
+            )
+
+    if "src/linux/actions.rs" in clean_cache:
+        close_body = _extract_rust_fn_body(
+            clean_cache["src/linux/actions.rs"], "pub(crate) unsafe fn close_active_tab("
+        )
+        if (
+            close_body is None
+            or "status_inspector_gtk::clear_transient_status_notice(" not in close_body
+        ):
+            errors.append(
+                "Rule 96 (Issue #167): close_active_tab() in src/linux/actions.rs must call status_inspector_gtk::clear_transient_status_notice()"
+            )
+
+    if "src/linux/source_highlight.rs" in clean_cache:
+        ms_body = _extract_rust_fn_body(
+            clean_cache["src/linux/source_highlight.rs"], "fn on_src_mark_set("
+        )
+        if (
+            ms_body is None
+            or "status_inspector_gtk::on_mark_set(app, buf, mark)" not in ms_body
+            or "*mut crate::linux::LinuxApp" in ms_body
+        ):
+            errors.append(
+                "Rule 96 (Issue #167): on_src_mark_set() in src/linux/source_highlight.rs must pass shared &LinuxApp (no *mut aliasing) to status_inspector_gtk::on_mark_set()"
+            )
+
+    if "src/linux/status_inspector_gtk.rs" in clean_cache:
+        st_clean = clean_cache["src/linux/status_inspector_gtk.rs"]
+        fn_checks = [
+            (
+                "pub(crate) fn is_persistent_status_notice(",
+                ("multi_cursor_active", "split_compare_active"),
+            ),
+            (
+                "pub(crate) fn should_clear_transient_status_notice(",
+                ("is_persistent_status_notice(",),
+            ),
+            (
+                "pub(crate) fn clear_transient_status_notice(",
+                (
+                    "multi_cursor.is_multi()",
+                    "split_compare.is_active()",
+                    "should_clear_transient_status_notice(",
+                    "app.status_notice = None",
+                ),
+            ),
+            (
+                "fn on_deferred_notice_clear(",
+                (
+                    "pending_notice_clear",
+                    "clear_transient_status_notice(",
+                    "refresh_active_status_bar(",
+                ),
+            ),
+            (
+                "pub(crate) unsafe fn cancel_pending_notice_clear(",
+                ("pending_notice_clear", "g_source_remove"),
+            ),
+            (
+                "pub(crate) unsafe fn on_mark_set(",
+                (
+                    "should_clear_transient_status_notice(",
+                    "schedule_deferred_notice_clear(app, notice)",
+                    "render_live_status_bar(app, active_idx)",
+                    "refresh_active_status_bar(app, active_idx)",
+                ),
+            ),
+        ]
+        for sig, must_list in fn_checks:
+            body = _extract_rust_fn_body(st_clean, sig)
+            if body is None:
+                errors.append(
+                    f"Rule 96 (Issue #167): {sig!r} missing in src/linux/status_inspector_gtk.rs"
+                )
+            else:
+                for must in must_list:
+                    if must not in body:
+                        errors.append(
+                            f"Rule 96 (Issue #167): {sig!r} must reference {must!r}"
+                        )
+        on_mark_body = _extract_rust_fn_body(
+            st_clean, "pub(crate) unsafe fn on_mark_set("
+        )
+        if (
+            on_mark_body is not None
+            and "should_clear_transient_status_notice(" in on_mark_body
+            and "schedule_deferred_notice_clear(app, notice)" in on_mark_body
+            and "render_live_status_bar(app, active_idx)" in on_mark_body
+            and not (
+                on_mark_body.index("should_clear_transient_status_notice(")
+                < on_mark_body.index("schedule_deferred_notice_clear(app, notice)")
+                < on_mark_body.index("render_live_status_bar(app, active_idx)")
+            )
+        ):
+            errors.append(
+                "Rule 96 (Issue #167): on_mark_set() must check should_clear_transient_status_notice() before scheduling deferred clear and painting live status"
+            )
+
+        test_body = _extract_rust_fn_body(
+            st_clean, "fn issue_167_transient_status_notice_clearing_guards("
+        )
+        if (
+            test_body is None
+            or "should_clear_transient_status_notice(" not in test_body
+            or "is_persistent_status_notice(" not in test_body
+            or "assert!(" not in test_body
+        ):
+            errors.append(
+                "Rule 96 (Issue #167): unit test issue_167_transient_status_notice_clearing_guards in src/linux/status_inspector_gtk.rs must assert both should_clear_transient_status_notice and is_persistent_status_notice"
+            )
 
 if __name__ == "__main__":
     raise SystemExit(main())

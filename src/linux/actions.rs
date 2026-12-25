@@ -144,8 +144,10 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
     crate::linux::watch_and_compare_gtk::on_tab_closed(app, idx);
     app.last_find_char_offset = None;
     if app.tabs.is_empty() {
+        crate::linux::status_inspector_gtk::clear_transient_status_notice(app, 0);
         app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
     } else if let Some(next_idx) = app.active_index() {
+        crate::linux::status_inspector_gtk::clear_transient_status_notice(app, next_idx);
         app.refresh_reader_and_status(next_idx);
     }
     if let Some(active_idx) = app.active_index() {

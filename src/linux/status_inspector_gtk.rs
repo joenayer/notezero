@@ -152,13 +152,56 @@ pub(crate) unsafe fn read_status_metrics(gtk: &GtkLib, buf: GtkTextBuffer) -> St
     }
 }
 
-/// Formats and applies the status bar text for tab `idx`, preserving `app.status_notice` precedence.
+/// Builds the live status bar string (`Ln/Col | Sel | Inspector | file stats`) for tab `idx`,
+/// or synthesizes the active Multi-Cursor status summary when `tab.multi_cursor.is_multi()`.
+unsafe fn format_live_or_mode_status(app: &LinuxApp, idx: usize) -> String {
+    let tab = &app.tabs[idx];
+    if tab.multi_cursor.is_multi() {
+        if let Some(summary) = tab.multi_cursor.status_summary() {
+            return format!("Multi-cursor: {summary} (Esc to exit)");
+        }
+    }
+    let stats = tab.stats;
+    let ro = if tab.read_only { " [Read-Only]" } else { "" };
+    let base = format!(
+        "{} lines  |  {} words  |  {} chars  |  {} min read  |  {}  |  {}  |  {}{ro}",
+        stats.lines,
+        stats.words,
+        stats.chars,
+        stats.reading_minutes,
+        tab.format.badge(),
+        tab.line_ending.short_name(),
+        tab.encoding.display_name(),
+    );
+    let buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+    let metrics = read_status_metrics(&app.gtk, buf);
+    format_status_bar_text(&base, &metrics)
+}
+
+/// Immediately paints the live status bar for tab `idx`, ignoring any stale transient notice.
+unsafe fn render_live_status_bar(app: &LinuxApp, idx: usize) {
+    if idx >= app.tabs.len() {
+        return;
+    }
+    let status_text = format_live_or_mode_status(app, idx);
+    let status = cstr(&status_text);
+    (app.gtk.gtk_label_set_text)(app.status_label, status.as_ptr());
+}
+
+/// Formats and applies the status bar text for tab `idx`, preserving `app.status_notice` precedence
+/// and synthesizing Multi-Cursor status when `tab.multi_cursor.is_multi()` is active.
 pub(crate) unsafe fn refresh_active_status_bar(app: &LinuxApp, idx: usize) {
     if idx >= app.tabs.len() {
         return;
     }
     let status_text = if let Some(notice) = app.status_notice.as_deref() {
         notice.to_owned()
+    } else if app.tabs[idx].multi_cursor.is_multi() {
+        if let Some(summary) = app.tabs[idx].multi_cursor.status_summary() {
+            format!("Multi-cursor: {summary} (Esc to exit)")
+        } else {
+            format_live_or_mode_status(app, idx)
+        }
     } else {
         let tab = &app.tabs[idx];
         let stats = tab.stats;
@@ -181,11 +224,103 @@ pub(crate) unsafe fn refresh_active_status_bar(app: &LinuxApp, idx: usize) {
     (app.gtk.gtk_label_set_text)(app.status_label, status.as_ptr());
 }
 
+/// Returns `true` only when `notice` is a persistent mode banner belonging to an active
+/// persistent mode (Multi-Cursor or Split-View Compare/Clone), so unrelated transient
+/// notices (e.g., Outline hidden, Read-Only enabled) still clear even while those modes run.
+pub(crate) fn is_persistent_status_notice(
+    notice: &str,
+    multi_cursor_active: bool,
+    split_compare_active: bool,
+) -> bool {
+    (multi_cursor_active
+        && (notice.starts_with("Multi-cursor:") || notice.starts_with("Column select:")))
+        || (split_compare_active
+            && (notice.starts_with("Compare:") || notice.starts_with("Clone View:")))
+}
+
+/// Pure decision helper: returns `true` when `notice` is a stale transient notice
+/// that should be cleared on user navigation (tab switch, tab close, cursor move,
+/// or selection), while preserving persistent mode notices.
+pub(crate) fn should_clear_transient_status_notice(
+    notice: Option<&str>,
+    multi_cursor_active: bool,
+    split_compare_active: bool,
+) -> bool {
+    notice
+        .is_some_and(|n| !is_persistent_status_notice(n, multi_cursor_active, split_compare_active))
+}
+
+/// Clears a stale transient `app.status_notice` when it does not belong to an active
+/// persistent mode on tab `idx`.
+pub(crate) fn clear_transient_status_notice(app: &mut LinuxApp, idx: usize) {
+    let multi_cursor_active = app.tabs.get(idx).is_some_and(|t| t.multi_cursor.is_multi());
+    if should_clear_transient_status_notice(
+        app.status_notice.as_deref(),
+        multi_cursor_active,
+        app.split_compare.is_active(),
+    ) {
+        app.status_notice = None;
+    }
+}
+
+/// One-shot GLib callback that clears `app.status_notice` on a clean main-loop turn
+/// (avoiding any `&mut LinuxApp` aliasing inside synchronous `mark-set` handlers) and
+/// only clears if `app.status_notice` still matches the stale snapshot (never clobbering
+/// a new notice set synchronously by Go To Line, Outline jump, or Find Bar).
+unsafe extern "C" fn on_deferred_notice_clear(data: GPointer) -> std::ffi::c_int {
+    if data.is_null() {
+        return 0;
+    }
+    let app = &mut *(data as *mut LinuxApp);
+    let expected = app
+        .pending_notice_clear
+        .borrow_mut()
+        .take()
+        .map(|(_, stale)| stale);
+    if let Some(stale) = expected {
+        if app.status_notice.as_deref() == Some(stale.as_str()) {
+            let idx = app.active_index().unwrap_or(0);
+            clear_transient_status_notice(app, idx);
+            if app.status_notice.is_none() {
+                if let Some(active_idx) = app.active_index() {
+                    refresh_active_status_bar(app, active_idx);
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Schedules (or updates) a coalesced one-shot deferred clear of `stale_notice` (#167).
+unsafe fn schedule_deferred_notice_clear(app: &LinuxApp, stale_notice: &str) {
+    let mut slot = app.pending_notice_clear.borrow_mut();
+    if let Some((_, ref mut expected)) = *slot {
+        expected.clear();
+        expected.push_str(stale_notice);
+        return;
+    }
+    let app_ptr: GPointer = (app as *const LinuxApp as *mut LinuxApp).cast();
+    let id = (app.gtk.g_timeout_add)(0, on_deferred_notice_clear, app_ptr);
+    if id != 0 {
+        *slot = Some((id, stale_notice.to_owned()));
+    }
+}
+
+/// Cancels any pending deferred status-notice clear callback before `LinuxApp` drops (#167).
+pub(crate) unsafe fn cancel_pending_notice_clear(app: &mut LinuxApp) {
+    if let Some((id, _)) = app.pending_notice_clear.borrow_mut().take() {
+        if id != 0 {
+            (app.gtk.g_source_remove)(id);
+        }
+    }
+}
+
 /// Cursor and selection movement hook called from `source_highlight::on_src_mark_set`.
 /// Handles `"insert"` movement, active selections, and deselection when `selection_bound`
-/// collapses onto `insert` without clobbering active status notices.
+/// collapses onto `insert`, immediately repainting live metrics and scheduling a
+/// teardown-safe deferred clear for stale transient notices without aliasing `&mut LinuxApp`.
 pub(crate) unsafe fn on_mark_set(app: &LinuxApp, buf: GtkTextBuffer, mark: GPointer) {
-    if app.status_notice.is_some() || buf.is_null() {
+    if buf.is_null() {
         return;
     }
     let Some(active_idx) = app.active_index() else {
@@ -202,6 +337,19 @@ pub(crate) unsafe fn on_mark_set(app: &LinuxApp, buf: GtkTextBuffer, mark: GPoin
         if !has_sel && !LAST_HAD_SELECTION.load(Ordering::Relaxed) {
             return;
         }
+    }
+    let multi_cursor_active = app.tabs[active_idx].multi_cursor.is_multi();
+    if let Some(notice) = app.status_notice.as_deref() {
+        if !should_clear_transient_status_notice(
+            Some(notice),
+            multi_cursor_active,
+            app.split_compare.is_active(),
+        ) {
+            return;
+        }
+        schedule_deferred_notice_clear(app, notice);
+        render_live_status_bar(app, active_idx);
+        return;
     }
     refresh_active_status_bar(app, active_idx);
 }
@@ -316,5 +464,55 @@ mod tests {
             },
         );
         assert_eq!(huge_fmt, "Sel: 10000 chars  |  50000 lines");
+    }
+
+    #[test]
+    fn issue_167_transient_status_notice_clearing_guards() {
+        // No notice -> never needs clearing.
+        assert!(!should_clear_transient_status_notice(None, false, false));
+        assert!(!should_clear_transient_status_notice(None, true, true));
+
+        // Transient notices ALWAYS clear, even if Multi-Cursor or Split-Compare is active.
+        for transient in [
+            "Outline hidden",
+            "Read-Only enabled.",
+            "Jumped to line 42",
+            "Copied path: /tmp/a.txt",
+        ] {
+            assert!(!is_persistent_status_notice(transient, false, false));
+            assert!(!is_persistent_status_notice(transient, true, true));
+            assert!(should_clear_transient_status_notice(
+                Some(transient),
+                false,
+                false
+            ));
+            assert!(should_clear_transient_status_notice(
+                Some(transient),
+                true,
+                true
+            ));
+        }
+
+        // Persistent Multi-Cursor notices stay only while multi_cursor_active is true.
+        for mc in [
+            "Multi-cursor: 3 carets (Esc to exit)",
+            "Column select: 4 lines (Esc to exit)",
+        ] {
+            assert!(is_persistent_status_notice(mc, true, false));
+            assert!(!should_clear_transient_status_notice(Some(mc), true, false));
+            assert!(!is_persistent_status_notice(mc, false, false));
+            assert!(should_clear_transient_status_notice(Some(mc), false, false));
+        }
+
+        // Persistent Split-View Compare/Clone notices stay only while split_compare_active is true.
+        for sc in [
+            "Compare: a.txt ↔ b.txt — identical (Esc to exit)",
+            "Clone View: a.txt (Esc to exit)",
+        ] {
+            assert!(is_persistent_status_notice(sc, false, true));
+            assert!(!should_clear_transient_status_notice(Some(sc), false, true));
+            assert!(!is_persistent_status_notice(sc, false, false));
+            assert!(should_clear_transient_status_notice(Some(sc), false, false));
+        }
     }
 }
