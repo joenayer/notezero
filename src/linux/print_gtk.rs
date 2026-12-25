@@ -339,6 +339,17 @@ fn submit_pdf_to_cups(spec: &PrintJobSpec, pdf_bytes: &[u8]) -> Result<String, S
     }
 }
 
+/// Builds argv for `xdg-open` without `--` (rejected by `xdg-utils` 1.1.3); requires `/` path.
+pub(crate) fn build_xdg_open_args(pdf_path: &Path) -> Result<Vec<String>, String> {
+    let s = pdf_path
+        .to_str()
+        .ok_or_else(|| "Print preview path is not valid UTF-8.".to_owned())?;
+    if !pdf_path.is_absolute() || !s.starts_with('/') || s.contains('\0') {
+        return Err("Print preview path must be an absolute path.".to_owned());
+    }
+    Ok(vec![s.to_owned()])
+}
+
 unsafe fn preview_pdf_bytes(app: &mut LinuxApp, title: &str, pdf_bytes: &[u8]) {
     let temp_path = match write_secure_print_pdf(pdf_bytes, title) {
         Ok(p) => p,
@@ -347,9 +358,16 @@ unsafe fn preview_pdf_bytes(app: &mut LinuxApp, title: &str, pdf_bytes: &[u8]) {
             return;
         }
     };
+    let args = match build_xdg_open_args(&temp_path) {
+        Ok(a) => a,
+        Err(err) => {
+            let _ = std::fs::remove_file(&temp_path);
+            set_status_notice(app, &err);
+            return;
+        }
+    };
     match Command::new("xdg-open")
-        .arg("--")
-        .arg(&temp_path)
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -504,63 +522,52 @@ mod tests {
 
     #[test]
     fn sanitize_print_job_title_strips_controls_and_leading_dashes() {
+        let s = sanitize_print_job_title;
         assert_eq!(
-            sanitize_print_job_title(Some("/home/user/notes/report.md"), "report.md*"),
+            s(Some("/home/user/notes/report.md"), "report.md*"),
             "report.md"
         );
-        assert_eq!(
-            sanitize_print_job_title(None, "--evil\nname\r*"),
-            "evilname"
-        );
-        assert_eq!(
-            sanitize_print_job_title(None, "- - \n"),
-            "NoteZero Document"
-        );
-        assert_eq!(sanitize_print_job_title(None, "   * "), "NoteZero Document");
+        assert_eq!(s(None, "--evil\nname\r*"), "evilname");
+        assert_eq!(s(None, "- - \n"), "NoteZero Document");
+        assert_eq!(s(None, "   * "), "NoteZero Document");
     }
 
     #[test]
     fn build_lp_args_constructs_safe_argv_and_rejects_flag_injection() {
+        let p = Path::new("/tmp/a.pdf");
         let spec = PrintJobSpec {
             printer: Some("HP_Laser".to_owned()),
             copies: 3,
-            job_title: "Release Notes".to_owned(),
+            job_title: "Notes".to_owned(),
             page_ranges: Some("1-2,4".to_owned()),
         };
-        let args = build_lp_args(&spec, Path::new("/tmp/notezero-print.pdf")).expect("valid args");
-        let exp = [
-            "-t",
-            "Release Notes",
-            "-n",
-            "3",
-            "-d",
-            "HP_Laser",
-            "-P",
-            "1-2,4",
-            "--",
-            "/tmp/notezero-print.pdf",
-        ];
-        assert_eq!(args, exp);
-
+        let args = build_lp_args(&spec, p).expect("valid args");
+        assert_eq!(
+            args.join("|"),
+            "-t|Notes|-n|3|-d|HP_Laser|-P|1-2,4|--|/tmp/a.pdf"
+        );
         let mut bad = spec.clone();
         bad.printer = Some("-o evil=1".to_owned());
-        assert!(build_lp_args(&bad, Path::new("/tmp/a.pdf")).is_err());
-
+        assert!(build_lp_args(&bad, p).is_err());
         let mut clamp = PrintJobSpec {
             printer: None,
             page_ranges: None,
             ..spec
         };
         clamp.copies = 0;
-        assert_eq!(
-            build_lp_args(&clamp, Path::new("/tmp/a.pdf")).expect("low")[3],
-            "1"
-        );
+        assert_eq!(build_lp_args(&clamp, p).expect("low")[3], "1");
         clamp.copies = 500;
-        assert_eq!(
-            build_lp_args(&clamp, Path::new("/tmp/a.pdf")).expect("high")[3],
-            "99"
-        );
+        assert_eq!(build_lp_args(&clamp, p).expect("high")[3], "99");
+    }
+
+    #[test]
+    fn issue_149_xdg_open_args_omits_double_dash_and_requires_absolute_path() {
+        let args = build_xdg_open_args(Path::new("/tmp/nz-1.pdf")).expect("abs path");
+        assert_eq!(args, ["/tmp/nz-1.pdf"]);
+        assert!(!args.iter().any(|a| a == "--"));
+        assert!(build_xdg_open_args(Path::new("--help")).is_err());
+        assert!(build_xdg_open_args(Path::new("relative.pdf")).is_err());
+        assert!(build_xdg_open_args(Path::new("")).is_err());
     }
 
     #[test]
@@ -568,24 +575,22 @@ mod tests {
         assert!(write_secure_print_pdf(&[], "demo.md").is_err());
         let pdf = b"%PDF-1.4\n%%EOF\n";
         let path = write_secure_print_pdf(pdf, "demo.md").expect("temp pdf written");
-        let content = std::fs::read(&path).expect("read temp pdf");
-        assert_eq!(content, pdf);
+        assert_eq!(std::fs::read(&path).expect("read temp pdf"), pdf);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).expect("m").permissions().mode() & 0o777,
+                0o600
+            );
         }
         let _ = std::fs::remove_file(&path);
-
-        let summary = format_print_dialog_summary(
+        let s = format_print_dialog_summary(
             "demo.md",
             &["HP_Laser".to_owned()],
             Some("HP_Laser"),
             2048,
         );
-        assert!(summary.contains("demo.md"));
-        assert!(summary.contains("HP_Laser"));
-        assert!(summary.contains("2.0 KB"));
+        assert!(s.contains("demo.md") && s.contains("HP_Laser") && s.contains("2.0 KB"));
     }
 }
