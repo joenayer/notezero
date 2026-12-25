@@ -18,6 +18,7 @@ mod replace_in_files_gtk;
 mod session_io;
 mod single_instance;
 mod source_highlight;
+mod spellcheck_gtk;
 mod watch_and_compare_gtk;
 
 use std::ffi::c_int;
@@ -97,6 +98,7 @@ struct LinuxApp {
     pub(crate) split_compare: notezero::core::split_compare::SplitCompareSession,
     pub(crate) watch_timer_id: u32,
     pub(crate) macro_recorder: notezero::core::macros::MacroRecorder,
+    pub(crate) spellcheck_enabled: bool,
 }
 
 impl LinuxApp {
@@ -518,6 +520,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             split_compare: notezero::core::split_compare::SplitCompareSession::default(),
             watch_timer_id: 0,
             macro_recorder: notezero::core::macros::MacroRecorder::default(),
+            spellcheck_enabled: true,
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
 
@@ -527,18 +530,12 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         let cb = |f: Cb2| -> GCallback { std::mem::transmute::<Cb2, GCallback>(f) };
         let cb3 = |f: Cb3| -> GCallback { std::mem::transmute::<Cb3, GCallback>(f) };
         app.gtk.connect(window, "destroy", cb(on_destroy), app_ptr);
-        app.gtk.connect(
-            window,
-            "delete-event",
-            cb3(actions::on_delete_event),
-            app_ptr,
-        );
-        app.gtk.connect(
-            window,
-            "key-press-event",
-            cb3(actions::on_key_press),
-            app_ptr,
-        );
+        for (sig, f) in [
+            ("delete-event", actions::on_delete_event as Cb3),
+            ("key-press-event", actions::on_key_press as Cb3),
+        ] {
+            app.gtk.connect(window, sig, cb3(f), app_ptr);
+        }
         let btns: [(GtkWidget, Cb2); 8] = [
             (btn_new, actions::on_new_tab),
             (btn_close, actions::on_close_tab),

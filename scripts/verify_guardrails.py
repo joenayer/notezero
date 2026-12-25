@@ -772,6 +772,7 @@ def main() -> int:
     check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors)
     check_v084_linux_watch_and_split_compare_guard(errors)
     check_v084_linux_macros_guard(errors)
+    check_v084_linux_spellcheck_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -781,7 +782,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (80/80): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (81/81): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2333,6 +2334,36 @@ def check_v084_linux_macros_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 80: {rel} must contain {token!r}")
+
+
+def check_v084_linux_spellcheck_guard(errors: list[str]) -> None:
+    """Rule 81: Lock Linux GTK 3 OS Spellcheck (F7) & Command Palette wiring."""
+    required_tokens = [
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) struct SpellDictionary"),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) fn load_system_dictionary("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) fn suggest_corrections("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) fn parse_ispell_line("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) fn check_text_with_dict("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) fn format_spell_dialog_body("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) unsafe fn toggle_spellcheck_active("),
+        ("src/linux/spellcheck_gtk.rs", "pub(crate) unsafe fn run_spellcheck_active_tab("),
+        ("src/linux/spellcheck_gtk.rs", "fn spell_dictionary_checks_words_case_insensitively_and_skips_code("),
+        ("src/linux/spellcheck_gtk.rs", "fn suggest_corrections_ranks_edit_distance_and_preserves_case("),
+        ("src/linux/spellcheck_gtk.rs", "fn parse_ispell_line_extracts_misspelled_suggestions_and_ignores_ok("),
+        ("src/linux/spellcheck_gtk.rs", "fn check_text_with_dict_applies_corrections_and_respects_ignored_words("),
+        ("src/linux/spellcheck_gtk.rs", "fn format_spell_dialog_body_includes_location_word_and_suggestions("),
+        ("src/linux/mod.rs", "mod spellcheck_gtk;"),
+        ("src/linux/mod.rs", "pub(crate) spellcheck_enabled: bool,"),
+        ("src/linux/actions.rs", "spellcheck_gtk::run_spellcheck_active_tab(app);"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::SpellcheckDocument"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::ToggleSpellcheck"),
+        ("src/linux/palette_gtk.rs", "spellcheck_gtk::run_spellcheck_active_tab(app)"),
+        ("src/linux/palette_gtk.rs", "spellcheck_gtk::toggle_spellcheck_active(app)"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 81 (Spellcheck): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
