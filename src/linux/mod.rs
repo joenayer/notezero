@@ -11,6 +11,7 @@ mod md_live_gtk;
 mod multicursor_gtk;
 mod outline_and_bookmarks_gtk;
 mod palette_gtk;
+mod print_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;

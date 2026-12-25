@@ -773,6 +773,7 @@ def main() -> int:
     check_v084_linux_watch_and_split_compare_guard(errors)
     check_v084_linux_macros_guard(errors)
     check_v084_linux_spellcheck_guard(errors)
+    check_v084_linux_print_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -782,7 +783,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (81/81): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (82/82): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2364,6 +2365,36 @@ def check_v084_linux_spellcheck_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 81 (Spellcheck): {rel} must contain {token!r}")
+
+
+def check_v084_linux_print_guard(errors: list[str]) -> None:
+    """Rule 82: Lock Linux GTK 3 Print (Ctrl+P) & Print Preview wiring."""
+    required_tokens = [
+        ("src/linux/print_gtk.rs", "pub(crate) struct PrintJobSpec"),
+        ("src/linux/print_gtk.rs", "pub(crate) fn parse_lpstat_printers("),
+        ("src/linux/print_gtk.rs", "pub(crate) fn validate_page_ranges("),
+        ("src/linux/print_gtk.rs", "pub(crate) fn sanitize_print_job_title("),
+        ("src/linux/print_gtk.rs", "pub(crate) fn build_lp_args("),
+        ("src/linux/print_gtk.rs", "pub(crate) fn write_secure_print_pdf("),
+        ("src/linux/print_gtk.rs", "pub(crate) fn format_print_dialog_summary("),
+        ("src/linux/print_gtk.rs", "pub(crate) unsafe fn print_active_tab("),
+        ("src/linux/print_gtk.rs", "pub(crate) unsafe fn print_preview_active_tab("),
+        ("src/linux/print_gtk.rs", "fn parse_lpstat_printers_sorts_dedups_and_extracts_default("),
+        ("src/linux/print_gtk.rs", "fn validate_page_ranges_accepts_valid_and_rejects_malformed("),
+        ("src/linux/print_gtk.rs", "fn sanitize_print_job_title_strips_controls_and_leading_dashes("),
+        ("src/linux/print_gtk.rs", "fn build_lp_args_constructs_safe_argv_and_rejects_flag_injection("),
+        ("src/linux/print_gtk.rs", "fn write_secure_print_pdf_and_summary_create_0600_temp_file("),
+        ("src/linux/mod.rs", "mod print_gtk;"),
+        ("src/linux/actions.rs", "crate::linux::print_gtk::print_active_tab(app);"),
+        ("src/linux/palette_gtk.rs", "PrintDocument"),
+        ("src/linux/palette_gtk.rs", "PrintPreview"),
+        ("src/linux/palette_gtk.rs", "crate::linux::print_gtk::print_active_tab(app)"),
+        ("src/linux/palette_gtk.rs", "crate::linux::print_gtk::print_preview_active_tab(app)"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 82 (Print): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

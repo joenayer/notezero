@@ -329,6 +329,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             crate::linux::palette_gtk::open_command_palette(app);
             1
         }
+        Some('p') if !shift && !alt => {
+            crate::linux::print_gtk::print_active_tab(app);
+            1
+        }
         Some('p') if shift && !alt => {
             crate::linux::palette_gtk::open_command_palette(app);
             1
