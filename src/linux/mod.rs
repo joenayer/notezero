@@ -245,6 +245,7 @@ impl LinuxApp {
         if let Some(existing_idx) = reader_interactive::find_open_tab_index(&tab_paths, path) {
             (self.gtk.gtk_notebook_set_current_page)(self.notebook, existing_idx as c_int);
             self.refresh_reader_and_status(existing_idx);
+            tab_ops_gtk::focus_tab_pane(self, existing_idx);
             return;
         }
         let bytes = match std::fs::read(path) {

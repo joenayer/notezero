@@ -365,6 +365,31 @@ pub(crate) unsafe fn handle_key_press(
     true
 }
 
+/// Computes the wrapped destination tab index for `cycle_tab` (#162).
+pub(crate) fn next_tab_index(cur: usize, delta: isize, count: usize) -> Option<usize> {
+    if count <= 1 {
+        return None;
+    }
+    let n = count as i128;
+    let clamped = cur.min(count - 1) as i128;
+    Some((clamped + delta as i128).rem_euclid(n) as usize)
+}
+
+/// Focuses the active pane of tab `idx` (`src_view` in Split/Source, `rdr_view` in Reader) (#162).
+pub(crate) unsafe fn focus_tab_pane(app: &LinuxApp, idx: usize) {
+    let Some(tab) = app.tabs.get(idx) else {
+        return;
+    };
+    let target = if crate::linux::actions::startup_focus_uses_source(app.mode) {
+        tab.src_view
+    } else {
+        tab.rdr_view
+    };
+    if !target.is_null() {
+        (app.gtk.gtk_widget_grab_focus)(target);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,5 +499,32 @@ mod tests {
             resolve_tab_op_shortcut(b't' as c_uint, true, false, false),
             None
         );
+    }
+
+    #[test]
+    fn issue_162_cycle_tab_focuses_editor_and_wraps_indices() {
+        use notezero::core::settings::ReaderMode;
+        assert_eq!(next_tab_index(0, 1, 0), None);
+        assert_eq!(next_tab_index(0, 1, 1), None);
+        assert_eq!(next_tab_index(0, 1, 3), Some(1));
+        assert_eq!(next_tab_index(2, 1, 3), Some(0));
+        assert_eq!(next_tab_index(0, -1, 3), Some(2));
+        assert_eq!(next_tab_index(1, -1, 3), Some(0));
+        assert_eq!(next_tab_index(99, 1, 3), Some(0));
+        assert_eq!(next_tab_index(99, -1, 3), Some(1));
+        assert_eq!(next_tab_index(1, 0, 3), Some(1));
+        assert_eq!(next_tab_index(1, 5, 3), Some(0));
+        assert_eq!(next_tab_index(1, -5, 3), Some(2));
+        assert!(next_tab_index(0, isize::MAX, 3).is_some_and(|i| i < 3));
+        assert!(next_tab_index(0, isize::MIN, 3).is_some_and(|i| i < 3));
+        assert!(crate::linux::actions::startup_focus_uses_source(
+            ReaderMode::Split
+        ));
+        assert!(crate::linux::actions::startup_focus_uses_source(
+            ReaderMode::Source
+        ));
+        assert!(!crate::linux::actions::startup_focus_uses_source(
+            ReaderMode::Reader
+        ));
     }
 }

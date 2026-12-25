@@ -11,7 +11,7 @@ use crate::linux::gtk_ffi::{
     GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES, GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::reader_interactive::{redo_active_tab, undo_active_tab};
-use crate::linux::{session_io, LinuxApp};
+use crate::linux::{session_io, tab_ops_gtk, LinuxApp};
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
 const GDK_KEY_TAB: c_uint = 0xff09;
@@ -48,14 +48,13 @@ pub(crate) unsafe fn cycle_theme(app: &mut LinuxApp) {
 }
 /// Switches to the next (`delta = 1`) or previous (`delta = -1`) tab with wrap-around.
 pub(crate) unsafe fn cycle_tab(app: &mut LinuxApp, delta: isize) {
-    let count = app.tabs.len();
-    if count <= 1 {
+    let cur = app.active_index().unwrap_or(0);
+    let Some(next) = tab_ops_gtk::next_tab_index(cur, delta, app.tabs.len()) else {
         return;
-    }
-    let cur = app.active_index().unwrap_or(0) as isize;
-    let next = (cur + delta).rem_euclid(count as isize);
+    };
     (app.gtk.gtk_notebook_set_current_page)(app.notebook, next as c_int);
-    app.refresh_reader_and_status(next as usize);
+    app.refresh_reader_and_status(next);
+    tab_ops_gtk::focus_tab_pane(app, next);
 }
 /// Toggles word wrap (`Alt+Z`) across all open source views.
 pub(crate) unsafe fn toggle_word_wrap(app: &mut LinuxApp) {
@@ -548,12 +547,7 @@ pub(crate) unsafe fn finalize_startup_window(app: &mut LinuxApp) {
         .active_index()
         .or_else(|| (!app.tabs.is_empty()).then_some(0))
     {
-        let target = if startup_focus_uses_source(app.mode) {
-            app.tabs[idx].src_view
-        } else {
-            app.tabs[idx].rdr_view
-        };
-        (app.gtk.gtk_widget_grab_focus)(target);
+        tab_ops_gtk::focus_tab_pane(app, idx);
     }
 }
 

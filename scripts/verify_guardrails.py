@@ -784,6 +784,7 @@ def main() -> int:
     check_v084_issue_159_unsaved_dialog_escape_guard(errors)
     check_v084_linux_text_ops_and_md_format_guard(errors)
     check_v084_linux_tab_productivity_suite_guard(errors)
+    check_v084_issue_162_linux_cycle_tab_focus_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -793,7 +794,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (92/92): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (93/93): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2682,6 +2683,94 @@ def check_v084_linux_tab_productivity_suite_guard(errors: list[str]) -> None:
             errors.append(
                 f"Rule 92 (Linux Tab Productivity): {rel} must contain {token!r}"
             )
+
+
+def _strip_rust_comments(text: str) -> str:
+    """Strip // line comments and /* ... */ block comments for guardrail matching."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i : i + 2] == "//":
+            nl = text.find("\n", i)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+        elif text[i : i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _extract_rust_fn_body(clean_src: str, marker: str) -> str | None:
+    """Return balanced `{ ... }` body for `marker` in comment-stripped Rust source, or None."""
+    idx = clean_src.find(marker)
+    if idx == -1:
+        return None
+    brace = clean_src.find("{", idx)
+    if brace == -1:
+        return None
+    depth = 0
+    for pos in range(brace, len(clean_src)):
+        ch = clean_src[pos]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return clean_src[brace : pos + 1]
+    return None
+
+
+def check_v084_issue_162_linux_cycle_tab_focus_guard(errors: list[str]) -> None:
+    """Rule 93 (Issue #162): Lock Linux GTK 3 tab cycling editor focus restoration."""
+    required_tokens = [
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) fn next_tab_index("),
+        ("src/linux/tab_ops_gtk.rs", "pub(crate) unsafe fn focus_tab_pane("),
+        ("src/linux/tab_ops_gtk.rs", "fn issue_162_cycle_tab_focuses_editor_and_wraps_indices("),
+        ("src/linux/actions.rs", "tab_ops_gtk::focus_tab_pane(app, next);"),
+    ]
+    clean_cache: dict[str, str] = {}
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file():
+            errors.append(f"Rule 93 (Issue #162): {rel} is missing")
+            continue
+        if rel not in clean_cache:
+            clean_cache[rel] = _strip_rust_comments(fp.read_text(encoding="utf-8"))
+        if token not in clean_cache[rel]:
+            errors.append(f"Rule 93 (Issue #162): {rel} must contain {token!r}")
+
+    actions_clean = clean_cache.get("src/linux/actions.rs", "")
+    cycle_body = _extract_rust_fn_body(actions_clean, "pub(crate) unsafe fn cycle_tab(")
+    if cycle_body is None:
+        errors.append("Rule 93 (Issue #162): cycle_tab() missing in src/linux/actions.rs")
+    elif "focus_tab_pane(" not in cycle_body:
+        errors.append(
+            "Rule 93 (Issue #162): cycle_tab() in src/linux/actions.rs must call focus_tab_pane()"
+        )
+
+    tab_ops_clean = clean_cache.get("src/linux/tab_ops_gtk.rs", "")
+    focus_body = _extract_rust_fn_body(tab_ops_clean, "pub(crate) unsafe fn focus_tab_pane(")
+    if focus_body is None:
+        errors.append("Rule 93 (Issue #162): focus_tab_pane() missing in src/linux/tab_ops_gtk.rs")
+    else:
+        for must in (
+            "startup_focus_uses_source",
+            "tab.src_view",
+            "tab.rdr_view",
+            "gtk_widget_grab_focus",
+        ):
+            if must not in focus_body:
+                errors.append(
+                    f"Rule 93 (Issue #162): focus_tab_pane() must reference {must!r}"
+                )
 
 if __name__ == "__main__":
     raise SystemExit(main())
