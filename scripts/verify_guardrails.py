@@ -785,6 +785,7 @@ def main() -> int:
     check_v084_linux_text_ops_and_md_format_guard(errors)
     check_v084_linux_tab_productivity_suite_guard(errors)
     check_v084_issue_162_linux_cycle_tab_focus_guard(errors)
+    check_v084_linux_selection_status_inspector_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -794,7 +795,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (93/93): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (94/94): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2771,6 +2772,102 @@ def check_v084_issue_162_linux_cycle_tab_focus_guard(errors: list[str]) -> None:
                 errors.append(
                     f"Rule 93 (Issue #162): focus_tab_pane() must reference {must!r}"
                 )
+
+
+def check_v084_linux_selection_status_inspector_guard(errors: list[str]) -> None:
+    """Rule 94: Lock Linux GTK 3 live cursor Ln/Col, selection metrics, and status_inspector wiring."""
+    required_tokens = [
+        ("src/linux/mod.rs", "mod status_inspector_gtk;"),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) const MAX_CURSOR_SCAN_CHARS:"),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) const MAX_INSPECT_SELECTION_CHARS:"),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) fn line_col_at_char_offset("),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) fn compute_selection_metrics("),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) fn format_status_bar_text("),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) unsafe fn read_status_metrics("),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) unsafe fn refresh_active_status_bar("),
+        ("src/linux/status_inspector_gtk.rs", "pub(crate) unsafe fn on_mark_set("),
+        ("src/linux/status_inspector_gtk.rs", "fn linux_status_inspector_formats_cursor_selection_and_hints("),
+    ]
+    clean_cache: dict[str, str] = {}
+    missing_files: set[str] = set()
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file():
+            if rel not in missing_files:
+                missing_files.add(rel)
+                errors.append(f"Rule 94 (Linux Status Inspector): {rel} is missing")
+            continue
+        if rel not in clean_cache:
+            clean_cache[rel] = _strip_rust_comments(fp.read_text(encoding="utf-8"))
+        if token not in clean_cache[rel]:
+            errors.append(f"Rule 94 (Linux Status Inspector): {rel} must contain {token!r}")
+
+    for rel in ("src/linux/reader_interactive.rs", "src/linux/source_highlight.rs"):
+        fp = ROOT / rel
+        if fp.is_file():
+            clean_cache[rel] = _strip_rust_comments(fp.read_text(encoding="utf-8"))
+        elif rel not in missing_files:
+            missing_files.add(rel)
+            errors.append(f"Rule 94 (Linux Status Inspector): {rel} is missing")
+
+    if "src/linux/reader_interactive.rs" in clean_cache:
+        rdr_body = _extract_rust_fn_body(
+            clean_cache["src/linux/reader_interactive.rs"],
+            "pub(crate) unsafe fn refresh_reader_and_status(",
+        )
+        if rdr_body is None or "status_inspector_gtk::refresh_active_status_bar(" not in rdr_body:
+            errors.append(
+                "Rule 94 (Linux Status Inspector): refresh_reader_and_status() must call status_inspector_gtk::refresh_active_status_bar()"
+            )
+
+    if "src/linux/source_highlight.rs" in clean_cache:
+        mark_body = _extract_rust_fn_body(
+            clean_cache["src/linux/source_highlight.rs"],
+            "unsafe extern \"C\" fn on_src_mark_set(",
+        )
+        if mark_body is None or "status_inspector_gtk::on_mark_set(" not in mark_body:
+            errors.append(
+                "Rule 94 (Linux Status Inspector): on_src_mark_set() must call status_inspector_gtk::on_mark_set()"
+            )
+
+    if "src/linux/status_inspector_gtk.rs" in clean_cache:
+        st_clean = clean_cache["src/linux/status_inspector_gtk.rs"]
+        fn_checks = [
+            (
+                "pub(crate) fn compute_selection_metrics(",
+                ("strip_suffix", "notezero::core::status_inspector::inspect_selection("),
+            ),
+            (
+                "pub(crate) unsafe fn read_status_metrics(",
+                (
+                    "MAX_CURSOR_SCAN_CHARS",
+                    "MAX_INSPECT_SELECTION_CHARS",
+                    "gtk_text_buffer_get_selection_bounds",
+                    "g_free",
+                    "LAST_HAD_SELECTION",
+                ),
+            ),
+            (
+                "pub(crate) unsafe fn refresh_active_status_bar(",
+                ("read_status_metrics(", "format_status_bar_text(", "gtk_label_set_text"),
+            ),
+            (
+                "pub(crate) unsafe fn on_mark_set(",
+                ("LAST_HAD_SELECTION", "refresh_active_status_bar("),
+            ),
+        ]
+        for sig, must_list in fn_checks:
+            body = _extract_rust_fn_body(st_clean, sig)
+            if body is None:
+                errors.append(
+                    f"Rule 94 (Linux Status Inspector): {sig!r} missing in src/linux/status_inspector_gtk.rs"
+                )
+            else:
+                for must in must_list:
+                    if must not in body:
+                        errors.append(
+                            f"Rule 94 (Linux Status Inspector): {sig!r} must reference {must!r}"
+                        )
 
 if __name__ == "__main__":
     raise SystemExit(main())

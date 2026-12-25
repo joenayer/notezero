@@ -354,6 +354,7 @@ unsafe extern "C" fn on_src_mark_set(
         return;
     }
     let app = &*(data as *const crate::linux::LinuxApp);
+    crate::linux::status_inspector_gtk::on_mark_set(app, buf, mark);
     if mark != (app.gtk.gtk_text_buffer_get_insert)(buf) {
         return;
     }
