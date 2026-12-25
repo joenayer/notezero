@@ -93,6 +93,8 @@ pub struct GtkLib {
     pub gtk_list_box_new: unsafe extern "C" fn() -> GtkWidget,
     pub gtk_list_box_insert: unsafe extern "C" fn(GtkWidget, GtkWidget, c_int),
     pub gtk_list_box_get_selected_row: unsafe extern "C" fn(GtkWidget) -> GtkWidget,
+    pub gtk_list_box_get_row_at_index: unsafe extern "C" fn(GtkWidget, c_int) -> GtkWidget,
+    pub gtk_list_box_select_row: unsafe extern "C" fn(GtkWidget, GtkWidget),
     pub gtk_list_box_row_get_index: unsafe extern "C" fn(GtkWidget) -> c_int,
     pub gtk_notebook_new: unsafe extern "C" fn() -> GtkWidget,
     pub gtk_notebook_append_page: unsafe extern "C" fn(GtkWidget, GtkWidget, GtkWidget) -> c_int,
@@ -296,6 +298,10 @@ impl GtkLib {
                     .ok_or("gtk_list_box_insert")?,
                 gtk_list_box_get_selected_row: load_sym(handle, b"gtk_list_box_get_selected_row\0")
                     .ok_or("gtk_list_box_get_selected_row")?,
+                gtk_list_box_get_row_at_index: load_sym(handle, b"gtk_list_box_get_row_at_index\0")
+                    .ok_or("gtk_list_box_get_row_at_index")?,
+                gtk_list_box_select_row: load_sym(handle, b"gtk_list_box_select_row\0")
+                    .ok_or("gtk_list_box_select_row")?,
                 gtk_list_box_row_get_index: load_sym(handle, b"gtk_list_box_row_get_index\0")
                     .ok_or("gtk_list_box_row_get_index")?,
                 gtk_notebook_new: load_sym(handle, b"gtk_notebook_new\0")
