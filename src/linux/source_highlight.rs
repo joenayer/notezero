@@ -481,6 +481,9 @@ pub(crate) unsafe fn refresh_tab_syntax(app: &crate::linux::LinuxApp, idx: usize
         return;
     };
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+    if (app.gtk.gtk_text_buffer_get_char_count)(src_buf).max(0) as usize > MAX_LIVE_SYNTAX_BYTES {
+        return;
+    }
     let text = app.gtk.read_buffer(src_buf);
     apply_live_syntax(&app.gtk, src_buf, tab.path.as_deref(), &text, app.theme);
     update_bracket_match(&app.gtk, src_buf, app.theme);

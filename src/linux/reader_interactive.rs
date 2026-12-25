@@ -9,9 +9,8 @@ use std::ffi::{c_int, c_uint};
 use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
-use notezero::core::encoding::{compute_stats, encode_bytes};
+use notezero::core::encoding::encode_bytes;
 use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
-use notezero::core::reader::detect_format;
 use notezero::core::search::{
     replace_all_mode_bounded, replace_first_mode, SearchMode, SearchOptions,
 };
@@ -27,15 +26,15 @@ use crate::linux::reader_tags::{LinuxHitKind, LinuxReaderHit};
 use crate::linux::{LinuxApp, LinuxTab};
 
 pub(crate) fn new_undo_stack(initial: &str) -> UndoStack {
-    UndoStack::new(initial.to_owned())
+    crate::linux::large_file_gtk::new_tab_undo_stack(initial)
 }
 
 pub(crate) fn record_undo_snapshot(tab: &mut LinuxTab, text: &str) {
-    let _ = tab.undo.push(text.to_owned());
+    crate::linux::large_file_gtk::record_tab_undo_snapshot(&mut tab.undo, text);
 }
 
 pub(crate) fn record_undo_transition(tab: &mut LinuxTab, before: &str, after: &str) {
-    let _ = tab.undo.record_transition(before, after.to_owned());
+    crate::linux::large_file_gtk::record_tab_undo_transition(&mut tab.undo, before, after);
 }
 
 pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
@@ -112,25 +111,12 @@ pub(crate) unsafe fn connect_reader_clicks(gtk: &GtkLib, rdr_view: GtkWidget, ap
 }
 
 pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
-    let Some(tab) = app.tabs.get_mut(idx) else {
+    if idx >= app.tabs.len() {
         return;
-    };
-    let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, tab);
-    tab.format = detect_format(tab.path.as_deref(), &text);
-    let doc = tab.ast_cache.parse_document(&text, tab.path.as_deref());
-    let rdr_buf = (app.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
-    let (hits, headings) = crate::linux::reader_tags::render_document_rich(
-        &app.gtk,
-        rdr_buf,
-        &doc,
-        app.theme,
-        &tab.revealed_secrets,
-        tab.path.as_deref(),
-    );
-    tab.reader_hits = hits;
-    tab.reader_headings = headings;
-
-    let stats = compute_stats(&text);
+    }
+    crate::linux::large_file_gtk::sync_reader_pane(app, idx);
+    let tab = &app.tabs[idx];
+    let stats = tab.stats;
     let prefix = if tab.dirty { "*" } else { "" };
     let ro = if tab.read_only { " [Read-Only]" } else { "" };
     let tab_lbl = cstr(&format!("{prefix}{}", tab.title));

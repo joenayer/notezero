@@ -137,6 +137,10 @@ pub(crate) unsafe fn tab_full_text(gtk: &crate::linux::gtk_ffi::GtkLib, tab: &Li
 /// Returns the authoritative full document text for `tab`, reconciling edits if folded.
 pub(crate) fn reconcile_linux_edit(tab: &mut LinuxTab, edited_visible: &str) -> String {
     if tab.fold.collapsed_lines().is_empty() {
+        if crate::linux::large_file_gtk::is_large_file(edited_visible.len()) {
+            tab.full_text.clear();
+            return edited_visible.to_owned();
+        }
         tab.full_text = edited_visible.to_owned();
         return tab.full_text.clone();
     }

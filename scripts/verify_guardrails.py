@@ -777,6 +777,7 @@ def main() -> int:
     check_v084_linux_workspace_tree_guard(errors)
     check_v084_issue_144_suppress_change_guard(errors)
     check_v084_issue_149_xdg_open_guard(errors)
+    check_v084_issue_150_151_large_file_memory_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -786,7 +787,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (85/85): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (86/86): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2486,6 +2487,30 @@ def check_v084_issue_149_xdg_open_guard(errors: list[str]) -> None:
             errors.append(f"Rule 85 (Issue #149): src/linux/print_gtk.rs must contain {token!r}")
     if '.arg("--")' in txt:
         errors.append("Rule 85 (Issue #149): src/linux/print_gtk.rs must not pass '--' to xdg-open")
+
+
+def check_v084_issue_150_151_large_file_memory_guard(errors: list[str]) -> None:
+    """Rule 86 (Issues #150/#151): Lock Linux GTK 3 large-file fast path & tab-close heap trim."""
+    required_tokens = [
+        ("src/linux/large_file_gtk.rs", "pub(crate) const LARGE_FILE_THRESHOLD: usize = 256 * 1024;"),
+        ("src/linux/large_file_gtk.rs", "pub(crate) const READER_PREVIEW_MAX_BYTES: usize = 256 * 1024;"),
+        ("src/linux/large_file_gtk.rs", "pub(crate) fn fast_decode_owned("),
+        ("src/linux/large_file_gtk.rs", "pub(crate) fn parse_reader_document_capped("),
+        ("src/linux/large_file_gtk.rs", "pub(crate) fn release_heap_to_os("),
+        ("src/linux/large_file_gtk.rs", "malloc_trim"),
+        ("src/linux/large_file_gtk.rs", "pub(crate) unsafe fn release_and_remove_tab("),
+        ("src/linux/large_file_gtk.rs", "fn issue_150_large_file_thresholds_force_source_mode_no_wrap_and_lazy_undo("),
+        ("src/linux/large_file_gtk.rs", "fn issue_150_parse_reader_document_capped_truncates_large_json_with_badge("),
+        ("src/linux/large_file_gtk.rs", "fn issue_151_release_heap_to_os_is_safe_to_call_repeatedly("),
+        ("src/linux/mod.rs", "mod large_file_gtk;"),
+        ("src/linux/mod.rs", "large_file_gtk::fast_decode_owned("),
+        ("src/linux/actions.rs", "crate::linux::large_file_gtk::release_and_remove_tab(app, idx);"),
+        ("src/linux/reader_interactive.rs", "crate::linux::large_file_gtk::sync_reader_pane(app, idx);"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 86 (Issues #150/#151): {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

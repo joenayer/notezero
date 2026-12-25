@@ -249,12 +249,27 @@ pub(crate) unsafe fn refresh_outline(app: &mut LinuxApp, tab_idx: usize) {
     let gtk_ptr: GPointer = (&app.gtk as *const GtkLib).cast_mut().cast();
     (app.gtk.gtk_container_foreach)(app.outline.list_box, destroy_child_widget, gtk_ptr);
 
-    let full = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[tab_idx]);
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[tab_idx].src_view);
+    let total_bytes = app.tabs[tab_idx].stats.bytes;
+    let full = if app.tabs[tab_idx].fold.collapsed_lines().is_empty()
+        && crate::linux::large_file_gtk::is_large_file(total_bytes)
+    {
+        crate::linux::large_file_gtk::read_buffer_prefix(
+            &app.gtk,
+            src_buf,
+            crate::linux::large_file_gtk::READER_PREVIEW_MAX_BYTES as c_int,
+        )
+    } else {
+        crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[tab_idx])
+    };
     let path_owned = app.tabs[tab_idx].path.clone();
     let entries = {
-        let doc = app.tabs[tab_idx]
-            .ast_cache
-            .parse_document(&full, path_owned.as_deref());
+        let doc = crate::linux::large_file_gtk::parse_reader_document_capped(
+            &mut app.tabs[tab_idx].ast_cache,
+            &full,
+            total_bytes,
+            path_owned.as_deref(),
+        );
         extract_outline(&doc)
     };
 

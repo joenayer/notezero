@@ -155,6 +155,13 @@ pub(crate) unsafe fn handle_key_press(
     if !focused {
         return false;
     }
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    if crate::linux::large_file_gtk::is_large_file(app.tabs[idx].stats.bytes)
+        || (app.tabs[idx].full_text.is_empty()
+            && (app.gtk.gtk_text_buffer_get_char_count)(src_buf) > 0)
+    {
+        return false;
+    }
 
     // Alt+F3: Select All Occurrences of selection or word under caret
     if alt && !ctrl && !shift && keyval == GDK_KEY_F3 {
