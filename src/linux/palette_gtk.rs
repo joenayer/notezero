@@ -68,6 +68,7 @@ pub(crate) enum LinuxCommandId {
     ToggleSecretShield,
     CopyRedacted,
     ToggleSyncScroll,
+    ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinuxPaletteCommand {
@@ -133,7 +134,24 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ToggleSecretShield => ("View: Toggle Secret Shield (Mask Secrets)", "");
     C::CopyRedacted => ("Edit: Copy Redacted (Mask Secrets)", "");
     C::ToggleSyncScroll => ("View: Toggle Sync Scroll", "");
+    C::ClearRecentFiles => ("File: Clear Recent Files", "");
 };
+/// Scores a single Linux Command Palette entry against a trimmed query and its lowercase form.
+pub(crate) fn score_linux_palette_command(
+    trimmed: &str,
+    q_lower: &str,
+    cmd: &LinuxPaletteCommand,
+) -> Option<i32> {
+    let score_label = fuzzy_score(trimmed, cmd.label);
+    let score_combo = (!cmd.shortcut.is_empty())
+        .then(|| fuzzy_score(trimmed, &format!("{} {}", cmd.label, cmd.shortcut)))
+        .flatten();
+    let mut best = score_label.into_iter().chain(score_combo).max()?;
+    if cmd.label.to_ascii_lowercase().contains(q_lower) {
+        best = best.saturating_add(500);
+    }
+    Some(best)
+}
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
 /// boosting contiguous case-insensitive substring matches so exact words outrank scattered matches.
 pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPaletteCommand> {
@@ -146,14 +164,7 @@ pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPa
         .iter()
         .enumerate()
         .filter_map(|(idx, cmd)| {
-            let score_label = fuzzy_score(trimmed, cmd.label);
-            let score_combo = (!cmd.shortcut.is_empty())
-                .then(|| fuzzy_score(trimmed, &format!("{} {}", cmd.label, cmd.shortcut)))
-                .flatten();
-            let mut best = score_label.into_iter().chain(score_combo).max()?;
-            if cmd.label.to_ascii_lowercase().contains(&q_lower) {
-                best = best.saturating_add(500);
-            }
+            let best = score_linux_palette_command(trimmed, &q_lower, cmd)?;
             Some((best, idx, cmd))
         })
         .collect();
@@ -167,7 +178,7 @@ struct PaletteState {
     window: GtkWidget,
     entry: GtkWidget,
     list_box: GtkWidget,
-    filtered: Vec<LinuxCommandId>,
+    filtered: Vec<crate::linux::recent_files_gtk::LinuxPaletteAction>,
 }
 unsafe extern "C" fn destroy_child_widget(child: GtkWidget, gtk_ptr: GPointer) {
     let gtk = &*(gtk_ptr as *const GtkLib);
@@ -194,7 +205,7 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     gtk.set_accessible_name(entry, "Command Palette Search");
     (gtk.gtk_entry_set_placeholder_text)(
         entry,
-        cstr("Type a command… (Enter to run, Esc to close)").as_ptr(),
+        cstr("Type a command or recent file… (Enter to run, Esc to close)").as_ptr(),
     );
     (gtk.gtk_box_pack_start)(root, entry, 0, 0, 8);
     let scroll = (gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
@@ -241,22 +252,18 @@ unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
     let gtk_ptr: GPointer = (&app.gtk as *const GtkLib).cast_mut().cast();
     (app.gtk.gtk_container_foreach)(state.list_box, destroy_child_widget, gtk_ptr);
     state.filtered.clear();
-    let matches = filter_linux_palette_commands(query);
+    let matches =
+        crate::linux::recent_files_gtk::filter_palette_actions(query, &app.settings.recent_files);
     if matches.is_empty() {
-        let lbl = (app.gtk.gtk_label_new)(cstr("(No matching commands)").as_ptr());
+        let lbl = (app.gtk.gtk_label_new)(cstr("(No matching commands or recent files)").as_ptr());
         (app.gtk.gtk_label_set_xalign)(lbl, 0.0);
         (app.gtk.gtk_list_box_insert)(state.list_box, lbl, -1);
     } else {
-        for cmd in matches {
-            let row_text = if cmd.shortcut.is_empty() {
-                cmd.label.to_owned()
-            } else {
-                format!("{}   [{}]", cmd.label, cmd.shortcut)
-            };
-            let lbl = (app.gtk.gtk_label_new)(cstr(&row_text).as_ptr());
+        for row in matches {
+            let lbl = (app.gtk.gtk_label_new)(cstr(&row.label).as_ptr());
             (app.gtk.gtk_label_set_xalign)(lbl, 0.0);
             (app.gtk.gtk_list_box_insert)(state.list_box, lbl, -1);
-            state.filtered.push(cmd.id);
+            state.filtered.push(row.action);
         }
     }
     (app.gtk.gtk_widget_show_all)(state.list_box);
@@ -279,7 +286,10 @@ pub(crate) unsafe fn close_command_palette(app: &mut LinuxApp) {
         (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
     }
 }
-unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxCommandId) {
+unsafe fn run_action_and_close(
+    state_ptr: *mut PaletteState,
+    action: crate::linux::recent_files_gtk::LinuxPaletteAction,
+) {
     if state_ptr.is_null() {
         return;
     }
@@ -289,9 +299,16 @@ unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxComma
         return;
     }
     // Destroy the palette window via raw pointer (with zero live &PaletteState reference)
-    // so on_palette_destroy safely frees Box<PaletteState> before running the command.
+    // so on_palette_destroy safely frees Box<PaletteState> before running the action.
     ((*app_ptr).gtk.gtk_widget_destroy)(window);
-    execute_linux_command(&mut *app_ptr, cmd_id);
+    match action {
+        crate::linux::recent_files_gtk::LinuxPaletteAction::Command(cmd_id) => {
+            execute_linux_command(&mut *app_ptr, cmd_id);
+        }
+        crate::linux::recent_files_gtk::LinuxPaletteAction::OpenRecent(path) => {
+            crate::linux::recent_files_gtk::open_recent_file(&mut *app_ptr, &path);
+        }
+    }
 }
 unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
     use crate::linux::{
@@ -366,6 +383,7 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::ToggleSecretShield => crate::linux::secret_shield_gtk::toggle_secret_shield(app),
         C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
         C::ToggleSyncScroll => crate::linux::sync_scroll_gtk::toggle_sync_scroll(app),
+        C::ClearRecentFiles => crate::linux::recent_files_gtk::clear_recent_files(app),
     }
 }
 unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
@@ -393,8 +411,8 @@ unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
     } else {
         (gtk.gtk_list_box_row_get_index)(sel).max(0) as usize
     };
-    if let Some(cmd_id) = (&*s).filtered.get(idx).copied() {
-        run_command_and_close(s, cmd_id);
+    if let Some(action) = (&*s).filtered.get(idx).cloned() {
+        run_action_and_close(s, action);
     }
 }
 unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data: GPointer) {
@@ -403,11 +421,11 @@ unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data
         return;
     }
     let idx = ((*(*s).app).gtk.gtk_list_box_row_get_index)(row);
-    if let Some(cmd_id) = usize::try_from(idx)
+    if let Some(action) = usize::try_from(idx)
         .ok()
-        .and_then(|i| (&*s).filtered.get(i).copied())
+        .and_then(|i| (&*s).filtered.get(i).cloned())
     {
-        run_command_and_close(s, cmd_id);
+        run_action_and_close(s, action);
     }
 }
 unsafe extern "C" fn on_palette_key_press(_w: GPointer, ev: GPointer, data: GPointer) -> c_int {
@@ -473,6 +491,7 @@ mod tests {
             LinuxCommandId::ToggleSecretShield,
             LinuxCommandId::CopyRedacted,
             LinuxCommandId::ToggleSyncScroll,
+            LinuxCommandId::ClearRecentFiles,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -500,6 +519,7 @@ mod tests {
             ("secret shield", C::ToggleSecretShield),
             ("copy redacted", C::CopyRedacted),
             ("sync scroll", C::ToggleSyncScroll),
+            ("clear recent", C::ClearRecentFiles),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),

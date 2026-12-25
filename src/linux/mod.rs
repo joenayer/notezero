@@ -17,6 +17,7 @@ mod quick_open_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
 mod reader_tags;
+mod recent_files_gtk;
 mod replace_in_files_gtk;
 mod secret_shield_gtk;
 mod session_io;
@@ -250,12 +251,13 @@ impl LinuxApp {
             self.refresh_reader_and_status(page_idx as usize);
         }
     }
-    unsafe fn open_path(&mut self, path: &str) {
+    pub(crate) unsafe fn open_path(&mut self, path: &str) {
         let tab_paths: Vec<Option<&str>> = self.tabs.iter().map(|t| t.path.as_deref()).collect();
         if let Some(existing_idx) = reader_interactive::find_open_tab_index(&tab_paths, path) {
             (self.gtk.gtk_notebook_set_current_page)(self.notebook, existing_idx as c_int);
             self.refresh_reader_and_status(existing_idx);
             tab_ops_gtk::focus_tab_pane(self, existing_idx);
+            recent_files_gtk::record_recent_file(self, path);
             return;
         }
         let bytes = match std::fs::read(path) {
@@ -322,10 +324,12 @@ impl LinuxApp {
         if is_ro {
             reader_interactive::mark_last_tab_read_only(self);
         }
+        recent_files_gtk::record_recent_file(self, path);
     }
     unsafe fn save_active(&mut self, save_as: bool) {
         if reader_interactive::save_active_tab(self, save_as) {
             watch_and_compare_gtk::sync_active_watch_stamp(self);
+            recent_files_gtk::record_active_tab_recent(self);
         }
     }
     unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
