@@ -789,6 +789,7 @@ def main() -> int:
     check_v084_issue_165_linux_tab_click_close_focus_guard(errors)
     check_v084_issue_167_linux_transient_status_notice_guard(errors)
     check_v084_issue_169_linux_mode_switch_focus_guard(errors)
+    check_v084_linux_secret_shield_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -798,7 +799,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (97/97): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (98/98): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3239,6 +3240,169 @@ def check_v084_issue_169_linux_mode_switch_focus_guard(errors: list[str]) -> Non
             errors.append(
                 "Rule 97 (Issue #169): unit test issue_169_mode_switch_focus_restoration_guards in src/linux/focus_and_goto_gtk.rs must assert both should_restore_focus_on_mode_change and startup_focus_uses_source"
             )
+
+
+def check_v084_linux_secret_shield_parity_guard(errors: list[str]) -> None:
+    """Rule 98: Linux GTK 3 Secret Shield toggle, Copy Redacted, and Reader mask_secrets plumbing."""
+    required_files = [
+        "src/linux/mod.rs",
+        "src/linux/large_file_gtk.rs",
+        "src/linux/outline_and_bookmarks_gtk.rs",
+        "src/linux/secret_shield_gtk.rs",
+        "src/linux/palette_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 98: missing {rel}")
+            return
+        sources[rel] = _strip_rust_comments(p.read_text(encoding="utf-8"))
+
+    mod_src = sources["src/linux/mod.rs"]
+    app_struct = _extract_rust_fn_body(mod_src, "struct LinuxApp")
+    run_body = _extract_rust_fn_body(mod_src, "pub fn run(")
+    if (
+        app_struct is None
+        or "mask_secrets: bool" not in app_struct
+        or run_body is None
+        or "mask_secrets: true" not in run_body
+    ):
+        errors.append(
+            "Rule 98: LinuxApp in src/linux/mod.rs must declare mask_secrets: bool and initialize mask_secrets: true in run()"
+        )
+
+    lf_src = sources["src/linux/large_file_gtk.rs"]
+    capped_body = _extract_rust_fn_body(
+        lf_src, "pub(crate) fn parse_reader_document_capped("
+    )
+    if (
+        capped_body is None
+        or "parse_document_with_options(text, path, mask_secrets)" not in capped_body
+        or "parse_document_with_options(prefix, path, mask_secrets)" not in capped_body
+    ):
+        errors.append(
+            "Rule 98: parse_reader_document_capped() in src/linux/large_file_gtk.rs must forward mask_secrets to parse_document_with_options() on both normal and capped paths"
+        )
+    refresh_body = _extract_rust_fn_body(
+        lf_src, "pub(crate) unsafe fn sync_reader_pane("
+    )
+    if refresh_body is None or "app.mask_secrets" not in refresh_body:
+        errors.append(
+            "Rule 98: sync_reader_pane() in src/linux/large_file_gtk.rs must pass app.mask_secrets"
+        )
+
+    ob_src = sources["src/linux/outline_and_bookmarks_gtk.rs"]
+    outline_body = _extract_rust_fn_body(
+        ob_src, "pub(crate) unsafe fn refresh_outline("
+    )
+    if (
+        outline_body is None
+        or "parse_reader_document_capped(" not in outline_body
+        or "app.mask_secrets" not in outline_body
+    ):
+        errors.append(
+            "Rule 98: refresh_outline() in src/linux/outline_and_bookmarks_gtk.rs must pass app.mask_secrets to parse_reader_document_capped()"
+        )
+
+    si_src = sources["src/linux/secret_shield_gtk.rs"]
+    extracted: dict[str, str] = {}
+    for sig, must_list in [
+        (
+            "pub(crate) fn format_copy_redacted_notice(",
+            [
+                "Copied text (no secrets detected)",
+                "Copied redacted text (1 secret masked)",
+                "secrets masked)",
+            ],
+        ),
+        (
+            "pub(crate) fn format_secret_shield_notice(",
+            [
+                "Secret Shield: ON (detected secrets masked)",
+                "Secret Shield: OFF (showing raw secrets)",
+            ],
+        ),
+        (
+            "pub(crate) fn prepare_redacted_clipboard(",
+            [
+                "redact_text(",
+                "sanitize_for_gtk_utf8(",
+                "format_copy_redacted_notice(",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn copy_redacted_active_tab(",
+            [
+                "prepare_redacted_clipboard(",
+                "c_int::try_from(",
+                "gtk_clipboard_set_text",
+                "payload.as_ptr()",
+                "set_status_notice(",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn toggle_secret_shield(",
+            [
+                "app.mask_secrets = !app.mask_secrets",
+                "revealed_secrets.clear()",
+                "ast_cache.invalidate()",
+                "reader_rendered = false",
+                "refresh_reader_and_status(",
+                "set_status_notice(",
+                "format_secret_shield_notice(",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(si_src, sig)
+        if body is None:
+            errors.append(f"Rule 98: {sig!r} missing in src/linux/secret_shield_gtk.rs")
+        else:
+            extracted[sig] = body
+            for must in must_list:
+                if must not in body:
+                    errors.append(
+                        f"Rule 98: {sig!r} in src/linux/secret_shield_gtk.rs must reference {must!r}"
+                    )
+
+    toggle_body = extracted.get("pub(crate) unsafe fn toggle_secret_shield(")
+    if toggle_body is not None and all(
+        k in toggle_body
+        for k in [
+            "app.mask_secrets = !app.mask_secrets",
+            "revealed_secrets.clear()",
+            "ast_cache.invalidate()",
+            "reader_rendered = false",
+            "refresh_reader_and_status(",
+            "set_status_notice(",
+        ]
+    ):
+        refresh_pos = toggle_body.index("refresh_reader_and_status(")
+        notice_pos = toggle_body.index("set_status_notice(")
+        if not (
+            toggle_body.index("app.mask_secrets = !app.mask_secrets") < refresh_pos
+            and toggle_body.index("revealed_secrets.clear()") < refresh_pos
+            and toggle_body.index("ast_cache.invalidate()") < refresh_pos
+            and toggle_body.index("reader_rendered = false") < refresh_pos
+            and refresh_pos < notice_pos
+        ):
+            errors.append(
+                "Rule 98: toggle_secret_shield() must flip mask_secrets and invalidate all tabs before refresh_reader_and_status(), and call set_status_notice() after"
+            )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_body = _extract_rust_fn_body(pal_src, "unsafe fn execute_linux_command(")
+    if (
+        exec_body is None
+        or "C::ToggleSecretShield => crate::linux::secret_shield_gtk::toggle_secret_shield(app)"
+        not in exec_body
+        or "C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app)"
+        not in exec_body
+    ):
+        errors.append(
+            "Rule 98: execute_linux_command() in src/linux/palette_gtk.rs must dispatch C::ToggleSecretShield and C::CopyRedacted to secret_shield_gtk"
+        )
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

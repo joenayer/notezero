@@ -65,6 +65,8 @@ pub(crate) enum LinuxCommandId {
     CopyFilePath,
     CloseOtherTabs,
     CloseTabsToRight,
+    ToggleSecretShield,
+    CopyRedacted,
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinuxPaletteCommand {
@@ -72,164 +74,64 @@ pub(crate) struct LinuxPaletteCommand {
     pub(crate) label: &'static str,
     pub(crate) shortcut: &'static str,
 }
-const fn cmd(
-    id: LinuxCommandId,
-    label: &'static str,
-    shortcut: &'static str,
-) -> LinuxPaletteCommand {
-    LinuxPaletteCommand {
-        id,
-        label,
-        shortcut,
-    }
+macro_rules! palette_cmds {
+    ($($id:expr => ($label:expr, $shortcut:expr);)*) => {
+        &[$(LinuxPaletteCommand { id: $id, label: $label, shortcut: $shortcut }),*]
+    };
 }
 use LinuxCommandId as C;
-pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
-    cmd(
-        C::ToggleOutline,
-        "View: Toggle Document / Code Outline Sidebar",
-        "Ctrl+Shift+O",
-    ),
-    cmd(
-        C::ToggleBookmark,
-        "Bookmarks: Toggle Bookmark on Current Line",
-        "Ctrl+F2",
-    ),
-    cmd(C::NextBookmark, "Bookmarks: Jump to Next Bookmark", "F2"),
-    cmd(
-        C::PrevBookmark,
-        "Bookmarks: Jump to Previous Bookmark",
-        "Shift+F2",
-    ),
-    cmd(
-        C::ClearBookmarks,
-        "Bookmarks: Clear All Bookmarks in Tab",
-        "",
-    ),
-    cmd(
-        C::CycleEncoding,
-        "Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)",
-        "",
-    ),
-    cmd(
-        C::CycleLineEnding,
-        "Line Ending: Cycle EOL (LF / CRLF / CR)",
-        "",
-    ),
-    cmd(C::ToggleWordWrap, "View: Toggle Word Wrap", "Alt+Z"),
-    cmd(C::CycleTheme, "Theme: Cycle Dark / Light / Paper", ""),
-    cmd(
-        C::CycleViewMode,
-        "View: Cycle Split / Reader / Source",
-        "F11",
-    ),
-    cmd(
-        C::FindInFiles,
-        "Search: Find / Replace in Files",
-        "Ctrl+Shift+F",
-    ),
-    cmd(C::ExportHtml, "Export: Save Rendered HTML", "Ctrl+E"),
-    cmd(C::ExportPdf, "Export: Save Rendered PDF", "Alt+Ctrl+E"),
-    cmd(C::NewTab, "File: New Tab", "Ctrl+N"),
-    cmd(C::SaveAs, "File: Save As…", "Ctrl+Shift+S"),
-    cmd(C::ToggleFold, "Code: Toggle Fold at Cursor", "Ctrl+Shift+["),
-    cmd(C::UnfoldAll, "Code: Unfold All Regions", "Ctrl+Shift+]"),
-    cmd(C::ReloadFromDisk, "File: Reload Active Tab from Disk", ""),
-    cmd(
-        C::ToggleSplitCompare,
-        "Compare: Toggle Split-View Two-Document Compare",
-        "Ctrl+Alt+D",
-    ),
-    cmd(
-        C::ToggleCloneView,
-        "View: Clone Active Tab to Other View",
-        "Ctrl+Alt+C",
-    ),
-    cmd(
-        C::NextDiffHunk,
-        "Compare: Jump to Next Difference Hunk",
-        "Alt+F7",
-    ),
-    cmd(
-        C::PrevDiffHunk,
-        "Compare: Jump to Previous Difference Hunk",
-        "Shift+Alt+F7",
-    ),
-    cmd(
-        C::MacroToggleRecord,
-        "Macro: Start / Stop Recording",
-        "Ctrl+Shift+R",
-    ),
-    cmd(
-        C::MacroPlayback,
-        "Macro: Playback Last Recorded Macro",
-        "Ctrl+Alt+P",
-    ),
-    cmd(C::MacroSave, "Macro: Save Macro (.nzmacro)…", ""),
-    cmd(C::MacroLoad, "Macro: Load Macro (.nzmacro)…", ""),
-    cmd(C::CleanAiOutput, "Transform: Clean AI Output", ""),
-    cmd(C::FormatJson, "Transform: Format JSON Pretty", ""),
-    cmd(C::SortLinesAsc, "Lines: Sort Lines Ascending", ""),
-    cmd(C::DedupeLines, "Lines: Remove Duplicate Lines", ""),
-    cmd(C::RemoveEmptyLines, "Lines: Remove Empty Lines", ""),
-    cmd(
-        C::TrimTrailingWhitespace,
-        "Lines: Trim Trailing Whitespace",
-        "",
-    ),
-    cmd(
-        C::SpellcheckDocument,
-        "Tools: Spellcheck Active Document",
-        "F7",
-    ),
-    cmd(
-        C::ToggleSpellcheck,
-        "Tools: Toggle OS Spellcheck for Code Files",
-        "",
-    ),
-    cmd(
-        C::PrintDocument,
-        "File: Print Active Document (CUPS / Visual PDF)",
-        "Ctrl+P",
-    ),
-    cmd(C::PrintPreview, "File: Print Preview (Visual PDF)", ""),
-    cmd(
-        C::WorkspaceToggle,
-        "View: Toggle Workspace Tree Sidebar",
-        "Ctrl+B",
-    ),
-    cmd(
-        C::WorkspaceOpenFolder,
-        "Workspace: Open Folder as Workspace…",
-        "",
-    ),
-    cmd(C::WorkspaceRefresh, "Workspace: Refresh Folder Tree", ""),
-    cmd(
-        C::WorkspaceQuickOpen,
-        "Workspace: Quick Open File…",
-        "Ctrl+Alt+O",
-    ),
-    cmd(C::GoToLine, "Navigation: Go To Line…", "Ctrl+G"),
-    cmd(C::ToggleFocusMode, "View: Toggle Focus Mode (Typora)", "F8"),
-    cmd(
-        C::ToggleTypewriterMode,
-        "View: Toggle Typewriter Mode (Typora)",
-        "F9",
-    ),
-    cmd(C::ReopenClosedTab, "Tab: Reopen Closed Tab", "Ctrl+Shift+T"),
-    cmd(
-        C::ToggleReadOnly,
-        "File: Toggle Read-Only Mode",
-        "Ctrl+Alt+R",
-    ),
-    cmd(C::CopyFilePath, "File: Copy Active File Path", ""),
-    cmd(C::CloseOtherTabs, "Tab: Close Other Clean Tabs", ""),
-    cmd(
-        C::CloseTabsToRight,
-        "Tab: Close Clean Tabs to the Right",
-        "",
-    ),
-];
+pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! {
+    C::ToggleOutline => ("View: Toggle Document / Code Outline Sidebar", "Ctrl+Shift+O");
+    C::ToggleBookmark => ("Bookmarks: Toggle Bookmark on Current Line", "Ctrl+F2");
+    C::NextBookmark => ("Bookmarks: Jump to Next Bookmark", "F2");
+    C::PrevBookmark => ("Bookmarks: Jump to Previous Bookmark", "Shift+F2");
+    C::ClearBookmarks => ("Bookmarks: Clear All Bookmarks in Tab", "");
+    C::CycleEncoding => ("Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)", "");
+    C::CycleLineEnding => ("Line Ending: Cycle EOL (LF / CRLF / CR)", "");
+    C::ToggleWordWrap => ("View: Toggle Word Wrap", "Alt+Z");
+    C::CycleTheme => ("Theme: Cycle Dark / Light / Paper", "");
+    C::CycleViewMode => ("View: Cycle Split / Reader / Source", "F11");
+    C::FindInFiles => ("Search: Find / Replace in Files", "Ctrl+Shift+F");
+    C::ExportHtml => ("Export: Save Rendered HTML", "Ctrl+E");
+    C::ExportPdf => ("Export: Save Rendered PDF", "Alt+Ctrl+E");
+    C::NewTab => ("File: New Tab", "Ctrl+N");
+    C::SaveAs => ("File: Save As…", "Ctrl+Shift+S");
+    C::ToggleFold => ("Code: Toggle Fold at Cursor", "Ctrl+Shift+[");
+    C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
+    C::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
+    C::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
+    C::ToggleCloneView => ("View: Clone Active Tab to Other View", "Ctrl+Alt+C");
+    C::NextDiffHunk => ("Compare: Jump to Next Difference Hunk", "Alt+F7");
+    C::PrevDiffHunk => ("Compare: Jump to Previous Difference Hunk", "Shift+Alt+F7");
+    C::MacroToggleRecord => ("Macro: Start / Stop Recording", "Ctrl+Shift+R");
+    C::MacroPlayback => ("Macro: Playback Last Recorded Macro", "Ctrl+Alt+P");
+    C::MacroSave => ("Macro: Save Macro (.nzmacro)…", "");
+    C::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
+    C::CleanAiOutput => ("Transform: Clean AI Output", "");
+    C::FormatJson => ("Transform: Format JSON Pretty", "");
+    C::SortLinesAsc => ("Lines: Sort Lines Ascending", "");
+    C::DedupeLines => ("Lines: Remove Duplicate Lines", "");
+    C::RemoveEmptyLines => ("Lines: Remove Empty Lines", "");
+    C::TrimTrailingWhitespace => ("Lines: Trim Trailing Whitespace", "");
+    C::SpellcheckDocument => ("Tools: Spellcheck Active Document", "F7");
+    C::ToggleSpellcheck => ("Tools: Toggle OS Spellcheck for Code Files", "");
+    C::PrintDocument => ("File: Print Active Document (CUPS / Visual PDF)", "Ctrl+P");
+    C::PrintPreview => ("File: Print Preview (Visual PDF)", "");
+    C::WorkspaceToggle => ("View: Toggle Workspace Tree Sidebar", "Ctrl+B");
+    C::WorkspaceOpenFolder => ("Workspace: Open Folder as Workspace…", "");
+    C::WorkspaceRefresh => ("Workspace: Refresh Folder Tree", "");
+    C::WorkspaceQuickOpen => ("Workspace: Quick Open File…", "Ctrl+Alt+O");
+    C::GoToLine => ("Navigation: Go To Line…", "Ctrl+G");
+    C::ToggleFocusMode => ("View: Toggle Focus Mode (Typora)", "F8");
+    C::ToggleTypewriterMode => ("View: Toggle Typewriter Mode (Typora)", "F9");
+    C::ReopenClosedTab => ("Tab: Reopen Closed Tab", "Ctrl+Shift+T");
+    C::ToggleReadOnly => ("File: Toggle Read-Only Mode", "Ctrl+Alt+R");
+    C::CopyFilePath => ("File: Copy Active File Path", "");
+    C::CloseOtherTabs => ("Tab: Close Other Clean Tabs", "");
+    C::CloseTabsToRight => ("Tab: Close Clean Tabs to the Right", "");
+    C::ToggleSecretShield => ("View: Toggle Secret Shield (Mask Secrets)", "");
+    C::CopyRedacted => ("Edit: Copy Redacted (Mask Secrets)", "");
+};
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
 /// boosting contiguous case-insensitive substring matches so exact words outrank scattered matches.
 pub(crate) fn filter_linux_palette_commands(query: &str) -> Vec<&'static LinuxPaletteCommand> {
@@ -308,16 +210,17 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     populate_palette(&mut state, "");
     let state_ptr: GPointer = Box::into_raw(state).cast();
     (*app_ptr).palette_state = state_ptr;
-    let cb2 = |f: unsafe extern "C" fn(GPointer, GPointer)| -> GCallback {
-        std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer), GCallback>(f)
-    };
+    type Cb2 = unsafe extern "C" fn(GPointer, GPointer);
+    type Cb3 = unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int;
+    type CbRow = unsafe extern "C" fn(GPointer, GPointer, GPointer);
+    let cb2 = |f: Cb2| -> GCallback { std::mem::transmute::<Cb2, GCallback>(f) };
+    let cb3 = |f: Cb3| -> GCallback { std::mem::transmute::<Cb3, GCallback>(f) };
+    let cbr = |f: CbRow| -> GCallback { std::mem::transmute::<CbRow, GCallback>(f) };
     gtk.connect(window, "destroy", cb2(on_palette_destroy), state_ptr);
     gtk.connect(
         window,
         "key-press-event",
-        std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int, GCallback>(
-            on_palette_key_press,
-        ),
+        cb3(on_palette_key_press),
         state_ptr,
     );
     gtk.connect(entry, "changed", cb2(on_palette_changed), state_ptr);
@@ -325,9 +228,7 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     gtk.connect(
         list_box,
         "row-activated",
-        std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer, GPointer), GCallback>(
-            on_palette_row_activated,
-        ),
+        cbr(on_palette_row_activated),
         state_ptr,
     );
     (gtk.gtk_widget_show_all)(window);
@@ -391,7 +292,10 @@ unsafe fn run_command_and_close(state_ptr: *mut PaletteState, cmd_id: LinuxComma
     execute_linux_command(&mut *app_ptr, cmd_id);
 }
 unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
-    use crate::linux::outline_and_bookmarks_gtk as ob;
+    use crate::linux::{
+        focus_and_goto_gtk as fg, outline_and_bookmarks_gtk as ob, tab_ops_gtk as tab,
+        workspace_tree_gtk as ws,
+    };
     match cmd {
         C::ToggleOutline => ob::toggle_outline(app),
         C::ToggleBookmark => ob::toggle_bookmark_active(app),
@@ -445,20 +349,20 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::ToggleSpellcheck => crate::linux::spellcheck_gtk::toggle_spellcheck_active(app),
         C::PrintDocument => crate::linux::print_gtk::print_active_tab(app),
         C::PrintPreview => crate::linux::print_gtk::print_preview_active_tab(app),
-        C::WorkspaceToggle => crate::linux::workspace_tree_gtk::toggle_workspace_tree(app),
-        C::WorkspaceOpenFolder => {
-            crate::linux::workspace_tree_gtk::open_workspace_folder_dialog(app)
-        }
-        C::WorkspaceRefresh => crate::linux::workspace_tree_gtk::refresh_workspace(app),
-        C::WorkspaceQuickOpen => crate::linux::workspace_tree_gtk::open_quick_open_dialog(app),
-        C::GoToLine => crate::linux::focus_and_goto_gtk::open_goto_line_dialog(app),
-        C::ToggleFocusMode => crate::linux::focus_and_goto_gtk::toggle_focus_mode(app),
-        C::ToggleTypewriterMode => crate::linux::focus_and_goto_gtk::toggle_typewriter_mode(app),
-        C::ReopenClosedTab => crate::linux::tab_ops_gtk::reopen_closed_tab(app),
-        C::ToggleReadOnly => crate::linux::tab_ops_gtk::toggle_read_only_active(app),
-        C::CopyFilePath => crate::linux::tab_ops_gtk::copy_active_tab_path(app),
-        C::CloseOtherTabs => crate::linux::tab_ops_gtk::close_other_tabs(app),
-        C::CloseTabsToRight => crate::linux::tab_ops_gtk::close_tabs_to_right(app),
+        C::WorkspaceToggle => ws::toggle_workspace_tree(app),
+        C::WorkspaceOpenFolder => ws::open_workspace_folder_dialog(app),
+        C::WorkspaceRefresh => ws::refresh_workspace(app),
+        C::WorkspaceQuickOpen => ws::open_quick_open_dialog(app),
+        C::GoToLine => fg::open_goto_line_dialog(app),
+        C::ToggleFocusMode => fg::toggle_focus_mode(app),
+        C::ToggleTypewriterMode => fg::toggle_typewriter_mode(app),
+        C::ReopenClosedTab => tab::reopen_closed_tab(app),
+        C::ToggleReadOnly => tab::toggle_read_only_active(app),
+        C::CopyFilePath => tab::copy_active_tab_path(app),
+        C::CloseOtherTabs => tab::close_other_tabs(app),
+        C::CloseTabsToRight => tab::close_tabs_to_right(app),
+        C::ToggleSecretShield => crate::linux::secret_shield_gtk::toggle_secret_shield(app),
+        C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
     }
 }
 unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
@@ -563,6 +467,8 @@ mod tests {
             LinuxCommandId::WorkspaceOpenFolder,
             LinuxCommandId::WorkspaceRefresh,
             LinuxCommandId::WorkspaceQuickOpen,
+            LinuxCommandId::ToggleSecretShield,
+            LinuxCommandId::CopyRedacted,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -587,6 +493,8 @@ mod tests {
             ("spellcheck", C::SpellcheckDocument),
             ("workspace tree", C::WorkspaceToggle),
             ("quick open", C::WorkspaceQuickOpen),
+            ("secret shield", C::ToggleSecretShield),
+            ("copy redacted", C::CopyRedacted),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),

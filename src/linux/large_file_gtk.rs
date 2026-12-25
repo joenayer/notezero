@@ -234,13 +234,14 @@ pub(crate) fn parse_reader_document_capped(
     text: &str,
     total_bytes: usize,
     path: Option<&str>,
+    mask_secrets: bool,
 ) -> Document {
     let effective_total = total_bytes.max(text.len());
     if effective_total <= READER_PREVIEW_MAX_BYTES {
-        return cache.parse_document(text, path);
+        return cache.parse_document_with_options(text, path, mask_secrets);
     }
     let prefix = slice_reader_prefix(text, READER_PREVIEW_MAX_BYTES);
-    let mut doc = cache.parse_document(prefix, path);
+    let mut doc = cache.parse_document_with_options(prefix, path, mask_secrets);
     let size_label = format_file_size(effective_total);
     doc.blocks.insert(
         0,
@@ -422,6 +423,7 @@ pub(crate) unsafe fn sync_reader_pane(app: &mut LinuxApp, idx: usize) {
         &text,
         tab.stats.bytes,
         tab.path.as_deref(),
+        app.mask_secrets,
     );
     let rdr_buf = (app.gtk.gtk_text_view_get_buffer)(tab.rdr_view);
     let (hits, headings) = crate::linux::reader_tags::render_document_rich(
@@ -535,13 +537,10 @@ mod tests {
         let mut cache = IncrementalReaderCache::new();
         let line = "{\"hospital\":\"NYP\",\"code\":\"99213\",\"rate\":123.45}\n";
         let big = line.repeat(8000); // ~384 KiB > 256 KiB
-        let doc =
-            parse_reader_document_capped(&mut cache, &big, 20 * 1024 * 1024, Some("mrf.json"));
+        let doc = parse_reader_document_capped(&mut cache, &big, 20 << 20, Some("mrf.json"), true);
         match doc.blocks.first() {
             Some(DocBlock::Badge { label, ok, detail }) => {
-                assert!(label.contains("20.0 MB"));
-                assert!(!ok);
-                assert!(detail.contains("256 KB"));
+                assert!(label.contains("20.0 MB") && !ok && detail.contains("256 KB"));
             }
             other => panic!("expected large-file truncation badge, got {other:?}"),
         }
@@ -572,12 +571,8 @@ mod tests {
 
         let prefix = slice_reader_prefix("ab\n€€€€", 5);
         assert_eq!(prefix, "ab\n");
-        let small = parse_reader_document_capped(
-            &mut IncrementalReaderCache::new(),
-            "# Hi\n",
-            5,
-            Some("a.md"),
-        );
+        let mut cache = IncrementalReaderCache::new();
+        let small = parse_reader_document_capped(&mut cache, "# Hi\n", 5, Some("a.md"), true);
         assert!(!matches!(
             small.blocks.first(),
             Some(DocBlock::Badge { .. })
