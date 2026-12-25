@@ -22,6 +22,7 @@ mod session_io;
 mod single_instance;
 mod source_highlight;
 mod spellcheck_gtk;
+mod text_ops_gtk;
 mod watch_and_compare_gtk;
 mod workspace_tree_gtk;
 use gtk_ffi::{
@@ -126,7 +127,6 @@ impl LinuxApp {
     unsafe fn add_tab(&mut self, path: Option<String>, text: &str, enc: Encoding, eol: LineEnding) {
         self.add_tab_with_stats(path, text, enc, eol, None);
     }
-
     unsafe fn add_tab_with_stats(
         &mut self,
         path: Option<String>,
@@ -147,7 +147,6 @@ impl LinuxApp {
             path.as_deref(),
             large_file_gtk::slice_reader_prefix(text, 8192),
         );
-
         let paned = (self.gtk.gtk_paned_new)(GTK_ORIENTATION_HORIZONTAL);
         let src_scroll =
             (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
