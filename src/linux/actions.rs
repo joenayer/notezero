@@ -228,6 +228,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             return 1;
         }
     }
+    if keyval == GDK_KEY_F7 && !ctrl && !alt && !shift {
+        crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app);
+        return 1;
+    }
     if keyval == GDK_KEY_F11 {
         app.mode = match app.mode {
             ReaderMode::Split => ReaderMode::Reader,

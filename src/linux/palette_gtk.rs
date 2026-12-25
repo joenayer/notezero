@@ -51,6 +51,8 @@ pub(crate) enum LinuxCommandId {
     DedupeLines,
     RemoveEmptyLines,
     TrimTrailingWhitespace,
+    SpellcheckDocument,
+    ToggleSpellcheck,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -165,6 +167,16 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
     cmd(
         C::TrimTrailingWhitespace,
         "Lines: Trim Trailing Whitespace",
+        "",
+    ),
+    cmd(
+        C::SpellcheckDocument,
+        "Tools: Spellcheck Active Document",
+        "F7",
+    ),
+    cmd(
+        C::ToggleSpellcheck,
+        "Tools: Toggle OS Spellcheck for Code Files",
         "",
     ),
 ];
@@ -408,26 +420,17 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::FormatJson => {
             macros_gtk::run_macro_step_active(app, MacroStep::FormatJson, "Formatted JSON")
         }
-        C::SortLinesAsc => macros_gtk::run_macro_step_active(
-            app,
-            MacroStep::LineOp(MacroLineOp::SortAsc),
-            "Sorted lines",
-        ),
-        C::DedupeLines => macros_gtk::run_macro_step_active(
-            app,
-            MacroStep::LineOp(MacroLineOp::Dedupe),
-            "Removed duplicates",
-        ),
-        C::RemoveEmptyLines => macros_gtk::run_macro_step_active(
-            app,
-            MacroStep::LineOp(MacroLineOp::RemoveEmpty),
-            "Removed empty lines",
-        ),
-        C::TrimTrailingWhitespace => macros_gtk::run_macro_step_active(
-            app,
-            MacroStep::LineOp(MacroLineOp::TrimTrailing),
-            "Trimmed trailing whitespace",
-        ),
+        C::SortLinesAsc | C::DedupeLines | C::RemoveEmptyLines | C::TrimTrailingWhitespace => {
+            let (op, msg) = match cmd {
+                C::SortLinesAsc => (MacroLineOp::SortAsc, "Sorted lines"),
+                C::DedupeLines => (MacroLineOp::Dedupe, "Removed duplicates"),
+                C::RemoveEmptyLines => (MacroLineOp::RemoveEmpty, "Removed empty lines"),
+                _ => (MacroLineOp::TrimTrailing, "Trimmed trailing whitespace"),
+            };
+            macros_gtk::run_macro_step_active(app, MacroStep::LineOp(op), msg);
+        }
+        C::SpellcheckDocument => crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app),
+        C::ToggleSpellcheck => crate::linux::spellcheck_gtk::toggle_spellcheck_active(app),
     }
 }
 
@@ -456,14 +459,9 @@ unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
         let app = &*state.app;
         let selected = (app.gtk.gtk_list_box_get_selected_row)(state.list_box);
         let idx = if selected.is_null() {
-            0usize
+            0
         } else {
-            let raw_idx = (app.gtk.gtk_list_box_row_get_index)(selected);
-            if raw_idx >= 0 {
-                raw_idx as usize
-            } else {
-                0usize
-            }
+            (app.gtk.gtk_list_box_row_get_index)(selected).max(0) as usize
         };
         state.filtered.get(idx).copied()
     };
@@ -562,6 +560,8 @@ mod tests {
             LinuxCommandId::DedupeLines,
             LinuxCommandId::RemoveEmptyLines,
             LinuxCommandId::TrimTrailingWhitespace,
+            LinuxCommandId::SpellcheckDocument,
+            LinuxCommandId::ToggleSpellcheck,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -584,6 +584,7 @@ mod tests {
             ("playback", C::MacroPlayback),
             ("save macro", C::MacroSave),
             ("load macro", C::MacroLoad),
+            ("spellcheck", C::SpellcheckDocument),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),
