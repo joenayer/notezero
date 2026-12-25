@@ -22,6 +22,7 @@ mod session_io;
 mod single_instance;
 mod source_highlight;
 mod spellcheck_gtk;
+mod tab_ops_gtk;
 mod text_ops_gtk;
 mod watch_and_compare_gtk;
 mod workspace_tree_gtk;
@@ -104,6 +105,7 @@ struct LinuxApp {
     pub(crate) spellcheck_enabled: bool,
     pub(crate) workspace: workspace_tree_gtk::WorkspaceSidebar,
     pub(crate) focus: focus_and_goto_gtk::FocusModeState,
+    pub(crate) closed_tabs: tab_ops_gtk::ClosedTabHistory,
 }
 impl LinuxApp {
     unsafe fn apply_theme(&mut self) {
@@ -152,29 +154,24 @@ impl LinuxApp {
             (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
         let rdr_scroll =
             (self.gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
-
         let src_view = (self.gtk.gtk_text_view_new)();
         self.gtk.set_accessible_name(src_view, "Editor");
         large_file_gtk::configure_source_view(&self.gtk, src_view, self.word_wrap, text.len());
         (self.gtk.gtk_container_add)(src_scroll, src_view);
-
         let rdr_view = (self.gtk.gtk_text_view_new)();
         self.gtk.set_accessible_name(rdr_view, "Reader View");
         (self.gtk.gtk_text_view_set_editable)(rdr_view, 0);
         (self.gtk.gtk_text_view_set_wrap_mode)(rdr_view, GTK_WRAP_WORD);
         reader_interactive::configure_reader_view(&self.gtk, rdr_view);
         (self.gtk.gtk_container_add)(rdr_scroll, rdr_view);
-
         let self_ptr: GPointer = (self as *mut LinuxApp).cast();
         let (src_wrap, gutter_area) =
             fold_gutter_gtk::build_gutter_widget(self, src_scroll, self_ptr);
         (self.gtk.gtk_paned_pack1)(paned, src_wrap, 1, 0);
         (self.gtk.gtk_paned_pack2)(paned, rdr_scroll, 1, 0);
-
         let tab_lbl = (self.gtk.gtk_label_new)(cstr(&title).as_ptr());
         let page_idx = (self.gtk.gtk_notebook_append_page)(self.notebook, paned, tab_lbl);
         (self.gtk.gtk_widget_show_all)(paned);
-
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(src_view);
         {
             let _suppress = gtk_ffi::SuppressChangeGuard::enter();
@@ -189,7 +186,6 @@ impl LinuxApp {
                 );
             }
         }
-
         self.gtk.connect(
             src_buf,
             "changed",
@@ -200,7 +196,6 @@ impl LinuxApp {
         );
         source_highlight::connect_editor_assist(&self.gtk, src_view, src_buf, self_ptr);
         reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
-
         let watch = watch_and_compare_gtk::TabWatchState::from_path(path.as_deref());
         self.tabs.push(LinuxTab {
             path,
@@ -245,7 +240,6 @@ impl LinuxApp {
             self.refresh_reader_and_status(page_idx as usize);
         }
     }
-
     unsafe fn open_path(&mut self, path: &str) {
         let tab_paths: Vec<Option<&str>> = self.tabs.iter().map(|t| t.path.as_deref()).collect();
         if let Some(existing_idx) = reader_interactive::find_open_tab_index(&tab_paths, path) {
@@ -318,25 +312,21 @@ impl LinuxApp {
             reader_interactive::mark_last_tab_read_only(self);
         }
     }
-
     unsafe fn save_active(&mut self, save_as: bool) {
         if reader_interactive::save_active_tab(self, save_as) {
             watch_and_compare_gtk::sync_active_watch_stamp(self);
         }
     }
-
     unsafe fn choose_file(&self, action: c_int, title: &str) -> Option<String> {
         actions::choose_file(self, action, title)
     }
 }
-
 unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     session_io::cancel_recovery_timer(app);
     watch_and_compare_gtk::cancel_watch_timer(app);
     (app.gtk.gtk_main_quit)();
 }
-
 unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
     if gtk_ffi::is_change_suppressed() {
         return;
@@ -526,6 +516,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             spellcheck_enabled: true,
             workspace,
             focus: focus_and_goto_gtk::FocusModeState::default(),
+            closed_tabs: tab_ops_gtk::ClosedTabHistory::default(),
         });
         let app_ptr: GPointer = (&mut *app as *mut LinuxApp).cast();
         app.apply_theme();
