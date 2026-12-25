@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use notezero::core::encoding::decode_bytes;
 use notezero::core::session::{
     deserialize_session, serialize_session, RecoveryScheduler, SessionSnapshot, SessionTab,
     DEFAULT_RECOVERY_DEBOUNCE_MS, MAX_DRAFT_BYTES,
@@ -244,13 +243,26 @@ pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
         .iter()
         .map(|t| {
             let src_buf = (app.gtk.gtk_text_view_get_buffer)(t.src_view);
-            let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t);
             let mark = (app.gtk.gtk_text_buffer_get_insert)(src_buf);
             let mut it = GtkTextIter::zeroed();
             (app.gtk.gtk_text_buffer_get_iter_at_mark)(src_buf, &mut it, mark);
             let char_off = (app.gtk.gtk_text_iter_get_offset)(&it).max(0) as usize;
-            let cursor_byte = char_to_byte(&text, char_off);
-            let need_draft = (t.dirty || t.path.is_none()) && text.len() <= MAX_DRAFT_BYTES;
+            let is_large = crate::linux::large_file_gtk::is_large_file(t.stats.bytes);
+            let skip_full_copy =
+                t.stats.bytes > MAX_DRAFT_BYTES || (is_large && !t.dirty && t.path.is_some());
+            let (cursor_byte, draft_text) = if skip_full_copy {
+                (char_off, None)
+            } else {
+                let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t);
+                let cb = char_to_byte(&text, char_off);
+                let need_draft = (t.dirty || t.path.is_none()) && text.len() <= MAX_DRAFT_BYTES;
+                let draft = if need_draft && (!text.is_empty() || t.dirty) {
+                    Some(text)
+                } else {
+                    None
+                };
+                (cb, draft)
+            };
             SessionTab {
                 path: t.path.clone(),
                 title: t.title.clone(),
@@ -259,11 +271,7 @@ pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
                 dirty: t.dirty,
                 cursor_byte,
                 scroll_y: 0,
-                draft_text: if need_draft && (!text.is_empty() || t.dirty) {
-                    Some(text)
-                } else {
-                    None
-                },
+                draft_text,
             }
         })
         .collect();
@@ -306,22 +314,25 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
     let mut recovered_drafts = 0usize;
 
     for st in snapshot.tabs {
-        let (text, enc, eol, dirty) = if let Some(draft) = st.draft_text {
+        let (text, enc, eol, stats, dirty) = if let Some(draft) = st.draft_text {
             if st.dirty {
                 recovered_drafts += 1;
             }
-            (draft, st.encoding, st.line_ending, st.dirty)
+            let stats = notezero::core::encoding::compute_stats(&draft);
+            (draft, st.encoding, st.line_ending, stats, st.dirty)
         } else if let Some(ref file_path) = st.path {
             let Ok(disk_bytes) = std::fs::read(file_path) else {
                 continue;
             };
-            let dec = decode_bytes(&disk_bytes);
-            (dec.text, dec.encoding, dec.line_ending, false)
+            let (text, enc, eol, stats) =
+                crate::linux::large_file_gtk::fast_decode_owned(disk_bytes, None);
+            (text, enc, eol, stats, false)
         } else {
             continue;
         };
 
-        app.add_tab(st.path, &text, enc, eol);
+        let was_large = crate::linux::large_file_gtk::is_large_file(stats.bytes);
+        app.add_tab_with_stats(st.path, &text, enc, eol, Some(stats));
         if let Some(tab) = app.tabs.last_mut() {
             tab.dirty = dirty;
             if dirty {
@@ -334,6 +345,10 @@ pub(crate) unsafe fn restore_session_tabs(app: &mut LinuxApp) -> bool {
                 (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut it, char_off);
                 (app.gtk.gtk_text_buffer_select_range)(src_buf, &it, &it);
             }
+        }
+        drop(text);
+        if was_large {
+            crate::linux::large_file_gtk::release_heap_to_os();
         }
         restored_count += 1;
     }

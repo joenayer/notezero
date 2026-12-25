@@ -5,6 +5,7 @@ mod find_bar;
 mod find_in_files_dialog;
 mod fold_gutter_gtk;
 mod gtk_ffi;
+mod large_file_gtk;
 mod macros_gtk;
 mod md_live_gtk;
 mod multicursor_gtk;
@@ -28,7 +29,7 @@ use gtk_ffi::{
     GTK_WRAP_WORD,
 };
 use notezero::core::cli::GuiLaunchArgs;
-use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
+use notezero::core::encoding::{compute_stats, Encoding, LineEnding, TextStats};
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
@@ -62,6 +63,8 @@ struct LinuxTab {
     pub(crate) multi_cursor: notezero::core::multi_cursor::MultiCursorState,
     pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
     pub(crate) watch: watch_and_compare_gtk::TabWatchState,
+    pub(crate) stats: TextStats,
+    pub(crate) reader_rendered: bool,
 }
 struct LinuxApp {
     gtk: GtkLib,
@@ -100,31 +103,7 @@ struct LinuxApp {
 
 impl LinuxApp {
     unsafe fn apply_theme(&mut self) {
-        let css = reader_tags::build_css(self.theme, self.zoom_pct);
-        (self.gtk.gtk_css_provider_load_from_data)(
-            self.css_provider,
-            css.as_ptr().cast(),
-            css.len() as isize,
-            std::ptr::null_mut(),
-        );
-        let lbl = match self.theme {
-            ThemeMode::Dark => cstr("Light"),
-            ThemeMode::Light | ThemeMode::System => cstr("Paper"),
-            ThemeMode::Paper => cstr("Dark"),
-        };
-        (self.gtk.gtk_button_set_label)(self.theme_btn, lbl.as_ptr());
-        for tab in &self.tabs {
-            let src_buf = (self.gtk.gtk_text_view_get_buffer)(tab.src_view);
-            let text = self.gtk.read_buffer(src_buf);
-            source_highlight::apply_live_syntax(
-                &self.gtk,
-                src_buf,
-                tab.path.as_deref(),
-                &text,
-                self.theme,
-            );
-            source_highlight::update_bracket_match(&self.gtk, src_buf, self.theme);
-        }
+        large_file_gtk::apply_theme_all_tabs(self);
     }
 
     unsafe fn active_index(&self) -> Option<usize> {
@@ -140,35 +119,33 @@ impl LinuxApp {
     }
 
     unsafe fn apply_mode_to_all_tabs(&mut self) {
-        let mode_lbl = match self.mode {
-            ReaderMode::Reader => "View: Reader",
-            ReaderMode::Split => "View: Split",
-            ReaderMode::Source => "View: Source",
-        };
-        let ml = cstr(mode_lbl);
-        (self.gtk.gtk_button_set_label)(self.mode_btn, ml.as_ptr());
-        let (src_vis, rdr_vis) = match self.mode {
-            ReaderMode::Source => (1, 0),
-            ReaderMode::Reader => (0, 1),
-            ReaderMode::Split => (1, 1),
-        };
-        for tab in &self.tabs {
-            (self.gtk.gtk_widget_set_visible)(tab.src_wrap, src_vis);
-            (self.gtk.gtk_widget_set_visible)(tab.rdr_scroll, rdr_vis);
-            if self.mode == ReaderMode::Split {
-                (self.gtk.gtk_paned_set_position)(tab.paned, 540);
-            }
-        }
+        large_file_gtk::apply_mode_all_tabs(self);
     }
 
     unsafe fn add_tab(&mut self, path: Option<String>, text: &str, enc: Encoding, eol: LineEnding) {
+        self.add_tab_with_stats(path, text, enc, eol, None);
+    }
+
+    unsafe fn add_tab_with_stats(
+        &mut self,
+        path: Option<String>,
+        text: &str,
+        enc: Encoding,
+        eol: LineEnding,
+        precomputed_stats: Option<TextStats>,
+    ) {
+        let large = large_file_gtk::is_large_file(text.len());
+        let stats = precomputed_stats.unwrap_or_else(|| compute_stats(text));
         let title = path
             .as_deref()
             .and_then(|p| Path::new(p).file_name())
             .and_then(|n| n.to_str())
             .unwrap_or("Untitled")
             .to_owned();
-        let format = detect_format(path.as_deref(), text);
+        let format = detect_format(
+            path.as_deref(),
+            large_file_gtk::slice_reader_prefix(text, 8192),
+        );
 
         let paned = (self.gtk.gtk_paned_new)(GTK_ORIENTATION_HORIZONTAL);
         let src_scroll =
@@ -178,12 +155,7 @@ impl LinuxApp {
 
         let src_view = (self.gtk.gtk_text_view_new)();
         self.gtk.set_accessible_name(src_view, "Editor");
-        (self.gtk.gtk_text_view_set_monospace)(src_view, 1);
-        (self.gtk.gtk_text_view_set_wrap_mode)(src_view, GTK_WRAP_WORD);
-        (self.gtk.gtk_text_view_set_left_margin)(src_view, 16);
-        (self.gtk.gtk_text_view_set_right_margin)(src_view, 16);
-        (self.gtk.gtk_text_view_set_top_margin)(src_view, 12);
-        (self.gtk.gtk_text_view_set_bottom_margin)(src_view, 12);
+        large_file_gtk::configure_source_view(&self.gtk, src_view, self.word_wrap, text.len());
         (self.gtk.gtk_container_add)(src_scroll, src_view);
 
         let rdr_view = (self.gtk.gtk_text_view_new)();
@@ -207,13 +179,15 @@ impl LinuxApp {
         {
             let _suppress = gtk_ffi::SuppressChangeGuard::enter();
             self.gtk.write_buffer(src_buf, text);
-            source_highlight::apply_live_syntax(
-                &self.gtk,
-                src_buf,
-                path.as_deref(),
-                text,
-                self.theme,
-            );
+            if !large {
+                source_highlight::apply_live_syntax(
+                    &self.gtk,
+                    src_buf,
+                    path.as_deref(),
+                    text,
+                    self.theme,
+                );
+            }
         }
 
         self.gtk.connect(
@@ -250,15 +224,24 @@ impl LinuxApp {
             ast_cache: IncrementalReaderCache::new(),
             undo: reader_interactive::new_undo_stack(text),
             fold: notezero::core::code_fold::FoldState::default(),
-            full_text: text.to_owned(),
+            full_text: if large {
+                String::new()
+            } else {
+                text.to_owned()
+            },
             multi_cursor: notezero::core::multi_cursor::MultiCursorState::default(),
             bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
             watch,
+            stats,
+            reader_rendered: false,
         });
         self.last_find_char_offset = None;
+        if large {
+            self.mode = large_file_gtk::initial_view_mode(self.mode, text.len());
+        }
         (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
         self.apply_mode_to_all_tabs();
-        if page_idx >= 0 {
+        if page_idx >= 0 && !self.tabs[page_idx as usize].reader_rendered {
             self.refresh_reader_and_status(page_idx as usize);
         }
     }
@@ -282,9 +265,13 @@ impl LinuxApp {
         let fs_ro = std::fs::metadata(path)
             .map(|m| m.permissions().readonly())
             .unwrap_or(false);
-        let (text, encoding, line_ending, mut is_ro) =
+        let (text, encoding, line_ending, stats, mut is_ro) =
             match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
-                Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
+                Some(Ok(md)) => {
+                    drop(bytes);
+                    let st = compute_stats(&md);
+                    (md, Encoding::Utf8, LineEnding::Lf, st, true)
+                }
                 Some(Err(err)) => {
                     let msg = format!("Failed to open OneNote ({path}): {err}");
                     eprintln!("notezero: {msg}");
@@ -292,11 +279,9 @@ impl LinuxApp {
                     return;
                 }
                 None => {
-                    let dec = match self.force_encoding {
-                        Some(enc) => decode_bytes_with(&bytes, enc),
-                        None => decode_bytes(&bytes),
-                    };
-                    (dec.text, dec.encoding, dec.line_ending, fs_ro)
+                    let (t, enc, eol, st) =
+                        large_file_gtk::fast_decode_owned(bytes, self.force_encoding);
+                    (t, enc, eol, st, fs_ro)
                 }
             };
         let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
@@ -313,12 +298,22 @@ impl LinuxApp {
         }
         if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
-            if self.gtk.read_buffer(src_buf).is_empty() {
-                (self.gtk.gtk_notebook_remove_page)(self.notebook, 0);
-                self.tabs.remove(0);
+            if (self.gtk.gtk_text_buffer_get_char_count)(src_buf) == 0 {
+                large_file_gtk::release_and_remove_tab(self, 0);
             }
         }
-        self.add_tab(Some(path.to_owned()), &text, encoding, line_ending);
+        let was_large = large_file_gtk::is_large_file(text.len());
+        self.add_tab_with_stats(
+            Some(path.to_owned()),
+            &text,
+            encoding,
+            line_ending,
+            Some(stats),
+        );
+        drop(text);
+        if was_large {
+            large_file_gtk::release_heap_to_os();
+        }
         if is_ro {
             reader_interactive::mark_last_tab_read_only(self);
         }
@@ -353,8 +348,12 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         .position(|t| (app.gtk.gtk_text_view_get_buffer)(t.src_view) == buf)
         .or_else(|| app.active_index());
     if let Some(idx) = target_idx {
+        if large_file_gtk::try_handle_large_buffer_change(app, idx, buf) {
+            return;
+        }
         let visible = app.gtk.read_buffer(buf);
         let full = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &visible);
+        app.tabs[idx].stats = compute_stats(&full);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &full);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
         source_highlight::apply_live_syntax(
@@ -374,6 +373,9 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u32, data: GPointer) {
+    if gtk_ffi::is_change_suppressed() {
+        return;
+    }
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
     let idx = page_num as usize;

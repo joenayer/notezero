@@ -282,7 +282,8 @@ unsafe fn reload_tab_from_disk_inner(
     tab.fold.unfold_all();
     tab.multi_cursor.clear();
     tab.revealed_secrets.clear();
-    tab.full_text = text.clone();
+    tab.full_text = crate::linux::large_file_gtk::tab_cached_text(&text);
+    tab.stats = notezero::core::encoding::compute_stats(&text);
     tab.encoding = encoding;
     tab.line_ending = line_ending;
     tab.format = detect_format(Some(path), &text);
