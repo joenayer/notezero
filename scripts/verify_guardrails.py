@@ -788,6 +788,7 @@ def main() -> int:
     check_v084_linux_selection_status_inspector_guard(errors)
     check_v084_issue_165_linux_tab_click_close_focus_guard(errors)
     check_v084_issue_167_linux_transient_status_notice_guard(errors)
+    check_v084_issue_169_linux_mode_switch_focus_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -797,7 +798,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (96/96): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (97/97): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3129,6 +3130,114 @@ def check_v084_issue_167_linux_transient_status_notice_guard(errors: list[str]) 
         ):
             errors.append(
                 "Rule 96 (Issue #167): unit test issue_167_transient_status_notice_clearing_guards in src/linux/status_inspector_gtk.rs must assert both should_clear_transient_status_notice and is_persistent_status_notice"
+            )
+
+
+def check_v084_issue_169_linux_mode_switch_focus_guard(errors: list[str]) -> None:
+    """Rule 97 (Issue #169): Linux GTK 3 view-mode switching (Ctrl+1/2/3, F11, View button)
+    via apply_mode_all_tabs() must restore keyboard focus (immediate + deferred) to the active
+    tab's target pane (src_view for Split/Source, rdr_view for Reader) while respecting overlays."""
+    required = [
+        "src/linux/large_file_gtk.rs",
+        "src/linux/focus_and_goto_gtk.rs",
+    ]
+    clean_cache: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 97 (Issue #169): missing {rel}")
+            continue
+        clean_cache[rel] = strip_comments_and_strings(
+            path.read_text(encoding="utf-8", errors="ignore")
+        )
+
+    if "src/linux/large_file_gtk.rs" in clean_cache:
+        lf_clean = clean_cache["src/linux/large_file_gtk.rs"]
+        apply_body = _extract_rust_fn_body(
+            lf_clean, "pub(crate) unsafe fn apply_mode_all_tabs("
+        )
+        if (
+            apply_body is None
+            or "focus_and_goto_gtk::restore_active_pane_focus_for_mode(app)"
+            not in apply_body
+        ):
+            errors.append(
+                "Rule 97 (Issue #169): apply_mode_all_tabs() in src/linux/large_file_gtk.rs must call focus_and_goto_gtk::restore_active_pane_focus_for_mode(app)"
+            )
+        elif (
+            "gtk_widget_set_visible" in apply_body
+            and apply_body.rindex("gtk_widget_set_visible")
+            > apply_body.index(
+                "focus_and_goto_gtk::restore_active_pane_focus_for_mode(app)"
+            )
+        ):
+            errors.append(
+                "Rule 97 (Issue #169): apply_mode_all_tabs() must restore active pane focus AFTER toggling pane visibility"
+            )
+
+    if "src/linux/focus_and_goto_gtk.rs" in clean_cache:
+        fg_clean = clean_cache["src/linux/focus_and_goto_gtk.rs"]
+        fn_checks = [
+            (
+                "pub(crate) fn should_restore_focus_on_mode_change(",
+                ("!overlay_open", "&&", "active_tab.is_some()"),
+            ),
+            (
+                "pub(crate) unsafe fn restore_active_pane_focus_for_mode(",
+                (
+                    "palette_state.is_null()",
+                    "quick_open_state.is_null()",
+                    "app.find_visible",
+                    "should_restore_focus_on_mode_change(",
+                    "tab_ops_gtk::focus_tab_pane(",
+                    "tab_ops_gtk::schedule_focus_active_tab(",
+                ),
+            ),
+        ]
+        extracted: dict[str, str | None] = {}
+        for sig, must_list in fn_checks:
+            body = _extract_rust_fn_body(fg_clean, sig)
+            extracted[sig] = body
+            if body is None:
+                errors.append(
+                    f"Rule 97 (Issue #169): {sig!r} missing in src/linux/focus_and_goto_gtk.rs"
+                )
+            else:
+                for must in must_list:
+                    if must not in body:
+                        errors.append(
+                            f"Rule 97 (Issue #169): {sig!r} must reference {must!r}"
+                        )
+
+        restore_body = extracted.get(
+            "pub(crate) unsafe fn restore_active_pane_focus_for_mode("
+        )
+        if (
+            restore_body is not None
+            and "should_restore_focus_on_mode_change(" in restore_body
+            and "tab_ops_gtk::focus_tab_pane(" in restore_body
+            and "tab_ops_gtk::schedule_focus_active_tab(" in restore_body
+            and not (
+                restore_body.index("should_restore_focus_on_mode_change(")
+                < restore_body.index("tab_ops_gtk::focus_tab_pane(")
+                < restore_body.index("tab_ops_gtk::schedule_focus_active_tab(")
+            )
+        ):
+            errors.append(
+                "Rule 97 (Issue #169): restore_active_pane_focus_for_mode() must check should_restore_focus_on_mode_change() before focus_tab_pane() and schedule_focus_active_tab()"
+            )
+
+        test_body = _extract_rust_fn_body(
+            fg_clean, "fn issue_169_mode_switch_focus_restoration_guards("
+        )
+        if (
+            test_body is None
+            or "should_restore_focus_on_mode_change(" not in test_body
+            or "startup_focus_uses_source(" not in test_body
+            or "assert!(" not in test_body
+        ):
+            errors.append(
+                "Rule 97 (Issue #169): unit test issue_169_mode_switch_focus_restoration_guards in src/linux/focus_and_goto_gtk.rs must assert both should_restore_focus_on_mode_change and startup_focus_uses_source"
             )
 
 if __name__ == "__main__":

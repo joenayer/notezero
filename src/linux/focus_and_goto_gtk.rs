@@ -404,6 +404,31 @@ pub(crate) unsafe fn open_goto_line_dialog(app: &mut LinuxApp) {
     }
 }
 
+/// Returns `true` when a view-mode switch (`Ctrl+1`/`Ctrl+2`/`Ctrl+3`/`F11`/View button)
+/// should restore keyboard focus to the active tab's target pane (#169).
+pub(crate) fn should_restore_focus_on_mode_change(
+    overlay_open: bool,
+    active_tab: Option<usize>,
+) -> bool {
+    !overlay_open && active_tab.is_some()
+}
+
+/// Restores keyboard focus (immediate + coalesced deferred) to the active tab's target pane
+/// (`src_view` for Split/Source, `rdr_view` for Reader-Only) after view-mode visibility
+/// changes in `apply_mode_all_tabs`, without stealing focus from active overlays/Find Bar (#169).
+pub(crate) unsafe fn restore_active_pane_focus_for_mode(app: &mut LinuxApp) {
+    let overlay_open = !app.palette_state.is_null()
+        || !app.workspace.quick_open_state.is_null()
+        || app.find_visible;
+    let active_idx = app.active_index();
+    if let Some(idx) =
+        active_idx.filter(|&i| should_restore_focus_on_mode_change(overlay_open, Some(i)))
+    {
+        crate::linux::tab_ops_gtk::focus_tab_pane(app, idx);
+        crate::linux::tab_ops_gtk::schedule_focus_active_tab(app);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +512,23 @@ mod tests {
         assert_ne!(tl, tp);
         assert_ne!(cd, cl);
         assert_ne!(cl, cp);
+    }
+
+    #[test]
+    fn issue_169_mode_switch_focus_restoration_guards() {
+        use crate::linux::actions::startup_focus_uses_source;
+        use notezero::core::settings::ReaderMode;
+
+        // Restores focus only when an active tab exists and no modal overlay is open.
+        assert!(should_restore_focus_on_mode_change(false, Some(0)));
+        assert!(should_restore_focus_on_mode_change(false, Some(2)));
+        assert!(!should_restore_focus_on_mode_change(false, None));
+        assert!(!should_restore_focus_on_mode_change(true, Some(0)));
+        assert!(!should_restore_focus_on_mode_change(true, None));
+
+        // Split and Source route keyboard focus to Editor (`src_view`); Reader routes to `rdr_view`.
+        assert!(startup_focus_uses_source(ReaderMode::Split));
+        assert!(startup_focus_uses_source(ReaderMode::Source));
+        assert!(!startup_focus_uses_source(ReaderMode::Reader));
     }
 }
