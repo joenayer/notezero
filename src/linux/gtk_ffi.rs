@@ -572,3 +572,22 @@ pub fn sanitize_for_gtk_utf8(text: &str) -> (std::borrow::Cow<'_, str>, usize) {
         )
     }
 }
+
+static SUPPRESS_CHANGE_DEPTH: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+/// RAII guard suppressing GTK `changed`/`mark-set` callbacks across FFI (LLVM DSE & aliasing safe).
+pub(crate) struct SuppressChangeGuard(std::marker::PhantomData<*const ()>);
+impl SuppressChangeGuard {
+    pub(crate) fn enter() -> Self {
+        SUPPRESS_CHANGE_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(std::marker::PhantomData)
+    }
+}
+impl Drop for SuppressChangeGuard {
+    fn drop(&mut self) {
+        SUPPRESS_CHANGE_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+pub(crate) fn is_change_suppressed() -> bool {
+    SUPPRESS_CHANGE_DEPTH.load(std::sync::atomic::Ordering::SeqCst) > 0
+}

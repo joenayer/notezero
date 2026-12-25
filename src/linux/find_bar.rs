@@ -327,9 +327,10 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     };
 
     app.tabs[idx].full_text = updated.clone();
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &updated);
-    app.suppress_change = false;
+    {
+        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+        app.gtk.write_buffer(src_buf, &updated);
+    }
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
@@ -393,9 +394,10 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     }
 
     app.tabs[idx].full_text = updated.clone();
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &updated);
-    app.suppress_change = false;
+    {
+        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+        app.gtk.write_buffer(src_buf, &updated);
+    }
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);

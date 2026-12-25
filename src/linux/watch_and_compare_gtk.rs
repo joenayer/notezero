@@ -295,12 +295,13 @@ unsafe fn reload_tab_from_disk_inner(
         tab.watch.mark_synced(st);
     }
 
-    app.suppress_change = true;
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    (app.gtk.gtk_text_view_set_editable)(src_view, if is_ro { 0 } else { 1 });
-    app.gtk.write_buffer(src_buf, &text);
-    source_highlight::apply_live_syntax(&app.gtk, src_buf, Some(path), &text, app.theme);
-    app.suppress_change = false;
+    {
+        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+        (app.gtk.gtk_text_view_set_editable)(src_view, if is_ro { 0 } else { 1 });
+        app.gtk.write_buffer(src_buf, &text);
+        source_highlight::apply_live_syntax(&app.gtk, src_buf, Some(path), &text, app.theme);
+    }
     fold_gutter_gtk::queue_gutter_redraw(app, idx);
     app.refresh_reader_and_status(idx);
     true

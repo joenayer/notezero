@@ -164,16 +164,17 @@ pub(crate) unsafe fn reload_projected_buffer(app: &mut LinuxApp, idx: usize) {
         tab.full_text.clone()
     };
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-    app.suppress_change = true;
-    app.gtk.write_buffer(src_buf, &projected);
-    source_highlight::apply_live_syntax(
-        &app.gtk,
-        src_buf,
-        tab.path.as_deref(),
-        &projected,
-        app.theme,
-    );
-    app.suppress_change = false;
+    {
+        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+        app.gtk.write_buffer(src_buf, &projected);
+        source_highlight::apply_live_syntax(
+            &app.gtk,
+            src_buf,
+            tab.path.as_deref(),
+            &projected,
+            app.theme,
+        );
+    }
     queue_gutter_redraw(app, idx);
     app.refresh_reader_and_status(idx);
 }

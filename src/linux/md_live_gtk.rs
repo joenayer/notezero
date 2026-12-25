@@ -536,16 +536,8 @@ pub(crate) unsafe fn try_handle_gtk_table_key(
         get_iter(buf, &mut e_it, rep_e);
         if rep_s != rep_e {
             let suppress_del = should_suppress_delete_snapshot(rep_s, rep_e, &repl);
-            let prev = if suppress_del {
-                let app = &mut *(data as *mut crate::linux::LinuxApp);
-                std::mem::replace(&mut app.suppress_change, true)
-            } else {
-                false
-            };
+            let _suppress = suppress_del.then(crate::linux::gtk_ffi::SuppressChangeGuard::enter);
             del_fn(buf, &mut s_it, &mut e_it);
-            if suppress_del {
-                (*(data as *mut crate::linux::LinuxApp)).suppress_change = prev;
-            }
         }
         if !repl.is_empty() {
             get_iter(buf, &mut s_it, rep_s);

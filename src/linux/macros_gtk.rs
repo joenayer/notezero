@@ -179,10 +179,10 @@ unsafe fn commit_tab_transform(
         }
         app.tabs[idx].full_text = new_text.clone();
         let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-        let prev_suppress = app.suppress_change;
-        app.suppress_change = true;
-        app.gtk.write_buffer(src_buf, &new_text);
-        app.suppress_change = prev_suppress;
+        {
+            let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+            app.gtk.write_buffer(src_buf, &new_text);
+        }
         source_highlight::refresh_tab_syntax(app, idx);
         record_undo_transition(&mut app.tabs[idx], old_text, &new_text);
         app.last_find_char_offset = None;
@@ -407,5 +407,70 @@ mod tests {
             assert!(save_macro_to_path(&m, &link).is_err());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn issue_144_suppress_change_guard_survives_opaque_ffi_and_prevents_phantom_empty_undo() {
+        use crate::linux::gtk_ffi::{is_change_suppressed, SuppressChangeGuard};
+        use notezero::core::undo::UndoStack;
+
+        #[inline(never)]
+        extern "C" fn simulated_gtk_set_text(
+            stack_ptr: *mut UndoStack,
+            on_changed: extern "C" fn(*mut UndoStack, *const u8, usize),
+            text_ptr: *const u8,
+            text_len: usize,
+        ) {
+            // GTK's gtk_text_buffer_set_text deletes existing content (""), then inserts new text.
+            on_changed(stack_ptr, b"".as_ptr(), 0);
+            on_changed(stack_ptr, text_ptr, text_len);
+        }
+
+        #[inline(never)]
+        extern "C" fn simulated_on_buffer_changed(
+            stack_ptr: *mut UndoStack,
+            ptr: *const u8,
+            len: usize,
+        ) {
+            if is_change_suppressed() {
+                return;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            unsafe {
+                let _ = (*stack_ptr).push(text);
+            }
+        }
+
+        let orig = "banana   \n\napple  \nbanana   \ncherry \n";
+        let sorted = "\napple  \nbanana   \nbanana   \ncherry \n";
+        let mut undo = UndoStack::new(orig.to_owned());
+        assert!(!is_change_suppressed());
+
+        let ffi_call = std::hint::black_box(simulated_gtk_set_text);
+        {
+            let _outer = SuppressChangeGuard::enter();
+            assert!(is_change_suppressed());
+            {
+                let _inner = SuppressChangeGuard::enter();
+                assert!(is_change_suppressed());
+            }
+            // Inner drop must NOT clear outer suppression (re-entrant depth counter).
+            assert!(is_change_suppressed());
+            ffi_call(
+                &mut undo,
+                simulated_on_buffer_changed,
+                sorted.as_ptr(),
+                sorted.len(),
+            );
+        }
+        assert!(!is_change_suppressed());
+        let _ = undo.record_transition(orig, sorted.to_owned());
+
+        // 1st Ctrl+Z must restore `orig` directly, never phantom "".
+        assert_eq!(undo.undo(), Some(orig));
+        assert!(undo.is_at_saved());
+        // 1st Ctrl+Y must restore `sorted` directly, never phantom "".
+        assert_eq!(undo.redo(), Some(sorted));
     }
 }

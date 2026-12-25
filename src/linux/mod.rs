@@ -22,24 +22,20 @@ mod source_highlight;
 mod spellcheck_gtk;
 mod watch_and_compare_gtk;
 mod workspace_tree_gtk;
-
-use std::ffi::c_int;
-use std::path::Path;
-
+use gtk_ffi::{
+    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
+    GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
+    GTK_WRAP_WORD,
+};
 use notezero::core::cli::GuiLaunchArgs;
 use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
 use notezero::core::reader::{detect_format, DocFormat};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::{ReaderMode, ThemeMode};
 use notezero::core::undo::UndoStack;
-
-use gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
-    GTK_WRAP_WORD,
-};
 use single_instance::{try_forward_to_existing, IpcServer};
-
+use std::ffi::c_int;
+use std::path::Path;
 struct LinuxTab {
     path: Option<String>,
     title: String,
@@ -67,7 +63,6 @@ struct LinuxTab {
     pub(crate) bookmarks: notezero::core::bookmarks::BookmarkSet,
     pub(crate) watch: watch_and_compare_gtk::TabWatchState,
 }
-
 struct LinuxApp {
     gtk: GtkLib,
     window: GtkWidget,
@@ -82,7 +77,6 @@ struct LinuxApp {
     theme: ThemeMode,
     tabs: Vec<LinuxTab>,
     ipc: Option<IpcServer>,
-    suppress_change: bool,
     find_visible: bool,
     replace_visible: bool,
     benchmark_exit: bool,
@@ -209,11 +203,18 @@ impl LinuxApp {
         let page_idx = (self.gtk.gtk_notebook_append_page)(self.notebook, paned, tab_lbl);
         (self.gtk.gtk_widget_show_all)(paned);
 
-        self.suppress_change = true;
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(src_view);
-        self.gtk.write_buffer(src_buf, text);
-        source_highlight::apply_live_syntax(&self.gtk, src_buf, path.as_deref(), text, self.theme);
-        self.suppress_change = false;
+        {
+            let _suppress = gtk_ffi::SuppressChangeGuard::enter();
+            self.gtk.write_buffer(src_buf, text);
+            source_highlight::apply_live_syntax(
+                &self.gtk,
+                src_buf,
+                path.as_deref(),
+                text,
+                self.theme,
+            );
+        }
 
         self.gtk.connect(
             src_buf,
@@ -342,10 +343,10 @@ unsafe extern "C" fn on_destroy(_w: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
-    let app = &mut *(data as *mut LinuxApp);
-    if app.suppress_change {
+    if gtk_ffi::is_change_suppressed() {
         return;
     }
+    let app = &mut *(data as *mut LinuxApp);
     let target_idx = app
         .tabs
         .iter()
@@ -503,7 +504,6 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             theme: args.theme_override.unwrap_or(ThemeMode::Dark),
             tabs: Vec::new(),
             ipc,
-            suppress_change: false,
             find_visible: false,
             replace_visible: false,
             benchmark_exit: args.benchmark_exit,
