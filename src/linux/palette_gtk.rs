@@ -53,6 +53,8 @@ pub(crate) enum LinuxCommandId {
     TrimTrailingWhitespace,
     SpellcheckDocument,
     ToggleSpellcheck,
+    PrintDocument,
+    PrintPreview,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -179,6 +181,12 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
         "Tools: Toggle OS Spellcheck for Code Files",
         "",
     ),
+    cmd(
+        C::PrintDocument,
+        "File: Print Active Document (CUPS / Visual PDF)",
+        "Ctrl+P",
+    ),
+    cmd(C::PrintPreview, "File: Print Preview (Visual PDF)", ""),
 ];
 
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
@@ -431,6 +439,8 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         }
         C::SpellcheckDocument => crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app),
         C::ToggleSpellcheck => crate::linux::spellcheck_gtk::toggle_spellcheck_active(app),
+        C::PrintDocument => crate::linux::print_gtk::print_active_tab(app),
+        C::PrintPreview => crate::linux::print_gtk::print_preview_active_tab(app),
     }
 }
 
@@ -439,8 +449,7 @@ unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
         return;
     }
     let state = &mut *(data as *mut PaletteState);
-    let app = &*state.app;
-    let raw = (app.gtk.gtk_entry_get_text)(state.entry);
+    let raw = ((*(state.app)).gtk.gtk_entry_get_text)(state.entry);
     let query = if raw.is_null() {
         String::new()
     } else {
@@ -450,43 +459,33 @@ unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
 }
 
 unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
-    let state_ptr = data as *mut PaletteState;
-    if state_ptr.is_null() {
+    let s = data as *mut PaletteState;
+    if s.is_null() {
         return;
     }
-    let cmd_opt = {
-        let state = &*state_ptr;
-        let app = &*state.app;
-        let selected = (app.gtk.gtk_list_box_get_selected_row)(state.list_box);
-        let idx = if selected.is_null() {
-            0
-        } else {
-            (app.gtk.gtk_list_box_row_get_index)(selected).max(0) as usize
-        };
-        state.filtered.get(idx).copied()
+    let gtk = &(*(*s).app).gtk;
+    let sel = (gtk.gtk_list_box_get_selected_row)((*s).list_box);
+    let idx = if sel.is_null() {
+        0
+    } else {
+        (gtk.gtk_list_box_row_get_index)(sel).max(0) as usize
     };
-    if let Some(cmd_id) = cmd_opt {
-        run_command_and_close(state_ptr, cmd_id);
+    if let Some(cmd_id) = (&*s).filtered.get(idx).copied() {
+        run_command_and_close(s, cmd_id);
     }
 }
 
 unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data: GPointer) {
-    let state_ptr = data as *mut PaletteState;
-    if row.is_null() || state_ptr.is_null() {
+    let s = data as *mut PaletteState;
+    if row.is_null() || s.is_null() {
         return;
     }
-    let cmd_opt = {
-        let state = &*state_ptr;
-        let app = &*state.app;
-        let idx = (app.gtk.gtk_list_box_row_get_index)(row);
-        if idx >= 0 {
-            state.filtered.get(idx as usize).copied()
-        } else {
-            None
-        }
-    };
-    if let Some(cmd_id) = cmd_opt {
-        run_command_and_close(state_ptr, cmd_id);
+    let idx = ((*(*s).app).gtk.gtk_list_box_row_get_index)(row);
+    if let Some(cmd_id) = usize::try_from(idx)
+        .ok()
+        .and_then(|i| (&*s).filtered.get(i).copied())
+    {
+        run_command_and_close(s, cmd_id);
     }
 }
 
