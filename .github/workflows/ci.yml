@@ -33,6 +33,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check shell scripts & version sync
+        run: |
+          bash -n scripts/*.sh
+          bash scripts/bump_version.sh --check
+
       - name: Run Clippy (-D warnings)
         run: cargo clippy --all-targets -- -D warnings
 
