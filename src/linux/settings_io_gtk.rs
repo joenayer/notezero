@@ -5,10 +5,12 @@
 //! `$HOME/.config/notezero/settings.ini`). Writes atomically via `session_io::atomic_write_file`
 //! and skips all disk I/O during `--benchmark-exit` or when no persisted preference changed.
 
+use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
 use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
 
+use crate::linux::gtk_ffi::GtkLib;
 use crate::linux::{session_io, LinuxApp};
 
 /// Resolved Linux GTK 3 startup preferences derived from loaded `Settings` + CLI overrides.
@@ -203,6 +205,34 @@ pub(crate) unsafe fn apply_user_zoom(app: &mut LinuxApp, zoom_pct: i32) {
     app.zoom_pct = zoom_pct;
     app.apply_theme();
     persist_settings(app);
+}
+
+/// Checks for an active X11/Wayland display, dynamically loads `libgtk-3`, and runs `gtk_init_check`.
+pub(crate) fn init_gtk_display() -> Option<GtkLib> {
+    let has_display =
+        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if !has_display {
+        eprintln!(
+            "NoteZero: no DISPLAY or WAYLAND_DISPLAY set (use --export-html or --help in headless mode)"
+        );
+        return None;
+    }
+    let gtk = match GtkLib::load() {
+        Ok(g) => g,
+        Err(err) => {
+            eprintln!("NoteZero Linux GUI error: {err}");
+            return None;
+        }
+    };
+    unsafe {
+        let mut argc: c_int = 0;
+        let mut argv: *mut *mut std::ffi::c_char = std::ptr::null_mut();
+        if (gtk.gtk_init_check)(&mut argc, &mut argv) == 0 {
+            eprintln!("NoteZero: failed to initialize GTK display");
+            return None;
+        }
+    }
+    Some(gtk)
 }
 
 #[cfg(test)]

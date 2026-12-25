@@ -5,6 +5,7 @@ use std::ffi::{c_int, CStr};
 
 use notezero::core::regex::CompiledRegex;
 use notezero::core::search::{find_all_mode, MatchSpan, SearchMode, SearchOptions};
+use notezero::core::settings::ReaderMode;
 
 use crate::linux::actions::{byte_to_char, char_to_byte};
 use crate::linux::gtk_ffi::{
@@ -15,7 +16,7 @@ use crate::linux::reader_interactive::{
     guarded_replace_all, guarded_replace_first, record_undo_transition, reject_if_read_only,
     set_status_notice,
 };
-use crate::linux::{session_io, LinuxApp};
+use crate::linux::{reader_search_gtk, session_io, LinuxApp};
 
 /// Widgets composing the collapsible Linux Find + Replace bar.
 pub(crate) struct FindBarWidgets {
@@ -231,19 +232,26 @@ pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {
     let Some(idx) = app.active_index() else {
         return;
     };
-    let src_view = app.tabs[idx].src_view;
-    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
-    let text = app.gtk.read_buffer(src_buf);
     if query.is_empty() {
+        reader_search_gtk::clear_reader_find_highlights(app, idx);
         set_status_notice(app, "Find: enter search text");
         return;
     }
     let opts = app.find_bar.options(&app.gtk);
     let mode = app.find_bar.mode(&app.gtk);
     if mode == SearchMode::Regex && CompiledRegex::compile(&query, opts.case_sensitive).is_none() {
+        reader_search_gtk::clear_reader_find_highlights(app, idx);
         set_status_notice(app, &format!("Find '{query}': invalid regex"));
         return;
     }
+    if app.mode == ReaderMode::Reader {
+        reader_search_gtk::find_in_reader_active(app, idx, &query, opts, mode, forward);
+        return;
+    }
+    reader_search_gtk::sync_reader_highlights_for_split(app, idx, &query, opts, mode);
+    let src_view = app.tabs[idx].src_view;
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
+    let text = app.gtk.read_buffer(src_buf);
     let spans: Vec<MatchSpan> = find_all_mode(&text, &query, opts, mode);
     if spans.is_empty() {
         app.last_find_char_offset = None;
@@ -425,6 +433,9 @@ pub(crate) unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
     if !app.find_visible {
         app.replace_visible = false;
         (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
+        if let Some(idx) = app.active_index() {
+            reader_search_gtk::clear_reader_find_highlights(app, idx);
+        }
     } else {
         (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, i32::from(app.replace_visible));
         (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
@@ -434,6 +445,9 @@ pub(crate) unsafe extern "C" fn on_toggle_find(_w: GPointer, data: GPointer) {
 pub(crate) unsafe extern "C" fn on_find_criteria_changed(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
+    if let Some(idx) = app.active_index() {
+        reader_search_gtk::clear_reader_find_highlights(app, idx);
+    }
 }
 
 pub(crate) unsafe extern "C" fn on_find_activate(_w: GPointer, data: GPointer) {

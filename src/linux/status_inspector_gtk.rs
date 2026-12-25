@@ -4,7 +4,10 @@
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::linux::gtk_ffi::{cstr, GPointer, GtkLib, GtkTextBuffer, GtkTextIter};
+use crate::linux::gtk_ffi::{
+    cstr, GPointer, GtkLib, GtkTextBuffer, GtkTextIter, GtkWidget,
+    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
+};
 use crate::linux::LinuxApp;
 
 /// Maximum cursor character offset scanned from buffer start on `mark-set` so
@@ -352,6 +355,27 @@ pub(crate) unsafe fn on_mark_set(app: &LinuxApp, buf: GtkTextBuffer, mark: GPoin
         return;
     }
     refresh_active_status_bar(app, active_idx);
+}
+
+/// Builds the bottom status-bar label and attaches the application CSS provider to the default screen.
+pub(crate) unsafe fn build_status_bar_and_css(
+    gtk: &GtkLib,
+    root_box: GtkWidget,
+) -> (GtkWidget, GPointer) {
+    let status_label = (gtk.gtk_label_new)(cstr("Ready").as_ptr());
+    (gtk.gtk_label_set_xalign)(status_label, 0.0);
+    (gtk.gtk_widget_set_size_request)(status_label, -1, 26);
+    (gtk.gtk_box_pack_end)(root_box, status_label, 0, 0, 6);
+    let css_provider = (gtk.gtk_css_provider_new)();
+    let screen = (gtk.gdk_screen_get_default)();
+    if !screen.is_null() {
+        (gtk.gtk_style_context_add_provider_for_screen)(
+            screen,
+            css_provider,
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+    (status_label, css_provider)
 }
 
 #[cfg(test)]

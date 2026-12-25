@@ -793,6 +793,7 @@ def main() -> int:
     check_v084_linux_settings_persistence_guard(errors)
     check_v084_linux_sync_scroll_parity_guard(errors)
     check_v084_linux_recent_files_parity_guard(errors)
+    check_v084_linux_reader_search_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -802,7 +803,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (101/101): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (102/102): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -3887,6 +3888,106 @@ def check_v084_linux_recent_files_parity_guard(errors: list[str]) -> None:
     ):
         errors.append(
             "Rule 101: run_action_and_close() in src/linux/palette_gtk.rs must match LinuxPaletteAction::OpenRecent and call recent_files_gtk::open_recent_file()"
+        )
+
+
+def check_v084_linux_reader_search_parity_guard(errors: list[str]) -> None:
+    """Rule 102: Linux GTK 3 In-Reader Find & Highlight parity via core::reader_search + design tokens."""
+    required_files = [
+        "src/linux/reader_search_gtk.rs",
+        "src/linux/find_bar.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 102: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    rs_src = sources["src/linux/reader_search_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn compute_reader_match_char_spans(",
+            ["find_all_mode(", "MAX_READER_HIGHLIGHTS", "byte_to_char("],
+        ),
+        (
+            "pub(crate) fn count_structured_reader_matches(",
+            ["notezero::core::reader_search::find_in_document("],
+        ),
+        (
+            "pub(crate) fn reader_find_tag_names(",
+            ["ThemeMode::Dark", "ThemeMode::Light", "ThemeMode::Paper"],
+        ),
+        (
+            "pub(crate) unsafe fn clear_reader_find_highlights(",
+            ["gtk_text_tag_table_lookup", "gtk_text_buffer_remove_tag_by_name"],
+        ),
+        (
+            "pub(crate) unsafe fn find_in_reader_active(",
+            [
+                "compute_reader_match_char_spans(",
+                "select_match_index(",
+                "apply_reader_find_highlights(",
+                "gtk_text_view_scroll_to_iter",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn sync_reader_highlights_for_split(",
+            ["compute_reader_match_char_spans(", "apply_reader_find_highlights("],
+        ),
+    ]:
+        body = _extract_rust_fn_body(rs_src, sig)
+        if body is None:
+            errors.append(f"Rule 102: {sig!r} missing in src/linux/reader_search_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 102: {sig!r} in src/linux/reader_search_gtk.rs must reference {must!r}"
+                    )
+
+    if "find_highlight_bg.to_css_hex()" not in rs_src or "accent.to_css_hex()" not in rs_src:
+        errors.append(
+            "Rule 102: src/linux/reader_search_gtk.rs must style Reader find tags from design_tokens (find_highlight_bg + accent)"
+        )
+    if "#[test]\n    fn linux_reader_search_spans_tags_and_doc_parity(" not in rs_src:
+        errors.append(
+            "Rule 102: src/linux/reader_search_gtk.rs must include #[test] fn linux_reader_search_spans_tags_and_doc_parity()"
+        )
+
+    fb_src = sources["src/linux/find_bar.rs"]
+    find_body = _extract_rust_fn_body(fb_src, "pub(crate) unsafe fn find_in_active(")
+    if (
+        find_body is None
+        or "ReaderMode::Reader" not in find_body
+        or "reader_search_gtk::find_in_reader_active(" not in find_body
+        or "reader_search_gtk::sync_reader_highlights_for_split(" not in find_body
+    ):
+        errors.append(
+            "Rule 102: find_in_active() in src/linux/find_bar.rs must dispatch ReaderMode::Reader to find_in_reader_active() and sync Split highlights"
+        )
+    toggle_body = _extract_rust_fn_body(fb_src, 'pub(crate) unsafe extern "C" fn on_toggle_find(')
+    if toggle_body is None or "reader_search_gtk::clear_reader_find_highlights(" not in toggle_body:
+        errors.append(
+            "Rule 102: on_toggle_find() in src/linux/find_bar.rs must clear Reader find highlights on hide"
+        )
+    crit_body = _extract_rust_fn_body(
+        fb_src, 'pub(crate) unsafe extern "C" fn on_find_criteria_changed('
+    )
+    if crit_body is None or "reader_search_gtk::clear_reader_find_highlights(" not in crit_body:
+        errors.append(
+            "Rule 102: on_find_criteria_changed() in src/linux/find_bar.rs must clear stale Reader find highlights"
+        )
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod reader_search_gtk;" not in mod_src:
+        errors.append("Rule 102: src/linux/mod.rs must declare `mod reader_search_gtk;`")
+    switch_body = _extract_rust_fn_body(mod_src, 'unsafe extern "C" fn on_switch_page(')
+    if switch_body is None or "reader_search_gtk::clear_reader_find_highlights(" not in switch_body:
+        errors.append(
+            "Rule 102: on_switch_page() in src/linux/mod.rs must clear stale Reader find highlights"
         )
 
 

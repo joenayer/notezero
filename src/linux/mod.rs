@@ -16,6 +16,7 @@ mod print_gtk;
 mod quick_open_gtk;
 mod reader_image_gtk;
 mod reader_interactive;
+mod reader_search_gtk;
 mod reader_tags;
 mod recent_files_gtk;
 mod replace_in_files_gtk;
@@ -33,8 +34,7 @@ mod watch_and_compare_gtk;
 mod workspace_tree_gtk;
 use gtk_ffi::{
     cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, GTK_WINDOW_TOPLEVEL,
-    GTK_WRAP_WORD,
+    GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
 };
 use notezero::core::{
     cli::GuiLaunchArgs,
@@ -380,6 +380,7 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
     let app = &mut *(data as *mut LinuxApp);
     app.last_find_char_offset = None;
     let idx = page_num as usize;
+    reader_search_gtk::clear_reader_find_highlights(app, idx);
     if let Some(tab) = app.tabs.get_mut(idx) {
         tab.sync_scroll_guard.reset();
     }
@@ -414,26 +415,10 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
     if !args.new_window && !args.benchmark_exit && try_forward_to_existing(&args.files) {
         return 0;
     }
-    let has_display =
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if !has_display {
-        eprintln!("NoteZero: no DISPLAY or WAYLAND_DISPLAY set (use --export-html or --help in headless mode)");
+    let Some(gtk) = settings_io_gtk::init_gtk_display() else {
         return 1;
-    }
-    let gtk = match GtkLib::load() {
-        Ok(g) => g,
-        Err(err) => {
-            eprintln!("NoteZero Linux GUI error: {err}");
-            return 1;
-        }
     };
     unsafe {
-        let mut argc: c_int = 0;
-        let mut argv: *mut *mut std::ffi::c_char = std::ptr::null_mut();
-        if (gtk.gtk_init_check)(&mut argc, &mut argv) == 0 {
-            eprintln!("NoteZero: failed to initialize GTK display");
-            return 1;
-        }
         let loaded_settings = settings_io_gtk::load_startup_settings(args.benchmark_exit);
         let prefs = settings_io_gtk::resolve_launch_prefs(&loaded_settings, args.theme_override);
         let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
@@ -467,19 +452,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             workspace_tree_gtk::build_workspace_sidebar(&gtk, header, notebook);
         let outline =
             outline_and_bookmarks_gtk::build_outline_sidebar(&gtk, header, root_box, ws_paned);
-        let status_label = (gtk.gtk_label_new)(cstr("Ready").as_ptr());
-        (gtk.gtk_label_set_xalign)(status_label, 0.0);
-        (gtk.gtk_widget_set_size_request)(status_label, -1, 26);
-        (gtk.gtk_box_pack_end)(root_box, status_label, 0, 0, 6);
-        let css_provider = (gtk.gtk_css_provider_new)();
-        let screen = (gtk.gdk_screen_get_default)();
-        if !screen.is_null() {
-            (gtk.gtk_style_context_add_provider_for_screen)(
-                screen,
-                css_provider,
-                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        let (status_label, css_provider) =
+            status_inspector_gtk::build_status_bar_and_css(&gtk, root_box);
         let ipc = (!args.new_window && !args.benchmark_exit)
             .then(IpcServer::bind)
             .flatten();
