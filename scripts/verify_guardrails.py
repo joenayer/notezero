@@ -776,6 +776,7 @@ def main() -> int:
     check_v084_linux_print_guard(errors)
     check_v084_linux_workspace_tree_guard(errors)
     check_v084_issue_144_suppress_change_guard(errors)
+    check_v084_issue_149_xdg_open_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -785,7 +786,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (84/84): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (85/85): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2468,6 +2469,23 @@ def check_v084_issue_144_suppress_change_guard(errors: list[str]) -> None:
                 errors.append(
                     f"Rule 84 (Issue #144): {rs.relative_to(ROOT)} must use SuppressChangeGuard, not struct-field suppress_change"
                 )
+
+
+def check_v084_issue_149_xdg_open_guard(errors: list[str]) -> None:
+    """Rule 85 (Issue #149): Print Preview must not pass '--' to xdg-open."""
+    fp = ROOT / "src" / "linux" / "print_gtk.rs"
+    if not fp.is_file():
+        errors.append("Rule 85 (Issue #149): src/linux/print_gtk.rs missing")
+        return
+    txt = fp.read_text(encoding="utf-8")
+    for token in (
+        "pub(crate) fn build_xdg_open_args(",
+        "fn issue_149_xdg_open_args_omits_double_dash_and_requires_absolute_path(",
+    ):
+        if token not in txt:
+            errors.append(f"Rule 85 (Issue #149): src/linux/print_gtk.rs must contain {token!r}")
+    if '.arg("--")' in txt:
+        errors.append("Rule 85 (Issue #149): src/linux/print_gtk.rs must not pass '--' to xdg-open")
 
 
 if __name__ == "__main__":
