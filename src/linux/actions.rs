@@ -148,6 +148,10 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
     } else if let Some(next_idx) = app.active_index() {
         app.refresh_reader_and_status(next_idx);
     }
+    if let Some(active_idx) = app.active_index() {
+        tab_ops_gtk::focus_tab_pane(app, active_idx);
+        tab_ops_gtk::schedule_focus_active_tab(app);
+    }
 }
 
 /// Handles `delete-event` on the main window so unsaved buffers are never silently discarded

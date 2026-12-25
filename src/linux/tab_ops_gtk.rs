@@ -4,7 +4,7 @@
 //! - Copy Active Tab File Path
 //! - Close Other Tabs & Close Tabs to Right (preserving dirty tabs safely)
 
-use std::ffi::c_uint;
+use std::ffi::{c_int, c_uint};
 use std::path::Path;
 
 use notezero::core::encoding::{Encoding, LineEnding};
@@ -13,7 +13,7 @@ use notezero::core::load_progress::{
     MAX_CLOSED_TAB_TEXT_BYTES,
 };
 
-use crate::linux::gtk_ffi::cstr;
+use crate::linux::gtk_ffi::{cstr, GPointer};
 use crate::linux::reader_interactive::set_status_notice;
 use crate::linux::{large_file_gtk, session_io, watch_and_compare_gtk, LinuxApp};
 
@@ -390,6 +390,57 @@ pub(crate) unsafe fn focus_tab_pane(app: &LinuxApp, idx: usize) {
     }
 }
 
+/// Returns `true` when a deferred active-tab focus callback should be queued (#165).
+pub(crate) fn should_schedule_deferred_focus(
+    pending_source_id: u32,
+    tab_count: usize,
+    overlay_open: bool,
+) -> bool {
+    pending_source_id == 0 && tab_count > 0 && !overlay_open
+}
+
+/// Returns `true` when the deferred focus callback should grab focus on the active tab (#165).
+pub(crate) fn should_apply_deferred_focus(overlay_open: bool, active_tab: Option<usize>) -> bool {
+    !overlay_open && active_tab.is_some()
+}
+
+/// Runs on the next GLib main-loop turn after `switch-page` or tab close completes GTK's
+/// internal focus routing, restoring keyboard focus to the active tab's target pane (#165).
+unsafe extern "C" fn on_deferred_tab_focus(data: GPointer) -> c_int {
+    if data.is_null() {
+        return 0;
+    }
+    let app = &mut *(data as *mut LinuxApp);
+    app.pending_focus_source_id = 0;
+    let overlay_open = !app.palette_state.is_null() || !app.workspace.quick_open_state.is_null();
+    let active_idx = app.active_index();
+    if should_apply_deferred_focus(overlay_open, active_idx) {
+        if let Some(idx) = active_idx {
+            focus_tab_pane(app, idx);
+        }
+    }
+    0
+}
+
+/// Schedules a coalesced one-shot focus restore for the active tab on the next GLib
+/// main-loop turn (#165).
+pub(crate) unsafe fn schedule_focus_active_tab(app: &mut LinuxApp) {
+    let overlay_open = !app.palette_state.is_null() || !app.workspace.quick_open_state.is_null();
+    if !should_schedule_deferred_focus(app.pending_focus_source_id, app.tabs.len(), overlay_open) {
+        return;
+    }
+    let app_ptr: GPointer = (app as *mut LinuxApp).cast();
+    app.pending_focus_source_id = (app.gtk.g_timeout_add)(0, on_deferred_tab_focus, app_ptr);
+}
+
+/// Cancels any pending deferred tab-focus timeout on teardown (#165).
+pub(crate) unsafe fn cancel_pending_tab_focus(app: &mut LinuxApp) {
+    if app.pending_focus_source_id != 0 {
+        (app.gtk.g_source_remove)(app.pending_focus_source_id);
+        app.pending_focus_source_id = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +577,17 @@ mod tests {
         assert!(!crate::linux::actions::startup_focus_uses_source(
             ReaderMode::Reader
         ));
+    }
+
+    #[test]
+    fn issue_165_deferred_focus_scheduling_guards() {
+        assert!(should_schedule_deferred_focus(0, 1, false));
+        assert!(should_schedule_deferred_focus(0, 3, false));
+        assert!(!should_schedule_deferred_focus(42, 3, false));
+        assert!(!should_schedule_deferred_focus(0, 0, false));
+        assert!(!should_schedule_deferred_focus(0, 3, true));
+        assert!(should_apply_deferred_focus(false, Some(0)));
+        assert!(!should_apply_deferred_focus(true, Some(0)));
+        assert!(!should_apply_deferred_focus(false, None));
     }
 }

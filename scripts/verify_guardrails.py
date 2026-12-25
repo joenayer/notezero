@@ -786,6 +786,7 @@ def main() -> int:
     check_v084_linux_tab_productivity_suite_guard(errors)
     check_v084_issue_162_linux_cycle_tab_focus_guard(errors)
     check_v084_linux_selection_status_inspector_guard(errors)
+    check_v084_issue_165_linux_tab_click_close_focus_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -795,7 +796,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (94/94): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (95/95): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2867,6 +2868,115 @@ def check_v084_linux_selection_status_inspector_guard(errors: list[str]) -> None
                     if must not in body:
                         errors.append(
                             f"Rule 94 (Linux Status Inspector): {sig!r} must reference {must!r}"
+                        )
+
+
+def check_v084_issue_165_linux_tab_click_close_focus_guard(errors: list[str]) -> None:
+    """Rule 95 (Issue #165): Linux GTK 3 tab click (switch-page) and tab close (Ctrl+W) must
+    restore keyboard focus to the active tab's target pane via coalesced, teardown-safe deferred focus."""
+    rel_paths = (
+        "src/linux/mod.rs",
+        "src/linux/actions.rs",
+        "src/linux/tab_ops_gtk.rs",
+    )
+    clean_cache: dict[str, str] = {}
+    for rel in rel_paths:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 95 (Issue #165): missing {rel}")
+            continue
+        clean_cache[rel] = strip_cfg_test_items(
+            strip_comments_and_strings(path.read_text(encoding="utf-8"))
+        )
+
+    if "src/linux/mod.rs" in clean_cache:
+        mod_clean = clean_cache["src/linux/mod.rs"]
+        sw_body = _extract_rust_fn_body(mod_clean, "fn on_switch_page(")
+        if sw_body is None or "tab_ops_gtk::schedule_focus_active_tab(" not in sw_body:
+            errors.append(
+                "Rule 95 (Issue #165): on_switch_page() in src/linux/mod.rs must call tab_ops_gtk::schedule_focus_active_tab()"
+            )
+        if "tab_ops_gtk::cancel_pending_tab_focus(" not in mod_clean:
+            errors.append(
+                "Rule 95 (Issue #165): src/linux/mod.rs must cancel pending deferred tab focus via tab_ops_gtk::cancel_pending_tab_focus() on teardown"
+            )
+
+    if "src/linux/actions.rs" in clean_cache:
+        close_body = _extract_rust_fn_body(
+            clean_cache["src/linux/actions.rs"],
+            "pub(crate) unsafe fn close_active_tab(",
+        )
+        if (
+            close_body is None
+            or "tab_ops_gtk::focus_tab_pane(" not in close_body
+            or "tab_ops_gtk::schedule_focus_active_tab(" not in close_body
+        ):
+            errors.append(
+                "Rule 95 (Issue #165): close_active_tab() in src/linux/actions.rs must call tab_ops_gtk::focus_tab_pane() and tab_ops_gtk::schedule_focus_active_tab()"
+            )
+
+    if "src/linux/tab_ops_gtk.rs" in clean_cache:
+        tab_no_comments = strip_comments_and_strings(
+            (ROOT / "src/linux/tab_ops_gtk.rs").read_text(encoding="utf-8")
+        )
+        test_body = _extract_rust_fn_body(
+            tab_no_comments, "fn issue_165_deferred_focus_scheduling_guards("
+        )
+        if (
+            test_body is None
+            or "should_schedule_deferred_focus(" not in test_body
+            or "should_apply_deferred_focus(" not in test_body
+        ):
+            errors.append(
+                "Rule 95 (Issue #165): unit test issue_165_deferred_focus_scheduling_guards in src/linux/tab_ops_gtk.rs must test should_schedule_deferred_focus and should_apply_deferred_focus"
+            )
+        tab_clean = clean_cache["src/linux/tab_ops_gtk.rs"]
+        fn_checks = [
+            (
+                "pub(crate) fn should_schedule_deferred_focus(",
+                ("pending_source_id == 0 && tab_count > 0 && !overlay_open",),
+            ),
+            (
+                "pub(crate) fn should_apply_deferred_focus(",
+                ("!overlay_open && active_tab.is_some()",),
+            ),
+            (
+                "fn on_deferred_tab_focus(",
+                (
+                    "pending_focus_source_id = 0",
+                    "palette_state.is_null()",
+                    "quick_open_state.is_null()",
+                    "should_apply_deferred_focus(",
+                    "focus_tab_pane(",
+                ),
+            ),
+            (
+                "pub(crate) unsafe fn schedule_focus_active_tab(",
+                (
+                    "palette_state.is_null()",
+                    "quick_open_state.is_null()",
+                    "should_schedule_deferred_focus(",
+                    "g_timeout_add",
+                    "on_deferred_tab_focus",
+                    "pending_focus_source_id",
+                ),
+            ),
+            (
+                "pub(crate) unsafe fn cancel_pending_tab_focus(",
+                ("pending_focus_source_id", "g_source_remove"),
+            ),
+        ]
+        for sig, must_list in fn_checks:
+            body = _extract_rust_fn_body(tab_clean, sig)
+            if body is None:
+                errors.append(
+                    f"Rule 95 (Issue #165): {sig!r} missing in src/linux/tab_ops_gtk.rs"
+                )
+            else:
+                for must in must_list:
+                    if must not in body:
+                        errors.append(
+                            f"Rule 95 (Issue #165): {sig!r} must reference {must!r}"
                         )
 
 if __name__ == "__main__":
