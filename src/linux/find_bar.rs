@@ -401,6 +401,16 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
     app.last_find_char_offset = None;
+    crate::linux::macros_gtk::record_macro_step(
+        app,
+        notezero::core::macros::MacroStep::ReplaceAll {
+            query: query.clone(),
+            replacement,
+            case_sensitive: opts.case_sensitive,
+            whole_word: opts.whole_word,
+            mode,
+        },
+    );
     app.refresh_reader_and_status(idx);
     session_io::mark_session_dirty(app);
     set_status_notice(app, &format!("Replaced {count} occurrence(s) of '{query}'"));

@@ -4,12 +4,16 @@ use std::ffi::{c_int, c_uint, CStr};
 
 use notezero::core::command_palette::fuzzy_score;
 use notezero::core::encoding::{Encoding, LineEnding};
+use notezero::core::macros::{MacroLineOp, MacroStep};
 use notezero::core::settings::ReaderMode;
 
 use crate::linux::gtk_ffi::{
     cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL,
 };
-use crate::linux::{actions, export_ui, find_in_files_dialog, fold_gutter_gtk, LinuxApp};
+use crate::linux::{
+    actions, export_ui, find_in_files_dialog, fold_gutter_gtk, macros_gtk, watch_and_compare_gtk,
+    LinuxApp,
+};
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
 
@@ -37,6 +41,16 @@ pub(crate) enum LinuxCommandId {
     ToggleCloneView,
     NextDiffHunk,
     PrevDiffHunk,
+    MacroToggleRecord,
+    MacroPlayback,
+    MacroSave,
+    MacroLoad,
+    CleanAiOutput,
+    FormatJson,
+    SortLinesAsc,
+    DedupeLines,
+    RemoveEmptyLines,
+    TrimTrailingWhitespace,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,117 +60,113 @@ pub(crate) struct LinuxPaletteCommand {
     pub(crate) shortcut: &'static str,
 }
 
+const fn cmd(
+    id: LinuxCommandId,
+    label: &'static str,
+    shortcut: &'static str,
+) -> LinuxPaletteCommand {
+    LinuxPaletteCommand {
+        id,
+        label,
+        shortcut,
+    }
+}
+
+use LinuxCommandId as C;
+
 pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = &[
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleOutline,
-        label: "View: Toggle Document / Code Outline Sidebar",
-        shortcut: "Ctrl+Shift+O",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleBookmark,
-        label: "Bookmarks: Toggle Bookmark on Current Line",
-        shortcut: "Ctrl+F2",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::NextBookmark,
-        label: "Bookmarks: Jump to Next Bookmark",
-        shortcut: "F2",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::PrevBookmark,
-        label: "Bookmarks: Jump to Previous Bookmark",
-        shortcut: "Shift+F2",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ClearBookmarks,
-        label: "Bookmarks: Clear All Bookmarks in Tab",
-        shortcut: "",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::CycleEncoding,
-        label: "Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)",
-        shortcut: "",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::CycleLineEnding,
-        label: "Line Ending: Cycle EOL (LF / CRLF / CR)",
-        shortcut: "",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleWordWrap,
-        label: "View: Toggle Word Wrap",
-        shortcut: "Alt+Z",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::CycleTheme,
-        label: "Theme: Cycle Dark / Light / Paper",
-        shortcut: "",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::CycleViewMode,
-        label: "View: Cycle Split / Reader / Source",
-        shortcut: "F11",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::FindInFiles,
-        label: "Search: Find / Replace in Files",
-        shortcut: "Ctrl+Shift+F",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ExportHtml,
-        label: "Export: Save Rendered HTML",
-        shortcut: "Ctrl+E",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ExportPdf,
-        label: "Export: Save Rendered PDF",
-        shortcut: "Alt+Ctrl+E",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::NewTab,
-        label: "File: New Tab",
-        shortcut: "Ctrl+N",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::SaveAs,
-        label: "File: Save As…",
-        shortcut: "Ctrl+Shift+S",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleFold,
-        label: "Code: Toggle Fold at Cursor",
-        shortcut: "Ctrl+Shift+[",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::UnfoldAll,
-        label: "Code: Unfold All Regions",
-        shortcut: "Ctrl+Shift+]",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ReloadFromDisk,
-        label: "File: Reload Active Tab from Disk",
-        shortcut: "",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleSplitCompare,
-        label: "Compare: Toggle Split-View Two-Document Compare",
-        shortcut: "Ctrl+Alt+D",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::ToggleCloneView,
-        label: "View: Clone Active Tab to Other View",
-        shortcut: "Ctrl+Alt+C",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::NextDiffHunk,
-        label: "Compare: Jump to Next Difference Hunk",
-        shortcut: "Alt+F7",
-    },
-    LinuxPaletteCommand {
-        id: LinuxCommandId::PrevDiffHunk,
-        label: "Compare: Jump to Previous Difference Hunk",
-        shortcut: "Shift+Alt+F7",
-    },
+    cmd(
+        C::ToggleOutline,
+        "View: Toggle Document / Code Outline Sidebar",
+        "Ctrl+Shift+O",
+    ),
+    cmd(
+        C::ToggleBookmark,
+        "Bookmarks: Toggle Bookmark on Current Line",
+        "Ctrl+F2",
+    ),
+    cmd(C::NextBookmark, "Bookmarks: Jump to Next Bookmark", "F2"),
+    cmd(
+        C::PrevBookmark,
+        "Bookmarks: Jump to Previous Bookmark",
+        "Shift+F2",
+    ),
+    cmd(
+        C::ClearBookmarks,
+        "Bookmarks: Clear All Bookmarks in Tab",
+        "",
+    ),
+    cmd(
+        C::CycleEncoding,
+        "Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)",
+        "",
+    ),
+    cmd(
+        C::CycleLineEnding,
+        "Line Ending: Cycle EOL (LF / CRLF / CR)",
+        "",
+    ),
+    cmd(C::ToggleWordWrap, "View: Toggle Word Wrap", "Alt+Z"),
+    cmd(C::CycleTheme, "Theme: Cycle Dark / Light / Paper", ""),
+    cmd(
+        C::CycleViewMode,
+        "View: Cycle Split / Reader / Source",
+        "F11",
+    ),
+    cmd(
+        C::FindInFiles,
+        "Search: Find / Replace in Files",
+        "Ctrl+Shift+F",
+    ),
+    cmd(C::ExportHtml, "Export: Save Rendered HTML", "Ctrl+E"),
+    cmd(C::ExportPdf, "Export: Save Rendered PDF", "Alt+Ctrl+E"),
+    cmd(C::NewTab, "File: New Tab", "Ctrl+N"),
+    cmd(C::SaveAs, "File: Save As…", "Ctrl+Shift+S"),
+    cmd(C::ToggleFold, "Code: Toggle Fold at Cursor", "Ctrl+Shift+["),
+    cmd(C::UnfoldAll, "Code: Unfold All Regions", "Ctrl+Shift+]"),
+    cmd(C::ReloadFromDisk, "File: Reload Active Tab from Disk", ""),
+    cmd(
+        C::ToggleSplitCompare,
+        "Compare: Toggle Split-View Two-Document Compare",
+        "Ctrl+Alt+D",
+    ),
+    cmd(
+        C::ToggleCloneView,
+        "View: Clone Active Tab to Other View",
+        "Ctrl+Alt+C",
+    ),
+    cmd(
+        C::NextDiffHunk,
+        "Compare: Jump to Next Difference Hunk",
+        "Alt+F7",
+    ),
+    cmd(
+        C::PrevDiffHunk,
+        "Compare: Jump to Previous Difference Hunk",
+        "Shift+Alt+F7",
+    ),
+    cmd(
+        C::MacroToggleRecord,
+        "Macro: Start / Stop Recording",
+        "Ctrl+Shift+R",
+    ),
+    cmd(
+        C::MacroPlayback,
+        "Macro: Playback Last Recorded Macro",
+        "Ctrl+Alt+P",
+    ),
+    cmd(C::MacroSave, "Macro: Save Macro (.nzmacro)…", ""),
+    cmd(C::MacroLoad, "Macro: Load Macro (.nzmacro)…", ""),
+    cmd(C::CleanAiOutput, "Transform: Clean AI Output", ""),
+    cmd(C::FormatJson, "Transform: Format JSON Pretty", ""),
+    cmd(C::SortLinesAsc, "Lines: Sort Lines Ascending", ""),
+    cmd(C::DedupeLines, "Lines: Remove Duplicate Lines", ""),
+    cmd(C::RemoveEmptyLines, "Lines: Remove Empty Lines", ""),
+    cmd(
+        C::TrimTrailingWhitespace,
+        "Lines: Trim Trailing Whitespace",
+        "",
+    ),
 ];
 
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
@@ -383,21 +393,41 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         LinuxCommandId::SaveAs => app.save_active(true),
         LinuxCommandId::ToggleFold => fold_gutter_gtk::toggle_fold_at_cursor(app),
         LinuxCommandId::UnfoldAll => fold_gutter_gtk::unfold_all_active(app),
-        LinuxCommandId::ReloadFromDisk => {
-            crate::linux::watch_and_compare_gtk::reload_active_tab_from_disk(app)
+        C::ReloadFromDisk => watch_and_compare_gtk::reload_active_tab_from_disk(app),
+        C::ToggleSplitCompare => watch_and_compare_gtk::toggle_split_compare(app),
+        C::ToggleCloneView => watch_and_compare_gtk::toggle_clone_view(app),
+        C::NextDiffHunk => watch_and_compare_gtk::navigate_diff_hunk(app, true),
+        C::PrevDiffHunk => watch_and_compare_gtk::navigate_diff_hunk(app, false),
+        C::MacroToggleRecord => macros_gtk::toggle_macro_recording_active(app),
+        C::MacroPlayback => macros_gtk::playback_macro_active(app),
+        C::MacroSave => macros_gtk::save_macro_dialog(app),
+        C::MacroLoad => macros_gtk::load_macro_dialog(app),
+        C::CleanAiOutput => {
+            macros_gtk::run_macro_step_active(app, MacroStep::CleanAi, "Cleaned AI output")
         }
-        LinuxCommandId::ToggleSplitCompare => {
-            crate::linux::watch_and_compare_gtk::toggle_split_compare(app)
+        C::FormatJson => {
+            macros_gtk::run_macro_step_active(app, MacroStep::FormatJson, "Formatted JSON")
         }
-        LinuxCommandId::ToggleCloneView => {
-            crate::linux::watch_and_compare_gtk::toggle_clone_view(app)
-        }
-        LinuxCommandId::NextDiffHunk => {
-            crate::linux::watch_and_compare_gtk::navigate_diff_hunk(app, true)
-        }
-        LinuxCommandId::PrevDiffHunk => {
-            crate::linux::watch_and_compare_gtk::navigate_diff_hunk(app, false)
-        }
+        C::SortLinesAsc => macros_gtk::run_macro_step_active(
+            app,
+            MacroStep::LineOp(MacroLineOp::SortAsc),
+            "Sorted lines",
+        ),
+        C::DedupeLines => macros_gtk::run_macro_step_active(
+            app,
+            MacroStep::LineOp(MacroLineOp::Dedupe),
+            "Removed duplicates",
+        ),
+        C::RemoveEmptyLines => macros_gtk::run_macro_step_active(
+            app,
+            MacroStep::LineOp(MacroLineOp::RemoveEmpty),
+            "Removed empty lines",
+        ),
+        C::TrimTrailingWhitespace => macros_gtk::run_macro_step_active(
+            app,
+            MacroStep::LineOp(MacroLineOp::TrimTrailing),
+            "Trimmed trailing whitespace",
+        ),
     }
 }
 
@@ -522,6 +552,16 @@ mod tests {
             LinuxCommandId::ToggleCloneView,
             LinuxCommandId::NextDiffHunk,
             LinuxCommandId::PrevDiffHunk,
+            LinuxCommandId::MacroToggleRecord,
+            LinuxCommandId::MacroPlayback,
+            LinuxCommandId::MacroSave,
+            LinuxCommandId::MacroLoad,
+            LinuxCommandId::CleanAiOutput,
+            LinuxCommandId::FormatJson,
+            LinuxCommandId::SortLinesAsc,
+            LinuxCommandId::DedupeLines,
+            LinuxCommandId::RemoveEmptyLines,
+            LinuxCommandId::TrimTrailingWhitespace,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -529,62 +569,28 @@ mod tests {
 
     #[test]
     fn palette_fuzzy_filter_ranks_outline_bookmark_encoding_and_eol() {
-        assert_eq!(
-            filter_linux_palette_commands("outline")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::ToggleOutline)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("OUTLINE")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::ToggleOutline)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("Encoding")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::CycleEncoding)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("eol").first().map(|c| c.id),
-            Some(LinuxCommandId::CycleLineEnding)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("clear bookmark")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::ClearBookmarks)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("next bookmark")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::NextBookmark)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("prev bookmark")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::PrevBookmark)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("reload")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::ReloadFromDisk)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("split-view")
-                .first()
-                .map(|c| c.id),
-            Some(LinuxCommandId::ToggleSplitCompare)
-        );
-        assert_eq!(
-            filter_linux_palette_commands("clone").first().map(|c| c.id),
-            Some(LinuxCommandId::ToggleCloneView)
-        );
+        for (q, expected) in [
+            ("outline", C::ToggleOutline),
+            ("OUTLINE", C::ToggleOutline),
+            ("Encoding", C::CycleEncoding),
+            ("eol", C::CycleLineEnding),
+            ("clear bookmark", C::ClearBookmarks),
+            ("next bookmark", C::NextBookmark),
+            ("prev bookmark", C::PrevBookmark),
+            ("reload", C::ReloadFromDisk),
+            ("split-view", C::ToggleSplitCompare),
+            ("clone", C::ToggleCloneView),
+            ("record", C::MacroToggleRecord),
+            ("playback", C::MacroPlayback),
+            ("save macro", C::MacroSave),
+            ("load macro", C::MacroLoad),
+        ] {
+            assert_eq!(
+                filter_linux_palette_commands(q).first().map(|c| c.id),
+                Some(expected),
+                "query {q:?}"
+            );
+        }
         assert!(filter_linux_palette_commands("zzzzzz_no_match").is_empty());
     }
 }

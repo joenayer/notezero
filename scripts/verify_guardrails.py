@@ -771,6 +771,7 @@ def main() -> int:
     check_v084_linux_outline_bookmarks_palette_guard(errors)
     check_v084_win32_closed_tab_ram_and_idle_cpu_guard(errors)
     check_v084_linux_watch_and_split_compare_guard(errors)
+    check_v084_linux_macros_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -780,7 +781,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (79/79): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (80/80): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2294,6 +2295,44 @@ def check_v084_linux_watch_and_split_compare_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 79: {rel} must contain {token!r}")
+
+
+def check_v084_linux_macros_guard(errors: list[str]) -> None:
+    """Rule 80: Lock Linux GTK 3 Macro Recording, Playback, and .nzmacro Save/Load."""
+    required_tokens = [
+        ("src/linux/macros_gtk.rs", "pub(crate) enum MacroToggleOutcome"),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn toggle_macro_recording("),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn apply_macro_replay("),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn ensure_nzmacro_extension("),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn save_macro_to_path("),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn load_macro_from_path("),
+        ("src/linux/macros_gtk.rs", "pub(crate) fn record_macro_step("),
+        ("src/linux/macros_gtk.rs", "pub(crate) unsafe fn toggle_macro_recording_active("),
+        ("src/linux/macros_gtk.rs", "pub(crate) unsafe fn playback_macro_active("),
+        ("src/linux/macros_gtk.rs", "pub(crate) unsafe fn run_macro_step_active("),
+        ("src/linux/macros_gtk.rs", "pub(crate) unsafe fn save_macro_dialog("),
+        ("src/linux/macros_gtk.rs", "pub(crate) unsafe fn load_macro_dialog("),
+        ("src/linux/macros_gtk.rs", "fn toggle_macro_recording_transitions_start_empty_and_non_empty("),
+        ("src/linux/macros_gtk.rs", "fn apply_macro_replay_transforms_text_and_errors_when_empty_or_recording("),
+        ("src/linux/macros_gtk.rs", "fn ensure_nzmacro_extension_appends_only_when_missing("),
+        ("src/linux/macros_gtk.rs", "fn save_and_load_macro_roundtrips_and_rejects_invalid_or_symlink("),
+        ("src/linux/mod.rs", "mod macros_gtk;"),
+        ("src/linux/mod.rs", "pub(crate) macro_recorder:"),
+        ("src/linux/mod.rs", "MacroRecorder"),
+        ("src/linux/actions.rs", "macros_gtk::playback_macro_active(app);"),
+        ("src/linux/actions.rs", "macros_gtk::toggle_macro_recording_active(app);"),
+        ("src/linux/find_bar.rs", "macros_gtk::record_macro_step("),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::MacroToggleRecord"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::MacroPlayback"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::MacroSave"),
+        ("src/linux/palette_gtk.rs", "LinuxCommandId::MacroLoad"),
+        ("src/linux/palette_gtk.rs", "macros_gtk::save_macro_dialog(app)"),
+        ("src/linux/palette_gtk.rs", "macros_gtk::load_macro_dialog(app)"),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 80: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":
