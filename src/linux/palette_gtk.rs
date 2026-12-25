@@ -67,6 +67,7 @@ pub(crate) enum LinuxCommandId {
     CloseTabsToRight,
     ToggleSecretShield,
     CopyRedacted,
+    ToggleSyncScroll,
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LinuxPaletteCommand {
@@ -131,6 +132,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CloseTabsToRight => ("Tab: Close Clean Tabs to the Right", "");
     C::ToggleSecretShield => ("View: Toggle Secret Shield (Mask Secrets)", "");
     C::CopyRedacted => ("Edit: Copy Redacted (Mask Secrets)", "");
+    C::ToggleSyncScroll => ("View: Toggle Sync Scroll", "");
 };
 /// Fuzzy-filters and ranks Linux Command Palette entries using `core::command_palette::fuzzy_score`,
 /// boosting contiguous case-insensitive substring matches so exact words outrank scattered matches.
@@ -363,6 +365,7 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CloseTabsToRight => tab::close_tabs_to_right(app),
         C::ToggleSecretShield => crate::linux::secret_shield_gtk::toggle_secret_shield(app),
         C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
+        C::ToggleSyncScroll => crate::linux::sync_scroll_gtk::toggle_sync_scroll(app),
     }
 }
 unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
@@ -469,6 +472,7 @@ mod tests {
             LinuxCommandId::WorkspaceQuickOpen,
             LinuxCommandId::ToggleSecretShield,
             LinuxCommandId::CopyRedacted,
+            LinuxCommandId::ToggleSyncScroll,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -495,6 +499,7 @@ mod tests {
             ("quick open", C::WorkspaceQuickOpen),
             ("secret shield", C::ToggleSecretShield),
             ("copy redacted", C::CopyRedacted),
+            ("sync scroll", C::ToggleSyncScroll),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),
