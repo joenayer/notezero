@@ -350,10 +350,10 @@ unsafe extern "C" fn on_src_mark_set(
     mark: GPointer,
     data: GPointer,
 ) {
-    let app = &*(data as *const crate::linux::LinuxApp);
-    if app.suppress_change {
+    if crate::linux::gtk_ffi::is_change_suppressed() {
         return;
     }
+    let app = &*(data as *const crate::linux::LinuxApp);
     if mark != (app.gtk.gtk_text_buffer_get_insert)(buf) {
         return;
     }

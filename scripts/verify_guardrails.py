@@ -775,6 +775,7 @@ def main() -> int:
     check_v084_linux_spellcheck_guard(errors)
     check_v084_linux_print_guard(errors)
     check_v084_linux_workspace_tree_guard(errors)
+    check_v084_issue_144_suppress_change_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -784,7 +785,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (83/83): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (84/84): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2442,6 +2443,31 @@ def check_v084_linux_workspace_tree_guard(errors: list[str]) -> None:
         fp = ROOT / rel
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 83 (Workspace Tree): {rel} must contain {token!r}")
+
+
+def check_v084_issue_144_suppress_change_guard(errors: list[str]) -> None:
+    """Rule 84 (Issue #144): Lock atomic RAII SuppressChangeGuard against LLVM DSE & FFI aliasing."""
+    required_tokens = [
+        ("src/linux/gtk_ffi.rs", "static SUPPRESS_CHANGE_DEPTH"),
+        ("src/linux/gtk_ffi.rs", "pub(crate) struct SuppressChangeGuard"),
+        ("src/linux/gtk_ffi.rs", "pub(crate) fn is_change_suppressed("),
+        ("src/linux/mod.rs", "if gtk_ffi::is_change_suppressed()"),
+        ("src/linux/source_highlight.rs", "if crate::linux::gtk_ffi::is_change_suppressed()"),
+        ("src/linux/macros_gtk.rs", "SuppressChangeGuard::enter()"),
+        ("src/linux/macros_gtk.rs", "fn issue_144_suppress_change_guard_survives_opaque_ffi_and_prevents_phantom_empty_undo("),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 84 (Issue #144): {rel} must contain {token!r}")
+    linux_dir = ROOT / "src" / "linux"
+    if linux_dir.is_dir():
+        for rs in sorted(linux_dir.glob("*.rs")):
+            txt = rs.read_text(encoding="utf-8")
+            if "suppress_change: bool" in txt or ".suppress_change" in txt:
+                errors.append(
+                    f"Rule 84 (Issue #144): {rs.relative_to(ROOT)} must use SuppressChangeGuard, not struct-field suppress_change"
+                )
 
 
 if __name__ == "__main__":

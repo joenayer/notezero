@@ -458,10 +458,10 @@ pub(crate) unsafe fn run_spellcheck_active_tab(app: &mut LinuxApp) {
                     }
                     app.tabs[cur_idx].full_text = updated.clone();
                     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[cur_idx].src_view);
-                    let prev = app.suppress_change;
-                    app.suppress_change = true;
-                    app.gtk.write_buffer(src_buf, &updated);
-                    app.suppress_change = prev;
+                    {
+                        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+                        app.gtk.write_buffer(src_buf, &updated);
+                    }
                     source_highlight::refresh_tab_syntax(app, cur_idx);
                     fold_gutter_gtk::queue_gutter_redraw(app, cur_idx);
                     record_undo_transition(&mut app.tabs[cur_idx], &text, &updated);

@@ -149,9 +149,10 @@ pub(crate) unsafe extern "C" fn on_delete_event(
             tab.dirty = false;
             if tab.path.is_none() {
                 let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-                app.suppress_change = true;
-                app.gtk.write_buffer(src_buf, "");
-                app.suppress_change = false;
+                {
+                    let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+                    app.gtk.write_buffer(src_buf, "");
+                }
             }
         }
         session_io::save_session_journal(app);
