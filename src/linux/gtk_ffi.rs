@@ -20,6 +20,8 @@ pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
 pub const GTK_FILE_CHOOSER_ACTION_SAVE: c_int = 1;
 pub const GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER: c_int = 2;
 pub const GTK_RESPONSE_ACCEPT: c_int = -3;
+#[cfg(test)]
+pub const GTK_RESPONSE_DELETE_EVENT: c_int = -4;
 pub const GTK_RESPONSE_CANCEL: c_int = -6;
 pub const GTK_RESPONSE_YES: c_int = -8;
 pub const GTK_RESPONSE_NO: c_int = -9;

@@ -781,6 +781,7 @@ def main() -> int:
     check_v084_issue_153_startup_editor_focus_guard(errors)
     check_v084_issue_155_session_restore_dirty_tab_label_guard(errors)
     check_v084_linux_focus_typewriter_goto_guard(errors)
+    check_v084_issue_159_unsaved_dialog_escape_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -790,7 +791,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (89/89): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (90/90): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -2581,6 +2582,42 @@ def check_v084_linux_focus_typewriter_goto_guard(errors: list[str]) -> None:
         if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
             errors.append(f"Rule 89 (Linux Focus/Typewriter/GoTo): {rel} must contain {token!r}")
 
+
+def check_v084_issue_159_unsaved_dialog_escape_guard(errors: list[str]) -> None:
+    """Rule 90 (Issue #159): Lock allow-listed Unsaved Changes dialog handling so Escape/X never discards edits."""
+    actions_fp = ROOT / "src/linux/actions.rs"
+    if not actions_fp.is_file():
+        errors.append("Rule 90 (Issue #159): src/linux/actions.rs missing")
+        return
+    actions_text = actions_fp.read_text(encoding="utf-8")
+    if re.search(r"resp\s*==\s*GTK_RESPONSE_CANCEL\s*\|\|\s*resp\s*<\s*-\d+", actions_text):
+        errors.append(
+            "Rule 90 (Issue #159): src/linux/actions.rs must not use broken deny-list `resp == GTK_RESPONSE_CANCEL || resp < -N`"
+        )
+    required_tokens = [
+        ("src/linux/gtk_ffi.rs", "pub const GTK_RESPONSE_DELETE_EVENT: c_int = -4;"),
+        ("src/linux/actions.rs", "pub(crate) enum UnsavedCloseDecision"),
+        ("src/linux/actions.rs", "pub(crate) fn decide_unsaved_close("),
+        (
+            "src/linux/actions.rs",
+            "fn issue_159_unsaved_dialog_escape_and_delete_event_cancel(",
+        ),
+    ]
+    for rel, token in required_tokens:
+        fp = ROOT / rel
+        if not fp.is_file() or token not in fp.read_text(encoding="utf-8"):
+            errors.append(f"Rule 90 (Issue #159): {rel} must contain {token!r}")
+    for fn_name, next_fn in [
+        ("fn close_active_tab(", "fn on_delete_event("),
+        ("fn on_delete_event(", "fn on_key_press("),
+    ]:
+        start = actions_text.find(fn_name)
+        end = actions_text.find(next_fn, start) if start != -1 else -1
+        body = actions_text[start:end] if start != -1 and end != -1 else ""
+        if "decide_unsaved_close(resp)" not in body:
+            errors.append(
+                f"Rule 90 (Issue #159): {fn_name} in src/linux/actions.rs must route through decide_unsaved_close(resp)"
+            )
 
 if __name__ == "__main__":
     raise SystemExit(main())

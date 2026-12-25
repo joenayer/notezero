@@ -97,23 +97,53 @@ pub(crate) unsafe fn prompt_unsaved_changes(app: &LinuxApp, message: &str) -> c_
     resp
 }
 
+/// Explicit allow-listed outcome for `prompt_unsaved_changes` (#159).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnsavedCloseDecision {
+    SaveAndClose,
+    DiscardAndClose,
+    Cancel,
+}
+
+/// Allow-lists `GTK_RESPONSE_YES` / `GTK_RESPONSE_NO`; Escape/`X` (`-4`) or others cancel (#159).
+pub(crate) fn decide_unsaved_close(resp: c_int) -> UnsavedCloseDecision {
+    match resp {
+        GTK_RESPONSE_YES => UnsavedCloseDecision::SaveAndClose,
+        GTK_RESPONSE_NO => UnsavedCloseDecision::DiscardAndClose,
+        _ => UnsavedCloseDecision::Cancel,
+    }
+}
+
 /// Closes the active tab, prompting to save if it has unsaved edits.
 pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
+    let Some(mut idx) = app.active_index() else {
         return;
     };
+    let target_view = app.tabs[idx].src_view;
     if app.tabs[idx].dirty {
         let title = app.tabs[idx].title.clone();
         let resp =
             prompt_unsaved_changes(app, &format!("Save changes to \"{title}\" before closing?"));
-        if resp == GTK_RESPONSE_CANCEL || resp < -10 {
+        let Some(still_idx) = app.tabs.iter().position(|t| t.src_view == target_view) else {
             return;
-        }
-        if resp == GTK_RESPONSE_YES {
-            app.save_active(false);
-            if app.tabs.get(idx).is_some_and(|t| t.dirty) {
-                return;
+        };
+        idx = still_idx;
+        match decide_unsaved_close(resp) {
+            UnsavedCloseDecision::Cancel => return,
+            UnsavedCloseDecision::SaveAndClose => {
+                if app.active_index() != Some(idx) {
+                    (app.gtk.gtk_notebook_set_current_page)(app.notebook, idx as c_int);
+                }
+                app.save_active(false);
+                let Some(post_idx) = app.tabs.iter().position(|t| t.src_view == target_view) else {
+                    return;
+                };
+                if app.tabs[post_idx].dirty {
+                    return;
+                }
+                idx = post_idx;
             }
+            UnsavedCloseDecision::DiscardAndClose => {}
         }
     }
     crate::linux::large_file_gtk::release_and_remove_tab(app, idx);
@@ -143,34 +173,35 @@ pub(crate) unsafe extern "C" fn on_delete_event(
         app,
         &format!("You have {dirty_count} unsaved tab(s). Save before exiting?"),
     );
-    if resp == GTK_RESPONSE_NO {
-        for tab in &mut app.tabs {
-            tab.dirty = false;
-            if tab.path.is_none() {
-                let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-                {
-                    let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
-                    app.gtk.write_buffer(src_buf, "");
+    match decide_unsaved_close(resp) {
+        UnsavedCloseDecision::DiscardAndClose => {
+            for tab in &mut app.tabs {
+                tab.dirty = false;
+                if tab.path.is_none() {
+                    let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+                    {
+                        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+                        app.gtk.write_buffer(src_buf, "");
+                    }
                 }
             }
+            session_io::save_session_journal(app);
+            0
         }
-        session_io::save_session_journal(app);
-        return 0;
-    }
-    if resp == GTK_RESPONSE_YES {
-        for i in 0..app.tabs.len() {
-            if app.tabs[i].dirty {
+        UnsavedCloseDecision::SaveAndClose => {
+            while let Some(i) = app.tabs.iter().position(|t| t.dirty) {
+                let view = app.tabs[i].src_view;
                 (app.gtk.gtk_notebook_set_current_page)(app.notebook, i as c_int);
                 app.save_active(false);
-                if app.tabs[i].dirty {
+                if app.tabs.iter().any(|t| t.src_view == view && t.dirty) {
                     return 1;
                 }
             }
+            session_io::save_session_journal(app);
+            0
         }
-        session_io::save_session_journal(app);
-        return 0;
+        UnsavedCloseDecision::Cancel => 1,
     }
-    1
 }
 
 /// Handles window-level keyboard shortcuts (`Ctrl+S/Shift+S/O/N/W/F/Q/1/2/3`, `Esc`, `F11`).
@@ -535,5 +566,29 @@ mod tests {
         assert!(startup_focus_uses_source(ReaderMode::Split));
         assert!(startup_focus_uses_source(ReaderMode::Source));
         assert!(!startup_focus_uses_source(ReaderMode::Reader));
+    }
+
+    #[test]
+    fn issue_159_unsaved_dialog_escape_and_delete_event_cancel() {
+        use crate::linux::gtk_ffi::GTK_RESPONSE_DELETE_EVENT;
+        assert_eq!(
+            decide_unsaved_close(GTK_RESPONSE_YES),
+            UnsavedCloseDecision::SaveAndClose
+        );
+        assert_eq!(
+            decide_unsaved_close(GTK_RESPONSE_NO),
+            UnsavedCloseDecision::DiscardAndClose
+        );
+        for cancel in [
+            GTK_RESPONSE_DELETE_EVENT,
+            GTK_RESPONSE_CANCEL,
+            -1,
+            -7,
+            -11,
+            0,
+            42,
+        ] {
+            assert_eq!(decide_unsaved_close(cancel), UnsavedCloseDecision::Cancel);
+        }
     }
 }
