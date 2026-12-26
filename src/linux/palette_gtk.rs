@@ -1,15 +1,11 @@
 //! Linux GTK 3 Command Palette (`Ctrl+K` / `Ctrl+Shift+P`) powered by `fuzzy_score`.
 
-use std::ffi::c_int;
-
 use notezero::core::command_palette::fuzzy_score;
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::macros::{MacroLineOp, MacroStep};
 use notezero::core::settings::{step_zoom, ReaderMode};
 
-use crate::linux::gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL,
-};
+use crate::linux::gtk_ffi::{cstr, GPointer, GtkLib, GtkWidget};
 use crate::linux::{
     actions, export_ui, find_in_files_dialog, fold_gutter_gtk, macros_gtk, watch_and_compare_gtk,
     LinuxApp,
@@ -17,6 +13,8 @@ use crate::linux::{
 
 #[path = "palette_gtk_callbacks.rs"]
 mod callbacks;
+#[path = "palette_gtk_exec.rs"]
+mod exec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinuxCommandId {
     ToggleOutline,
@@ -37,12 +35,23 @@ pub(crate) enum LinuxCommandId {
     ZoomReset,
     CycleTheme,
     CycleViewMode,
+    ViewReaderMode,
+    ViewSplitMode,
+    ViewSourceMode,
+    FindInTab,
+    ReplaceInTab,
     FindInFiles,
     ExportHtml,
     ExportPdf,
     NewTab,
+    OpenFile,
+    SaveFile,
     SaveAs,
     SaveAll,
+    CloseTab,
+    Undo,
+    Redo,
+    SelectAllOccurrences,
     ToggleFold,
     FoldAll,
     UnfoldAll,
@@ -133,12 +142,23 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ZoomReset => ("View: Reset Zoom (100%)", "Ctrl+0");
     C::CycleTheme => ("Theme: Cycle Dark / Light / Paper", "");
     C::CycleViewMode => ("View: Cycle Split / Reader / Source", "F11");
+    C::ViewReaderMode => ("View: Switch to Reader Mode", "Ctrl+1");
+    C::ViewSplitMode => ("View: Switch to Split Mode", "Ctrl+2");
+    C::ViewSourceMode => ("View: Switch to Source Mode", "Ctrl+3");
+    C::FindInTab => ("Search: Find in Active Tab", "Ctrl+F");
+    C::ReplaceInTab => ("Search: Find and Replace in Active Tab", "Ctrl+H");
     C::FindInFiles => ("Search: Find / Replace in Files", "Ctrl+Shift+F");
     C::ExportHtml => ("Export: Save Rendered HTML", "Ctrl+E");
     C::ExportPdf => ("Export: Save Rendered PDF", "Alt+Ctrl+E");
     C::NewTab => ("File: New Tab", "Ctrl+N");
+    C::OpenFile => ("File: Open File…", "Ctrl+O");
+    C::SaveFile => ("File: Save Active Tab", "Ctrl+S");
     C::SaveAs => ("File: Save As…", "Ctrl+Shift+S");
     C::SaveAll => ("File: Save All Open Tabs", "Ctrl+Alt+S");
+    C::CloseTab => ("Tab: Close Active Tab", "Ctrl+W");
+    C::Undo => ("Edit: Undo", "Ctrl+Z");
+    C::Redo => ("Edit: Redo", "Ctrl+Y");
+    C::SelectAllOccurrences => ("Multi-Cursor: Select All Occurrences", "Alt+F3");
     C::ToggleFold => ("Code: Toggle Fold at Cursor", "Ctrl+Shift+[");
     C::FoldAll => ("Code: Fold All Regions", "Ctrl+Alt+0");
     C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
@@ -244,81 +264,7 @@ struct PaletteState {
 }
 /// Opens (or focuses if already open) the non-blocking Linux GTK 3 Command Palette.
 pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
-    if !app.palette_state.is_null() {
-        let state = &*(app.palette_state as *const PaletteState);
-        (app.gtk.gtk_window_present)(state.window);
-        (app.gtk.gtk_widget_grab_focus)(state.entry);
-        return;
-    }
-    let app_ptr: *mut LinuxApp = app;
-    let gtk = &(*app_ptr).gtk;
-    let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
-    (gtk.gtk_window_set_title)(window, cstr("Command Palette — NoteZero").as_ptr());
-    (gtk.gtk_window_set_default_size)(window, 560, 380);
-    (gtk.gtk_window_set_transient_for)(window, (*app_ptr).window);
-    (gtk.gtk_window_set_destroy_with_parent)(window, 1);
-    let root = (gtk.gtk_box_new)(GTK_ORIENTATION_VERTICAL, 6);
-    (gtk.gtk_container_add)(window, root);
-    let entry = (gtk.gtk_entry_new)();
-    gtk.set_accessible_name(entry, "Command Palette Search");
-    (gtk.gtk_entry_set_placeholder_text)(
-        entry,
-        cstr("Type a command or recent file… (Enter to run, Esc to close)").as_ptr(),
-    );
-    (gtk.gtk_box_pack_start)(root, entry, 0, 0, 8);
-    let scroll = (gtk.gtk_scrolled_window_new)(std::ptr::null_mut(), std::ptr::null_mut());
-    let list_box = (gtk.gtk_list_box_new)();
-    gtk.set_accessible_name(list_box, "Command Palette Results");
-    (gtk.gtk_container_add)(scroll, list_box);
-    (gtk.gtk_box_pack_start)(root, scroll, 1, 1, 4);
-    let mut state = Box::new(PaletteState {
-        app: app_ptr,
-        window,
-        entry,
-        list_box,
-        filtered: Vec::new(),
-    });
-    populate_palette(&mut state, "");
-    let state_ptr: GPointer = Box::into_raw(state).cast();
-    (*app_ptr).palette_state = state_ptr;
-    type Cb2 = unsafe extern "C" fn(GPointer, GPointer);
-    type Cb3 = unsafe extern "C" fn(GPointer, GPointer, GPointer) -> c_int;
-    type CbRow = unsafe extern "C" fn(GPointer, GPointer, GPointer);
-    let cb2 = |f: Cb2| -> GCallback { std::mem::transmute::<Cb2, GCallback>(f) };
-    let cb3 = |f: Cb3| -> GCallback { std::mem::transmute::<Cb3, GCallback>(f) };
-    let cbr = |f: CbRow| -> GCallback { std::mem::transmute::<CbRow, GCallback>(f) };
-    gtk.connect(
-        window,
-        "destroy",
-        cb2(callbacks::on_palette_destroy),
-        state_ptr,
-    );
-    gtk.connect(
-        window,
-        "key-press-event",
-        cb3(callbacks::on_palette_key_press),
-        state_ptr,
-    );
-    gtk.connect(
-        entry,
-        "changed",
-        cb2(callbacks::on_palette_changed),
-        state_ptr,
-    );
-    gtk.connect(
-        entry,
-        "activate",
-        cb2(callbacks::on_palette_activate),
-        state_ptr,
-    );
-    gtk.connect(
-        list_box,
-        "row-activated",
-        cbr(callbacks::on_palette_row_activated),
-        state_ptr,
-    );
-    (gtk.gtk_widget_show_all)(window);
-    (gtk.gtk_widget_grab_focus)(entry);
+    exec::open_command_palette_impl(app);
 }
 unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
     let app = &*state.app;
@@ -343,21 +289,7 @@ unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
 }
 /// Closes the Command Palette if currently open (safe no-op if closed).
 pub(crate) unsafe fn close_command_palette(app: &mut LinuxApp) {
-    let state_ptr = app.palette_state as *mut PaletteState;
-    if state_ptr.is_null() {
-        return;
-    }
-    let window = (*state_ptr).window;
-    // Clear palette_state and state.app before gtk_widget_destroy so on_palette_destroy
-    // never dereferences *boxed.app while we hold &mut LinuxApp.
-    (*state_ptr).app = std::ptr::null_mut();
-    app.palette_state = std::ptr::null_mut();
-    if !window.is_null() {
-        (app.gtk.gtk_widget_destroy)(window);
-    }
-    if let Some(idx) = app.active_index() {
-        (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
-    }
+    exec::close_command_palette_impl(app);
 }
 unsafe fn run_action_and_close(
     state_ptr: *mut PaletteState,
@@ -540,6 +472,17 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
         C::ToggleSyncScroll => crate::linux::sync_scroll_gtk::toggle_sync_scroll(app),
         C::ClearRecentFiles => crate::linux::recent_files_gtk::clear_recent_files(app),
+        C::OpenFile
+        | C::SaveFile
+        | C::CloseTab
+        | C::Undo
+        | C::Redo
+        | C::FindInTab
+        | C::ReplaceInTab
+        | C::SelectAllOccurrences
+        | C::ViewReaderMode
+        | C::ViewSplitMode
+        | C::ViewSourceMode => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]

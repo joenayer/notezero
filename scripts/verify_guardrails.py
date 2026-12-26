@@ -802,6 +802,7 @@ def main() -> int:
     check_v084_linux_bookmark_ops_parity_guard(errors)
     check_v084_linux_table_text_parity_guard(errors)
     check_v084_linux_zoom_format_palette_parity_guard(errors)
+    check_v084_linux_core_palette_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -811,7 +812,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (110/110): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (111/111): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4560,6 +4561,63 @@ def check_v084_linux_zoom_format_palette_parity_guard(errors: list[str]) -> None
     if "fn palette_rule_110_zoom_line_and_markdown_format_parity(" not in tests_src:
         errors.append(
             "Rule 110: src/linux/palette_gtk_tests.rs must include fn palette_rule_110_zoom_line_and_markdown_format_parity()"
+        )
+
+
+def check_v084_linux_core_palette_parity_guard(errors: list[str]) -> None:
+    """Rule 111: Linux GTK 3 Command Palette must expose core File/Edit/Find/View/Multi-Cursor commands and extract execution dispatch into palette_gtk_exec.rs."""
+    required = [
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+        "src/linux/multicursor_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 111: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = sources["src/linux/palette_gtk_exec.rs"]
+    for token in [
+        "OpenFile",
+        "SaveFile",
+        "CloseTab",
+        "Undo",
+        "Redo",
+        "FindInTab",
+        "ReplaceInTab",
+        "SelectAllOccurrences",
+        "ViewReaderMode",
+        "ViewSplitMode",
+        "ViewSourceMode",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 111: src/linux/palette_gtk.rs must define {token!r}")
+        if token not in exec_src:
+            errors.append(f"Rule 111: src/linux/palette_gtk_exec.rs must dispatch {token!r}")
+
+    for token in [
+        "actions::open_find_bar(",
+        "reader_interactive::undo_active_tab(",
+        "reader_interactive::redo_active_tab(",
+        "multicursor_gtk::select_all_occurrences_active(",
+    ]:
+        if token not in exec_src:
+            errors.append(f"Rule 111: src/linux/palette_gtk_exec.rs must reference {token!r}")
+
+    if "pub(crate) unsafe fn select_all_occurrences_active(" not in sources["src/linux/multicursor_gtk.rs"]:
+        errors.append(
+            "Rule 111: src/linux/multicursor_gtk.rs must expose pub(crate) unsafe fn select_all_occurrences_active()"
+        )
+
+    tests_src = sources["src/linux/palette_gtk_tests.rs"]
+    if "fn palette_rule_111_core_file_edit_find_view_multicursor_parity(" not in tests_src:
+        errors.append(
+            "Rule 111: src/linux/palette_gtk_tests.rs must include fn palette_rule_111_core_file_edit_find_view_multicursor_parity()"
         )
 
 
