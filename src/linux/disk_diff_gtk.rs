@@ -250,9 +250,10 @@ mod tests {
         assert!(changed.status_msg.contains("-1 removed"));
 
         // 3. Copy Rendered HTML produces valid styled HTML and honors Secret Shield masking.
-        let secret_md = "# Report\n\nToken: `ghp_1234567890abcdef1234567890abcdef1234`\n";
+        let fake_tok = format!("{}{}", "ghp_", "1234567890abcdef1234567890abcdef1234");
+        let secret_md = format!("# Report\n\nToken: `{fake_tok}`\n");
         let (masked_html, masked_msg) = build_rendered_html_clipboard(
-            secret_md,
+            &secret_md,
             Some("report.md"),
             "Report",
             ThemeMode::Dark,
@@ -261,19 +262,19 @@ mod tests {
         assert!(masked_html.contains("<!DOCTYPE html>"));
         assert!(masked_html.contains("Report"));
         assert!(
-            !masked_html.contains("ghp_1234567890abcdef1234567890abcdef1234"),
+            !masked_html.contains(&fake_tok),
             "Secret Shield must redact secrets in copied HTML"
         );
         assert!(masked_msg.contains("secrets masked"));
 
         let (raw_html, raw_msg) = build_rendered_html_clipboard(
-            secret_md,
+            &secret_md,
             Some("report.md"),
             "Report",
             ThemeMode::Paper,
             false,
         );
-        assert!(raw_html.contains("ghp_1234567890abcdef1234567890abcdef1234"));
+        assert!(raw_html.contains(&fake_tok));
         assert!(!raw_msg.contains("secrets masked"));
 
         // 4. Bounded regular-file reader rejects directories and oversized files.
