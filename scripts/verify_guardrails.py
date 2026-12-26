@@ -804,6 +804,7 @@ def main() -> int:
     check_v084_linux_zoom_format_palette_parity_guard(errors)
     check_v084_linux_core_palette_parity_guard(errors)
     check_v084_linux_bracket_task_ops_parity_guard(errors)
+    check_v084_linux_disk_diff_html_theme_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -813,7 +814,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (112/112): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (113/113): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4674,6 +4675,62 @@ def check_v084_linux_bracket_task_ops_parity_guard(errors: list[str]) -> None:
     if "fn palette_rule_112_bracket_and_task_checkbox_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 112: src/linux/palette_gtk_tests.rs must include fn palette_rule_112_bracket_and_task_checkbox_parity()"
+        )
+
+
+def check_v084_linux_disk_diff_html_theme_parity_guard(errors: list[str]) -> None:
+    """Rule 113: Linux GTK 3 must expose Compare Active Tab Against Disk, Copy Rendered HTML (with Secret Shield), and direct Dark/Light/Paper theme commands in the Command Palette."""
+    required = [
+        "src/linux/disk_diff_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 113: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    dd_src = sources["src/linux/disk_diff_gtk.rs"]
+    for token in [
+        "diff_document",
+        "compute_unified_diff",
+        "export_html_with_palette",
+        "parse_document_with_options",
+        "pub(crate) fn build_disk_compare_result(",
+        "pub(crate) fn build_rendered_html_clipboard(",
+        "pub(crate) unsafe fn compare_active_tab_against_disk(",
+        "pub(crate) unsafe fn copy_rendered_html_active_tab(",
+        "pub(crate) unsafe fn set_theme_active(",
+        "fn linux_disk_diff_and_rendered_html_parity(",
+    ]:
+        if token not in dd_src:
+            errors.append(f"Rule 113: src/linux/disk_diff_gtk.rs must define/use {token!r}")
+
+    if "mod disk_diff_gtk;" not in sources["src/linux/mod.rs"]:
+        errors.append("Rule 113: src/linux/mod.rs must declare `mod disk_diff_gtk;`")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = sources["src/linux/palette_gtk_exec.rs"]
+    for token in [
+        "CompareAgainstDisk",
+        "CopyRenderedHtml",
+        "ThemeDark",
+        "ThemeLight",
+        "ThemePaper",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 113: src/linux/palette_gtk.rs must define {token!r}")
+        if token not in exec_src:
+            errors.append(f"Rule 113: src/linux/palette_gtk_exec.rs must dispatch {token!r}")
+
+    if "fn palette_rule_113_disk_diff_html_and_theme_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 113: src/linux/palette_gtk_tests.rs must include fn palette_rule_113_disk_diff_html_and_theme_parity()"
         )
 
 

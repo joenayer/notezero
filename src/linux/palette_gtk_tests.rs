@@ -74,6 +74,11 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::JumpToMatchingBracket,
         LinuxCommandId::SelectToMatchingBracket,
         LinuxCommandId::ToggleTaskCheckbox,
+        LinuxCommandId::CompareAgainstDisk,
+        LinuxCommandId::CopyRenderedHtml,
+        LinuxCommandId::ThemeDark,
+        LinuxCommandId::ThemeLight,
+        LinuxCommandId::ThemePaper,
         LinuxCommandId::ViewReaderMode,
         LinuxCommandId::ViewSplitMode,
         LinuxCommandId::ViewSourceMode,
@@ -230,5 +235,24 @@ fn palette_rule_112_bracket_and_task_checkbox_parity() {
             Some(shortcut),
             "shortcut mismatch for {expected:?}"
         );
+    }
+}
+
+#[test]
+fn palette_rule_113_disk_diff_html_and_theme_parity() {
+    for (q, expected) in [
+        ("compare active tab against disk", C::CompareAgainstDisk),
+        ("against disk", C::CompareAgainstDisk),
+        ("copy rendered html", C::CopyRenderedHtml),
+        ("copy html", C::CopyRenderedHtml),
+        ("set dark theme", C::ThemeDark),
+        ("dark theme", C::ThemeDark),
+        ("set light theme", C::ThemeLight),
+        ("light theme", C::ThemeLight),
+        ("set paper theme", C::ThemePaper),
+        ("paper theme", C::ThemePaper),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
     }
 }

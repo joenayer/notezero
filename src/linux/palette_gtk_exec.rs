@@ -2,14 +2,15 @@
 
 use std::ffi::c_int;
 
-use notezero::core::settings::ReaderMode;
+use notezero::core::settings::{ReaderMode, ThemeMode};
 
 use crate::linux::gtk_ffi::{
     cstr, GCallback, GPointer, GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_VERTICAL,
     GTK_WINDOW_TOPLEVEL,
 };
 use crate::linux::{
-    actions, bracket_task_gtk, multicursor_gtk, reader_interactive, settings_io_gtk, LinuxApp,
+    actions, bracket_task_gtk, disk_diff_gtk, multicursor_gtk, reader_interactive, settings_io_gtk,
+    LinuxApp,
 };
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
@@ -127,6 +128,11 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::JumpToMatchingBracket => bracket_task_gtk::jump_to_matching_bracket_active(app),
         C::SelectToMatchingBracket => bracket_task_gtk::select_to_matching_bracket_active(app),
         C::ToggleTaskCheckbox => bracket_task_gtk::toggle_task_checkbox_active(app),
+        C::CompareAgainstDisk => disk_diff_gtk::compare_active_tab_against_disk(app),
+        C::CopyRenderedHtml => disk_diff_gtk::copy_rendered_html_active_tab(app),
+        C::ThemeDark => disk_diff_gtk::set_theme_active(app, ThemeMode::Dark),
+        C::ThemeLight => disk_diff_gtk::set_theme_active(app, ThemeMode::Light),
+        C::ThemePaper => disk_diff_gtk::set_theme_active(app, ThemeMode::Paper),
         C::ViewReaderMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Reader),
         C::ViewSplitMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Split),
         C::ViewSourceMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Source),
