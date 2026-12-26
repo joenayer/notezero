@@ -149,6 +149,11 @@ pub(crate) enum LinuxCommandId {
     ThemeSystem,
     ExitApp,
     ExitSplitCompare,
+    EditCut,
+    EditCopy,
+    EditPaste,
+    EditDelete,
+    OpenSettings,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -212,8 +217,13 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ExitApp => ("File: Exit NoteZero", "Ctrl+Q");
     C::ToggleAutoSave => ("File: Toggle Auto-Save", "");
     C::OpenContainingFolder => ("File: Open Containing Folder", "");
+    C::OpenSettings => ("File: Open Settings File (settings.ini)", "");
     C::ToggleFollowTail => ("View: Toggle Follow Tail (Live Log Monitoring)", "");
     C::SelectAll => ("Edit: Select All", "Ctrl+A");
+    C::EditCut => ("Edit: Cut Selection", "Ctrl+X");
+    C::EditCopy => ("Edit: Copy Selection", "Ctrl+C");
+    C::EditPaste => ("Edit: Paste", "Ctrl+V");
+    C::EditDelete => ("Edit: Delete Selection", "Del");
     C::Undo => ("Edit: Undo", "Ctrl+Z");
     C::Redo => ("Edit: Redo", "Ctrl+Y");
     C::SelectAllOccurrences => ("Multi-Cursor: Select All Occurrences", "Alt+F3");

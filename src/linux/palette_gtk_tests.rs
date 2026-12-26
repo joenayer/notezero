@@ -104,6 +104,11 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::MultiCursorPasteColumn,
         LinuxCommandId::ThemeSystem,
         LinuxCommandId::ExitApp,
+        LinuxCommandId::EditCut,
+        LinuxCommandId::EditCopy,
+        LinuxCommandId::EditPaste,
+        LinuxCommandId::EditDelete,
+        LinuxCommandId::OpenSettings,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -423,6 +428,47 @@ fn palette_rule_119_column_theme_exit_parity() {
             top.map(|c| c.shortcut),
             Some(shortcut),
             "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_120_edit_clipboard_settings_parity() {
+    for (q, expected, shortcut) in [
+        ("cut", C::EditCut, "Ctrl+X"),
+        ("cut selection", C::EditCut, "Ctrl+X"),
+        ("edit: cut", C::EditCut, "Ctrl+X"),
+        ("copy selection", C::EditCopy, "Ctrl+C"),
+        ("edit: copy selection", C::EditCopy, "Ctrl+C"),
+        ("edit: paste", C::EditPaste, "Ctrl+V"),
+        ("delete", C::EditDelete, "Del"),
+        ("delete selection", C::EditDelete, "Del"),
+        ("open settings", C::OpenSettings, ""),
+        ("open settings file", C::OpenSettings, ""),
+        ("settings.ini", C::OpenSettings, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+    // Single-word competitive queries ("copy", "paste", "settings") must surface the
+    // Rule 120 commands among matching candidates even when earlier/prefix entries exist.
+    for (q, must_include) in [
+        ("copy", C::EditCopy),
+        ("paste", C::EditPaste),
+        ("settings", C::OpenSettings),
+    ] {
+        let ids: Vec<C> = filter_linux_palette_commands(q)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(
+            ids.contains(&must_include),
+            "query {q:?} missing {must_include:?}"
         );
     }
 }
