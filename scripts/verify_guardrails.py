@@ -796,6 +796,7 @@ def main() -> int:
     check_v084_linux_reader_search_parity_guard(errors)
     check_v084_linux_search_badge_parity_guard(errors)
     check_v084_linux_inline_diff_parity_guard(errors)
+    check_v084_linux_json_fmt_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -805,7 +806,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (104/104): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (105/105): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4140,6 +4141,68 @@ def check_v084_linux_inline_diff_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod inline_diff_gtk;" not in mod_src:
         errors.append("Rule 104: src/linux/mod.rs must declare `mod inline_diff_gtk;`")
+
+
+def check_v084_linux_json_fmt_parity_guard(errors: list[str]) -> None:
+    """Rule 105: Linux GTK 3 must expose JSON Pretty-Print, Minify, and Validate backed by core::json_fmt."""
+    required = [
+        "src/linux/json_fmt_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 105: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    jf_src = sources["src/linux/json_fmt_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn format_or_validate_json(",
+            ["parse_and_format_json(", "strip_jsonc(", "minify_validated_json("],
+        ),
+        (
+            "pub(crate) fn minify_validated_json(",
+            ["in_str", "b'\\\\'"],
+        ),
+        (
+            "pub(crate) unsafe fn run_json_action_active(",
+            ["reject_if_read_only(", "format_or_validate_json(", "record_undo_transition("],
+        ),
+    ]:
+        body = _extract_rust_fn_body(jf_src, sig)
+        if body is None:
+            errors.append(f"Rule 105: {sig!r} missing in src/linux/json_fmt_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 105: {sig!r} in src/linux/json_fmt_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_json_fmt_pretty_minify_validate_and_diagnostics(" not in jf_src:
+        errors.append(
+            "Rule 105: src/linux/json_fmt_gtk.rs must include #[test] fn linux_json_fmt_pretty_minify_validate_and_diagnostics()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in ["MinifyJson", "ValidateJson", "json_fmt_gtk::run_json_action_active("]:
+        if token not in pal_src:
+            errors.append(f"Rule 105: src/linux/palette_gtk.rs must reference {token!r}")
+
+    act_src = sources["src/linux/actions.rs"]
+    if "json_fmt_gtk::run_json_action_active(" not in act_src:
+        errors.append(
+            "Rule 105: src/linux/actions.rs must bind Ctrl+Shift+J to json_fmt_gtk::run_json_action_active"
+        )
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod json_fmt_gtk;" not in mod_src:
+        errors.append("Rule 105: src/linux/mod.rs must declare `mod json_fmt_gtk;`")
 
 
 if __name__ == "__main__":
