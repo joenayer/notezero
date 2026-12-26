@@ -63,6 +63,17 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::MdItalic,
         LinuxCommandId::MdStrikethrough,
         LinuxCommandId::MdInlineCode,
+        LinuxCommandId::OpenFile,
+        LinuxCommandId::SaveFile,
+        LinuxCommandId::CloseTab,
+        LinuxCommandId::Undo,
+        LinuxCommandId::Redo,
+        LinuxCommandId::FindInTab,
+        LinuxCommandId::ReplaceInTab,
+        LinuxCommandId::SelectAllOccurrences,
+        LinuxCommandId::ViewReaderMode,
+        LinuxCommandId::ViewSplitMode,
+        LinuxCommandId::ViewSourceMode,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -160,5 +171,30 @@ fn palette_rule_110_zoom_line_and_markdown_format_parity() {
                 a.shortcut, a.id, b.id
             );
         }
+    }
+}
+
+#[test]
+fn palette_rule_111_core_file_edit_find_view_multicursor_parity() {
+    for (q, expected, shortcut) in [
+        ("open file", C::OpenFile, "Ctrl+O"),
+        ("save active tab", C::SaveFile, "Ctrl+S"),
+        ("close active tab", C::CloseTab, "Ctrl+W"),
+        ("undo", C::Undo, "Ctrl+Z"),
+        ("redo", C::Redo, "Ctrl+Y"),
+        ("find in active tab", C::FindInTab, "Ctrl+F"),
+        ("find and replace", C::ReplaceInTab, "Ctrl+H"),
+        ("select all occurrences", C::SelectAllOccurrences, "Alt+F3"),
+        ("reader mode", C::ViewReaderMode, "Ctrl+1"),
+        ("split mode", C::ViewSplitMode, "Ctrl+2"),
+        ("source mode", C::ViewSourceMode, "Ctrl+3"),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
     }
 }

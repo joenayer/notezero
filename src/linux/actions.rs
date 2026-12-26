@@ -450,11 +450,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             1
         }
         Some('f') => {
-            app.find_visible = true;
-            app.replace_visible = false;
-            (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
-            (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 0);
-            (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
+            open_find_bar(app, false);
             1
         }
         Some('g') if !shift && !alt => {
@@ -462,11 +458,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             1
         }
         Some('h') => {
-            app.find_visible = true;
-            app.replace_visible = true;
-            (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
-            (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, 1);
-            (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
+            open_find_bar(app, true);
             1
         }
         Some('q') => {
@@ -489,6 +481,15 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
         }
         _ => 0,
     }
+}
+
+/// Shows the inline Find (or Find & Replace) bar and focuses the search input.
+pub(crate) unsafe fn open_find_bar(app: &mut LinuxApp, show_replace: bool) {
+    app.find_visible = true;
+    app.replace_visible = show_replace;
+    (app.gtk.gtk_widget_set_visible)(app.find_bar.find_box, 1);
+    (app.gtk.gtk_widget_set_visible)(app.find_bar.replace_row, c_int::from(show_replace));
+    (app.gtk.gtk_widget_grab_focus)(app.find_bar.find_entry);
 }
 
 pub(crate) unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {

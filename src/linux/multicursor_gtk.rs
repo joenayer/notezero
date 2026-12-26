@@ -136,6 +136,63 @@ unsafe fn apply_mc_text(
     app.refresh_reader_and_status(idx);
 }
 
+/// Selects all occurrences of the current selection or word under the caret (`Alt+F3`).
+pub(crate) unsafe fn select_all_occurrences_active(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    let was_folded = !app.tabs[idx].fold.collapsed_lines().is_empty();
+    let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    let mut s_it = GtkTextIter::zeroed();
+    let mut e_it = GtkTextIter::zeroed();
+    let sel_query = if !was_folded
+        && (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0
+    {
+        let raw = (app.gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 1);
+        if raw.is_null() {
+            None
+        } else {
+            let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+            (app.gtk.g_free)(raw.cast());
+            (!s.is_empty()).then_some(s)
+        }
+    } else {
+        None
+    };
+    ensure_primary(app, idx);
+    let primary = app.tabs[idx]
+        .multi_cursor
+        .carets()
+        .first()
+        .copied()
+        .unwrap_or_default();
+    let query =
+        sel_query.or_else(|| word_at_caret(&app.tabs[idx].full_text, primary).map(str::to_owned));
+    let Some(q) = query else {
+        app.status_notice = Some("Place caret on a word or select text first (Alt+F3)".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    };
+    let src = app.tabs[idx].full_text.clone();
+    let count = app.tabs[idx].multi_cursor.select_all_occurrences(&src, &q);
+    position_primary_caret(app, idx);
+    app.status_notice = Some(if count > 1 {
+        if !app.tabs[idx].multi_cursor.spans().is_empty() {
+            format!(
+                "Multi-cursor: {count}x '{q}' selected (type to replace, Bksp/Del to clear, Esc to exit)"
+            )
+        } else {
+            format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)")
+        }
+    } else if count == 1 {
+        format!("Only 1 occurrence of '{q}'")
+    } else {
+        format!("No occurrences of '{q}'")
+    });
+    queue_gutter_redraw(app, idx);
+    app.refresh_reader_and_status(idx);
+}
+
 /// Handles `Alt+Shift+*` multi-cursor/column shortcuts and live typing while multi-cursor is active.
 /// Returns `true` if the key event was consumed.
 pub(crate) unsafe fn handle_key_press(
@@ -165,57 +222,7 @@ pub(crate) unsafe fn handle_key_press(
 
     // Alt+F3: Select All Occurrences of selection or word under caret
     if alt && !ctrl && !shift && keyval == GDK_KEY_F3 {
-        let was_folded = !app.tabs[idx].fold.collapsed_lines().is_empty();
-        let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
-        let mut s_it = GtkTextIter::zeroed();
-        let mut e_it = GtkTextIter::zeroed();
-        let sel_query = if !was_folded
-            && (app.gtk.gtk_text_buffer_get_selection_bounds)(buf, &mut s_it, &mut e_it) != 0
-        {
-            let raw = (app.gtk.gtk_text_buffer_get_text)(buf, &s_it, &e_it, 1);
-            if raw.is_null() {
-                None
-            } else {
-                let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
-                (app.gtk.g_free)(raw.cast());
-                (!s.is_empty()).then_some(s)
-            }
-        } else {
-            None
-        };
-        ensure_primary(app, idx);
-        let primary = app.tabs[idx]
-            .multi_cursor
-            .carets()
-            .first()
-            .copied()
-            .unwrap_or_default();
-        let query = sel_query
-            .or_else(|| word_at_caret(&app.tabs[idx].full_text, primary).map(str::to_owned));
-        let Some(q) = query else {
-            app.status_notice =
-                Some("Place caret on a word or select text first (Alt+F3)".to_owned());
-            app.refresh_reader_and_status(idx);
-            return true;
-        };
-        let src = app.tabs[idx].full_text.clone();
-        let count = app.tabs[idx].multi_cursor.select_all_occurrences(&src, &q);
-        position_primary_caret(app, idx);
-        app.status_notice = Some(if count > 1 {
-            if !app.tabs[idx].multi_cursor.spans().is_empty() {
-                format!(
-                    "Multi-cursor: {count}x '{q}' selected (type to replace, Bksp/Del to clear, Esc to exit)"
-                )
-            } else {
-                format!("Multi-cursor: {count} carets at end of '{q}' (type/Bksp/Del, Esc to exit)")
-            }
-        } else if count == 1 {
-            format!("Only 1 occurrence of '{q}'")
-        } else {
-            format!("No occurrences of '{q}'")
-        });
-        queue_gutter_redraw(app, idx);
-        app.refresh_reader_and_status(idx);
+        select_all_occurrences_active(app);
         return true;
     }
 
