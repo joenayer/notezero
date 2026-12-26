@@ -21,6 +21,7 @@ const GDK_KEY_PAGE_DOWN: c_uint = 0xff56;
 const GDK_KEY_RETURN: c_uint = 0xff0d;
 const GDK_KEY_KP_ENTER: c_uint = 0xff8d;
 const GDK_KEY_F2: c_uint = 0xffbf;
+const GDK_KEY_F5: c_uint = 0xffc2;
 const GDK_KEY_F7: c_uint = 0xffc4;
 const GDK_KEY_F11: c_uint = 0xffc8;
 /// Converts a Unicode scalar (`char`) offset into a UTF-8 byte offset in `text`.
@@ -267,6 +268,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             return 1;
         }
     }
+    if keyval == GDK_KEY_F5 && !ctrl && !alt && !shift {
+        crate::linux::workflow_ops_gtk::insert_time_date_active(app);
+        return 1;
+    }
     if keyval == GDK_KEY_F7 && !ctrl && !alt && !shift {
         crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app);
         return 1;
@@ -333,6 +338,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             crate::linux::settings_io_gtk::apply_user_zoom(app, step_zoom(app.zoom_pct, -10));
             1
         }
+        Some('0') if alt && !shift => {
+            crate::linux::workflow_ops_gtk::fold_all_active(app);
+            1
+        }
         Some('0') => {
             crate::linux::settings_io_gtk::apply_user_zoom(app, 100);
             1
@@ -365,6 +374,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
                 app,
                 crate::linux::export_ui::ExportKind::Html,
             );
+            1
+        }
+        Some('s') if alt && !shift => {
+            crate::linux::workflow_ops_gtk::save_all_tabs(app);
             1
         }
         Some('s') => {

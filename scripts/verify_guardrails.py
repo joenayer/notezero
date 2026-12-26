@@ -798,6 +798,7 @@ def main() -> int:
     check_v084_linux_inline_diff_parity_guard(errors)
     check_v084_linux_json_fmt_parity_guard(errors)
     check_v084_linux_agent_tools_parity_guard(errors)
+    check_v084_linux_workflow_ops_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -807,7 +808,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (106/106): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (107/107): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4277,6 +4278,93 @@ def check_v084_linux_agent_tools_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod agent_tools_gtk;" not in mod_src:
         errors.append("Rule 106: src/linux/mod.rs must declare `mod agent_tools_gtk;`")
+
+
+def check_v084_linux_workflow_ops_parity_guard(errors: list[str]) -> None:
+    """Rule 107: Linux GTK 3 must expose Insert Time/Date (F5), Save All Tabs (Ctrl+Alt+S), and Fold All Regions (Ctrl+Alt+0)."""
+    required = [
+        "src/linux/workflow_ops_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 107: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    wf_src = sources["src/linux/workflow_ops_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn format_timestamp_parts(",
+            ["{hour:02}:{min:02} {month:02}/{day:02}/{year:04}"],
+        ),
+        (
+            "pub(crate) fn format_save_all_notice(",
+            ["All tabs already saved", "untitled skipped"],
+        ),
+        (
+            "pub(crate) unsafe fn insert_time_date_active(",
+            ["reject_if_read_only(", "reconcile_linux_edit(", "record_undo_transition("],
+        ),
+        (
+            "pub(crate) unsafe fn save_all_tabs(",
+            [
+                "encode_bytes(",
+                "is_onenote_extension(",
+                "atomic_write_file(",
+                "FileStamp::read_from_path(",
+                "format_save_all_notice(",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn fold_all_active(",
+            ["tab_fold_regions(", "fold.fold_all(", "reload_projected_buffer("],
+        ),
+    ]:
+        body = _extract_rust_fn_body(wf_src, sig)
+        if body is None:
+            errors.append(f"Rule 107: {sig!r} missing in src/linux/workflow_ops_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 107: {sig!r} in src/linux/workflow_ops_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_workflow_ops_timestamp_save_all_and_fold_all_parity(" not in wf_src:
+        errors.append(
+            "Rule 107: src/linux/workflow_ops_gtk.rs must include #[test] fn linux_workflow_ops_timestamp_save_all_and_fold_all_parity()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in [
+        "InsertTimeDate",
+        "SaveAll",
+        "FoldAll",
+        "workflow_ops_gtk::insert_time_date_active(",
+        "workflow_ops_gtk::save_all_tabs(",
+        "workflow_ops_gtk::fold_all_active(",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 107: src/linux/palette_gtk.rs must reference {token!r}")
+
+    act_src = sources["src/linux/actions.rs"]
+    for token in [
+        "GDK_KEY_F5",
+        "workflow_ops_gtk::insert_time_date_active(",
+        "workflow_ops_gtk::save_all_tabs(",
+        "workflow_ops_gtk::fold_all_active(",
+    ]:
+        if token not in act_src:
+            errors.append(f"Rule 107: src/linux/actions.rs must reference {token!r}")
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod workflow_ops_gtk;" not in mod_src:
+        errors.append("Rule 107: src/linux/mod.rs must declare `mod workflow_ops_gtk;`")
 
 
 if __name__ == "__main__":
