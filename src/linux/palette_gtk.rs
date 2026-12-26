@@ -32,7 +32,9 @@ pub(crate) enum LinuxCommandId {
     ExportPdf,
     NewTab,
     SaveAs,
+    SaveAll,
     ToggleFold,
+    FoldAll,
     UnfoldAll,
     ReloadFromDisk,
     ToggleSplitCompare,
@@ -45,6 +47,7 @@ pub(crate) enum LinuxCommandId {
     MacroLoad,
     CleanAiOutput,
     PasteClean,
+    InsertTimeDate,
     FormatJson,
     MinifyJson,
     ValidateJson,
@@ -101,7 +104,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ExportPdf => ("Export: Save Rendered PDF", "Alt+Ctrl+E");
     C::NewTab => ("File: New Tab", "Ctrl+N");
     C::SaveAs => ("File: Save As…", "Ctrl+Shift+S");
+    C::SaveAll => ("File: Save All Open Tabs", "Ctrl+Alt+S");
     C::ToggleFold => ("Code: Toggle Fold at Cursor", "Ctrl+Shift+[");
+    C::FoldAll => ("Code: Fold All Regions", "Ctrl+Alt+0");
     C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
     C::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
     C::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
@@ -114,6 +119,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
     C::CleanAiOutput => ("Transform: Clean AI Output", "Ctrl+Shift+K");
     C::PasteClean => ("Edit: Paste Clean (Strip AI Artifacts)", "Ctrl+Shift+V");
+    C::InsertTimeDate => ("Edit: Insert Time/Date", "F5");
     C::FormatJson => ("Transform: Format JSON Pretty", "Ctrl+Shift+J");
     C::MinifyJson => ("Transform: Minify JSON", "");
     C::ValidateJson => ("Transform: Validate JSON", "");
@@ -344,7 +350,9 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::ExportPdf => export_ui::export_active_tab(app, export_ui::ExportKind::Pdf),
         C::NewTab => app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf),
         C::SaveAs => app.save_active(true),
+        C::SaveAll => crate::linux::workflow_ops_gtk::save_all_tabs(app),
         C::ToggleFold => fold_gutter_gtk::toggle_fold_at_cursor(app),
+        C::FoldAll => crate::linux::workflow_ops_gtk::fold_all_active(app),
         C::UnfoldAll => fold_gutter_gtk::unfold_all_active(app),
         C::ReloadFromDisk => watch_and_compare_gtk::reload_active_tab_from_disk(app),
         C::ToggleSplitCompare => watch_and_compare_gtk::toggle_split_compare(app),
@@ -357,6 +365,7 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::MacroLoad => macros_gtk::load_macro_dialog(app),
         C::CleanAiOutput => crate::linux::agent_tools_gtk::clean_ai_output_active(app),
         C::PasteClean => crate::linux::agent_tools_gtk::paste_clean_active(app),
+        C::InsertTimeDate => crate::linux::workflow_ops_gtk::insert_time_date_active(app),
         C::FormatJson => crate::linux::json_fmt_gtk::run_json_action_active(
             app,
             crate::linux::json_fmt_gtk::JsonTransformKind::Pretty,
@@ -508,6 +517,9 @@ mod tests {
             LinuxCommandId::ClearRecentFiles,
             LinuxCommandId::CleanAiOutput,
             LinuxCommandId::PasteClean,
+            LinuxCommandId::InsertTimeDate,
+            LinuxCommandId::SaveAll,
+            LinuxCommandId::FoldAll,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -538,6 +550,9 @@ mod tests {
             ("clear recent", C::ClearRecentFiles),
             ("clean ai", C::CleanAiOutput),
             ("paste clean", C::PasteClean),
+            ("time/date", C::InsertTimeDate),
+            ("save all", C::SaveAll),
+            ("fold all", C::FoldAll),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),
