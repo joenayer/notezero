@@ -800,6 +800,7 @@ def main() -> int:
     check_v084_linux_agent_tools_parity_guard(errors)
     check_v084_linux_workflow_ops_parity_guard(errors)
     check_v084_linux_bookmark_ops_parity_guard(errors)
+    check_v084_linux_table_text_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -809,7 +810,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (108/108): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (109/109): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4437,6 +4438,81 @@ def check_v084_linux_bookmark_ops_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod bookmark_ops_gtk;" not in mod_src:
         errors.append("Rule 108: src/linux/mod.rs must declare `mod bookmark_ops_gtk;`")
+
+
+def check_v084_linux_table_text_parity_guard(errors: list[str]) -> None:
+    """Rule 109: Linux GTK 3 must expose Typora Markdown Table ops (Insert, Format, Cycle Align, Add Row, Add Col), Sort Descending, and Case Transforms in Command Palette."""
+    required = [
+        "src/linux/table_ops_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 109: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    tbl_src = sources["src/linux/table_ops_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn plan_markdown_table_op(",
+            [
+                "insert_markdown_table(",
+                "format_markdown_table(",
+                "table_cycle_col_align(",
+                "table_add_row_below(",
+                "table_add_col_right(",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn run_table_op_active(",
+            [
+                "reject_if_read_only(",
+                "plan_markdown_table_op(",
+                "record_undo_transition(",
+                "refresh_find_badge_for_tab(",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(tbl_src, sig)
+        if body is None:
+            errors.append(f"Rule 109: {sig!r} missing in src/linux/table_ops_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 109: {sig!r} in src/linux/table_ops_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_table_ops_insert_format_align_add_row_and_col_parity(" not in tbl_src:
+        errors.append(
+            "Rule 109: src/linux/table_ops_gtk.rs must include #[test] fn linux_table_ops_insert_format_align_add_row_and_col_parity()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in [
+        "SortLinesDesc",
+        "MacroLineOp::SortDesc",
+        "ConvertUppercase",
+        "ConvertLowercase",
+        "ConvertTitleCase",
+        "text_ops_gtk::run_text_op_active(",
+        "MdInsertTable",
+        "MdFormatTable",
+        "MdCycleTableAlign",
+        "MdAddTableRow",
+        "MdAddTableCol",
+        "table_ops_gtk::run_table_op_active(",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 109: src/linux/palette_gtk.rs must reference {token!r}")
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod table_ops_gtk;" not in mod_src:
+        errors.append("Rule 109: src/linux/mod.rs must declare `mod table_ops_gtk;`")
 
 
 if __name__ == "__main__":

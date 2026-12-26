@@ -57,9 +57,18 @@ pub(crate) enum LinuxCommandId {
     MinifyJson,
     ValidateJson,
     SortLinesAsc,
+    SortLinesDesc,
     DedupeLines,
     RemoveEmptyLines,
     TrimTrailingWhitespace,
+    ConvertUppercase,
+    ConvertLowercase,
+    ConvertTitleCase,
+    MdInsertTable,
+    MdFormatTable,
+    MdCycleTableAlign,
+    MdAddTableRow,
+    MdAddTableCol,
     SpellcheckDocument,
     ToggleSpellcheck,
     PrintDocument,
@@ -118,15 +127,15 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ToggleFold => ("Code: Toggle Fold at Cursor", "Ctrl+Shift+[");
     C::FoldAll => ("Code: Fold All Regions", "Ctrl+Alt+0");
     C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
-    C::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
-    C::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
-    C::ToggleCloneView => ("View: Clone Active Tab to Other View", "Ctrl+Alt+C");
-    C::NextDiffHunk => ("Compare: Jump to Next Difference Hunk", "Alt+F7");
-    C::PrevDiffHunk => ("Compare: Jump to Previous Difference Hunk", "Shift+Alt+F7");
-    C::MacroToggleRecord => ("Macro: Start / Stop Recording", "Ctrl+Shift+R");
-    C::MacroPlayback => ("Macro: Playback Last Recorded Macro", "Ctrl+Alt+P");
-    C::MacroSave => ("Macro: Save Macro (.nzmacro)…", "");
-    C::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
+    LinuxCommandId::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
+    LinuxCommandId::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
+    LinuxCommandId::ToggleCloneView => ("View: Clone Active Tab to Other View", "Ctrl+Alt+C");
+    LinuxCommandId::NextDiffHunk => ("Compare: Jump to Next Difference Hunk", "Alt+F7");
+    LinuxCommandId::PrevDiffHunk => ("Compare: Jump to Previous Difference Hunk", "Shift+Alt+F7");
+    LinuxCommandId::MacroToggleRecord => ("Macro: Start / Stop Recording", "Ctrl+Shift+R");
+    LinuxCommandId::MacroPlayback => ("Macro: Playback Last Recorded Macro", "Ctrl+Alt+P");
+    LinuxCommandId::MacroSave => ("Macro: Save Macro (.nzmacro)…", "");
+    LinuxCommandId::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
     C::CleanAiOutput => ("Transform: Clean AI Output", "Ctrl+Shift+K");
     C::PasteClean => ("Edit: Paste Clean (Strip AI Artifacts)", "Ctrl+Shift+V");
     C::InsertTimeDate => ("Edit: Insert Time/Date", "F5");
@@ -134,17 +143,26 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::MinifyJson => ("Transform: Minify JSON", "");
     C::ValidateJson => ("Transform: Validate JSON", "");
     C::SortLinesAsc => ("Lines: Sort Lines Ascending", "");
+    C::SortLinesDesc => ("Lines: Sort Lines Descending", "");
     C::DedupeLines => ("Lines: Remove Duplicate Lines", "");
     C::RemoveEmptyLines => ("Lines: Remove Empty Lines", "");
     C::TrimTrailingWhitespace => ("Lines: Trim Trailing Whitespace", "");
-    C::SpellcheckDocument => ("Tools: Spellcheck Active Document", "F7");
-    C::ToggleSpellcheck => ("Tools: Toggle OS Spellcheck for Code Files", "");
+    C::ConvertUppercase => ("Transform: Convert Selection to UPPERCASE", "Ctrl+Shift+U");
+    C::ConvertLowercase => ("Transform: Convert Selection to lowercase", "Ctrl+Alt+U");
+    C::ConvertTitleCase => ("Transform: Convert Selection to Title Case", "Ctrl+Shift+Alt+T");
+    C::MdInsertTable => ("Markdown: Insert 3x2 Table", "Ctrl+Alt+T");
+    C::MdFormatTable => ("Markdown: Format Table at Cursor", "Ctrl+Alt+G");
+    C::MdCycleTableAlign => ("Markdown: Cycle Table Column Alignment", "Ctrl+Alt+A");
+    C::MdAddTableRow => ("Markdown: Add Table Row Below", "");
+    C::MdAddTableCol => ("Markdown: Add Table Column Right", "");
+    LinuxCommandId::SpellcheckDocument => ("Tools: Spellcheck Active Document", "F7");
+    LinuxCommandId::ToggleSpellcheck => ("Tools: Toggle OS Spellcheck for Code Files", "");
     C::PrintDocument => ("File: Print Active Document (CUPS / Visual PDF)", "Ctrl+P");
     C::PrintPreview => ("File: Print Preview (Visual PDF)", "");
-    C::WorkspaceToggle => ("View: Toggle Workspace Tree Sidebar", "Ctrl+B");
-    C::WorkspaceOpenFolder => ("Workspace: Open Folder as Workspace…", "");
-    C::WorkspaceRefresh => ("Workspace: Refresh Folder Tree", "");
-    C::WorkspaceQuickOpen => ("Workspace: Quick Open File…", "Ctrl+Alt+O");
+    LinuxCommandId::WorkspaceToggle => ("View: Toggle Workspace Tree Sidebar", "Ctrl+B");
+    LinuxCommandId::WorkspaceOpenFolder => ("Workspace: Open Folder as Workspace…", "");
+    LinuxCommandId::WorkspaceRefresh => ("Workspace: Refresh Folder Tree", "");
+    LinuxCommandId::WorkspaceQuickOpen => ("Workspace: Quick Open File…", "Ctrl+Alt+O");
     C::GoToLine => ("Navigation: Go To Line…", "Ctrl+G");
     C::ToggleFocusMode => ("View: Toggle Focus Mode (Typora)", "F8");
     C::ToggleTypewriterMode => ("View: Toggle Typewriter Mode (Typora)", "F9");
@@ -408,14 +426,43 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
             app,
             crate::linux::json_fmt_gtk::JsonTransformKind::Validate,
         ),
-        C::SortLinesAsc | C::DedupeLines | C::RemoveEmptyLines | C::TrimTrailingWhitespace => {
+        C::SortLinesAsc
+        | C::SortLinesDesc
+        | C::DedupeLines
+        | C::RemoveEmptyLines
+        | C::TrimTrailingWhitespace => {
             let (op, msg) = match cmd {
-                C::SortLinesAsc => (MacroLineOp::SortAsc, "Sorted lines"),
+                C::SortLinesAsc => (MacroLineOp::SortAsc, "Sorted lines ascending"),
+                C::SortLinesDesc => (MacroLineOp::SortDesc, "Sorted lines descending"),
                 C::DedupeLines => (MacroLineOp::Dedupe, "Removed duplicates"),
                 C::RemoveEmptyLines => (MacroLineOp::RemoveEmpty, "Removed empty lines"),
                 _ => (MacroLineOp::TrimTrailing, "Trimmed trailing whitespace"),
             };
             macros_gtk::run_macro_step_active(app, MacroStep::LineOp(op), msg);
+        }
+        C::ConvertUppercase | C::ConvertLowercase | C::ConvertTitleCase => {
+            use crate::linux::text_ops_gtk::LinuxTextOp;
+            let op = match cmd {
+                C::ConvertUppercase => LinuxTextOp::ConvertUppercase,
+                C::ConvertLowercase => LinuxTextOp::ConvertLowercase,
+                _ => LinuxTextOp::ConvertTitleCase,
+            };
+            crate::linux::text_ops_gtk::run_text_op_active(app, op);
+        }
+        C::MdInsertTable
+        | C::MdFormatTable
+        | C::MdCycleTableAlign
+        | C::MdAddTableRow
+        | C::MdAddTableCol => {
+            use crate::linux::table_ops_gtk::MarkdownTableOp;
+            let op = match cmd {
+                C::MdInsertTable => MarkdownTableOp::Insert3x2,
+                C::MdFormatTable => MarkdownTableOp::FormatTable,
+                C::MdCycleTableAlign => MarkdownTableOp::CycleColAlign,
+                C::MdAddTableRow => MarkdownTableOp::AddRowBelow,
+                _ => MarkdownTableOp::AddColRight,
+            };
+            crate::linux::table_ops_gtk::run_table_op_active(app, op);
         }
         C::SpellcheckDocument => crate::linux::spellcheck_gtk::run_spellcheck_active_tab(app),
         C::ToggleSpellcheck => crate::linux::spellcheck_gtk::toggle_spellcheck_active(app),
@@ -509,87 +556,5 @@ unsafe extern "C" fn on_palette_destroy(_w: GPointer, data: GPointer) {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn palette_empty_query_returns_all_unique_commands() {
-        let all = filter_linux_palette_commands("");
-        let ws = filter_linux_palette_commands("   ");
-        assert_eq!(all.len(), LINUX_PALETTE_COMMANDS.len());
-        assert_eq!(ws.len(), all.len());
-        assert!(all.len() >= 15);
-        for (i, a) in all.iter().enumerate() {
-            assert!(!a.label.is_empty());
-            for b in all.iter().skip(i + 1) {
-                assert_ne!(a.id, b.id, "duplicate LinuxCommandId in palette");
-            }
-        }
-        let ids: Vec<LinuxCommandId> = all.iter().map(|c| c.id).collect();
-        for required in [
-            LinuxCommandId::ReloadFromDisk,
-            LinuxCommandId::ToggleSplitCompare,
-            LinuxCommandId::ToggleCloneView,
-            LinuxCommandId::NextDiffHunk,
-            LinuxCommandId::PrevDiffHunk,
-            LinuxCommandId::MacroToggleRecord,
-            LinuxCommandId::MacroPlayback,
-            LinuxCommandId::MacroSave,
-            LinuxCommandId::MacroLoad,
-            LinuxCommandId::SpellcheckDocument,
-            LinuxCommandId::ToggleSpellcheck,
-            LinuxCommandId::WorkspaceToggle,
-            LinuxCommandId::WorkspaceOpenFolder,
-            LinuxCommandId::WorkspaceRefresh,
-            LinuxCommandId::WorkspaceQuickOpen,
-            LinuxCommandId::ToggleSecretShield,
-            LinuxCommandId::CopyRedacted,
-            LinuxCommandId::ToggleSyncScroll,
-            LinuxCommandId::ClearRecentFiles,
-            LinuxCommandId::CleanAiOutput,
-            LinuxCommandId::PasteClean,
-            LinuxCommandId::InsertTimeDate,
-            LinuxCommandId::SaveAll,
-            LinuxCommandId::FoldAll,
-        ] {
-            assert!(ids.contains(&required), "missing {required:?} in palette");
-        }
-    }
-    #[test]
-    fn palette_fuzzy_filter_ranks_outline_bookmark_encoding_and_eol() {
-        for (q, expected) in [
-            ("outline", C::ToggleOutline),
-            ("OUTLINE", C::ToggleOutline),
-            ("Encoding", C::CycleEncoding),
-            ("eol", C::CycleLineEnding),
-            ("clear bookmark", C::ClearBookmarks),
-            ("next bookmark", C::NextBookmark),
-            ("prev bookmark", C::PrevBookmark),
-            ("reload", C::ReloadFromDisk),
-            ("split-view", C::ToggleSplitCompare),
-            ("clone", C::ToggleCloneView),
-            ("record", C::MacroToggleRecord),
-            ("playback", C::MacroPlayback),
-            ("save macro", C::MacroSave),
-            ("load macro", C::MacroLoad),
-            ("spellcheck", C::SpellcheckDocument),
-            ("workspace tree", C::WorkspaceToggle),
-            ("quick open", C::WorkspaceQuickOpen),
-            ("secret shield", C::ToggleSecretShield),
-            ("copy redacted", C::CopyRedacted),
-            ("sync scroll", C::ToggleSyncScroll),
-            ("clear recent", C::ClearRecentFiles),
-            ("clean ai", C::CleanAiOutput),
-            ("paste clean", C::PasteClean),
-            ("time/date", C::InsertTimeDate),
-            ("save all", C::SaveAll),
-            ("fold all", C::FoldAll),
-        ] {
-            assert_eq!(
-                filter_linux_palette_commands(q).first().map(|c| c.id),
-                Some(expected),
-                "query {q:?}"
-            );
-        }
-        assert!(filter_linux_palette_commands("zzzzzz_no_match").is_empty());
-    }
-}
+#[path = "palette_gtk_tests.rs"]
+mod tests;

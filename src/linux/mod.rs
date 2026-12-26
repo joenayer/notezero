@@ -34,6 +34,7 @@ mod spellcheck_gtk;
 mod status_inspector_gtk;
 mod sync_scroll_gtk;
 mod tab_ops_gtk;
+mod table_ops_gtk;
 mod text_ops_gtk;
 mod watch_and_compare_gtk;
 mod workflow_ops_gtk;
