@@ -4,7 +4,7 @@ use std::ffi::c_int;
 
 use notezero::core::design_tokens::SemanticPalette;
 use notezero::core::mermaid_svg::{parse_mermaid_alert_scene, MermaidScene};
-use notezero::core::reader::{footnote_anchor_id, DiffLineKind, DocBlock, DocSpan, Document};
+use notezero::core::reader::{footnote_anchor_id, DocBlock, DocSpan, Document};
 use notezero::core::reader_math_visual::{layout_math_scene, MathScene};
 use notezero::core::settings::ThemeMode;
 
@@ -209,6 +209,7 @@ pub(crate) unsafe fn ensure_reader_tags(gtk: &GtkLib, buf: GtkTextBuffer, theme:
             null,
         );
     }
+    crate::linux::inline_diff_gtk::ensure_inline_diff_tags(gtk, buf, theme);
     if !has("log_warn") {
         let fg = cstr(&p.pill_warn_fg.to_css_hex());
         (gtk.gtk_text_buffer_create_tag)(
@@ -358,7 +359,8 @@ impl<'a> SegmentBuilder<'a> {
     }
 
     fn push_blocks(&mut self, blocks: &[DocBlock], extra_tag: Option<&'static str>) {
-        for blk in blocks {
+        let diff_spans = crate::linux::inline_diff_gtk::compute_diff_inline_spans(blocks);
+        for (block_idx, blk) in blocks.iter().enumerate() {
             match blk {
                 DocBlock::Heading {
                     level,
@@ -507,14 +509,12 @@ impl<'a> SegmentBuilder<'a> {
                     self.push(format!("{detail}\n"), vec!["quote"]);
                 }
                 DocBlock::DiffLine { kind, text, .. } => {
-                    let (prefix, tag) = match kind {
-                        DiffLineKind::Added => ("+", "diff_add"),
-                        DiffLineKind::Removed => ("-", "diff_del"),
-                        DiffLineKind::Hunk => ("@@", "diff_hunk"),
-                        DiffLineKind::Header => ("===", "diff_hunk"),
-                        DiffLineKind::Context => (" ", "code_block"),
-                    };
-                    self.push(format!("{prefix} {text}\n"), vec![tag]);
+                    let inline = diff_spans.get(block_idx).and_then(|s| s.as_deref());
+                    for (seg, tags) in
+                        crate::linux::inline_diff_gtk::build_diff_line_segments(*kind, text, inline)
+                    {
+                        self.push(seg, tags);
+                    }
                 }
                 DocBlock::LogLine { level, text, .. } => {
                     let lvl = level.as_str();

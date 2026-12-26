@@ -795,6 +795,7 @@ def main() -> int:
     check_v084_linux_recent_files_parity_guard(errors)
     check_v084_linux_reader_search_parity_guard(errors)
     check_v084_linux_search_badge_parity_guard(errors)
+    check_v084_linux_inline_diff_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -804,7 +805,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (103/103): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (104/104): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4073,6 +4074,72 @@ def check_v084_linux_search_badge_parity_guard(errors: list[str]) -> None:
         errors.append(
             "Rule 103: on_switch_page() in src/linux/mod.rs must refresh the live Find match badge"
         )
+
+
+def check_v084_linux_inline_diff_parity_guard(errors: list[str]) -> None:
+    """Rule 104: Linux GTK 3 Reader must render Delta-style sub-line inline diff spans backed by core::inline_diff."""
+    required = [
+        "src/linux/inline_diff_gtk.rs",
+        "src/linux/reader_tags.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 104: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    id_src = sources["src/linux/inline_diff_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn compute_diff_inline_spans(",
+            ["pair_hunk_lines(", "DiffLineKind::Removed", "DiffLineKind::Added"],
+        ),
+        (
+            "pub(crate) fn build_diff_line_segments(",
+            ["diff_add_em", "diff_del_em", "diff_add", "diff_del"],
+        ),
+        (
+            "pub(crate) unsafe fn ensure_inline_diff_tags(",
+            ["diff_add_em", "diff_del_em", "pill_ok_bg", "pill_err_bg"],
+        ),
+    ]:
+        body = _extract_rust_fn_body(id_src, sig)
+        if body is None:
+            errors.append(f"Rule 104: {sig!r} missing in src/linux/inline_diff_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 104: {sig!r} in src/linux/inline_diff_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_inline_diff_hunk_pairing_and_styled_segments(" not in id_src:
+        errors.append(
+            "Rule 104: src/linux/inline_diff_gtk.rs must include #[test] fn linux_inline_diff_hunk_pairing_and_styled_segments()"
+        )
+
+    rt_src = sources["src/linux/reader_tags.rs"]
+    ensure_body = _extract_rust_fn_body(rt_src, "pub(crate) unsafe fn ensure_reader_tags(")
+    if ensure_body is None or "inline_diff_gtk::ensure_inline_diff_tags(" not in ensure_body:
+        errors.append(
+            "Rule 104: ensure_reader_tags() in src/linux/reader_tags.rs must register inline diff emphasis tags"
+        )
+    push_body = _extract_rust_fn_body(rt_src, "fn push_blocks(")
+    if push_body is None or "inline_diff_gtk::compute_diff_inline_spans(" not in push_body:
+        errors.append(
+            "Rule 104: push_blocks() in src/linux/reader_tags.rs must compute inline diff spans via inline_diff_gtk"
+        )
+    if push_body is None or "inline_diff_gtk::build_diff_line_segments(" not in push_body:
+        errors.append(
+            "Rule 104: push_blocks() in src/linux/reader_tags.rs must render DiffLine via inline_diff_gtk::build_diff_line_segments"
+        )
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod inline_diff_gtk;" not in mod_src:
+        errors.append("Rule 104: src/linux/mod.rs must declare `mod inline_diff_gtk;`")
 
 
 if __name__ == "__main__":

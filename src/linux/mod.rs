@@ -6,6 +6,7 @@ mod find_in_files_dialog;
 mod focus_and_goto_gtk;
 mod fold_gutter_gtk;
 mod gtk_ffi;
+mod inline_diff_gtk;
 mod large_file_gtk;
 mod macros_gtk;
 mod md_live_gtk;
