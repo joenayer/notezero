@@ -128,6 +128,15 @@ pub(crate) enum LinuxCommandId {
     ToggleFollowTail,
     NewWindow,
     MoveTabNewWindow,
+    SetEncodingUtf8,
+    SetEncodingUtf8Bom,
+    SetEncodingUtf16Le,
+    SetEncodingUtf16Be,
+    SetEncodingAnsi,
+    SetLineEndingLf,
+    SetLineEndingCrlf,
+    SetLineEndingCr,
+    HelpAbout,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -254,6 +263,15 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CopyRedacted => ("Edit: Copy Redacted (Mask Secrets)", "");
     C::CopyRenderedHtml => ("Edit: Copy Rendered HTML", "");
     C::ToggleSyncScroll => ("View: Toggle Sync Scroll", "");
+    C::SetEncodingUtf8 => ("File: Set Encoding - UTF-8", "");
+    C::SetEncodingUtf8Bom => ("File: Set Encoding - UTF-8 BOM", "");
+    C::SetEncodingUtf16Le => ("File: Set Encoding - UTF-16 LE", "");
+    C::SetEncodingUtf16Be => ("File: Set Encoding - UTF-16 BE", "");
+    C::SetEncodingAnsi => ("File: Set Encoding - ANSI Windows-1252", "");
+    C::SetLineEndingLf => ("Line Ending: Set LF Unix", "");
+    C::SetLineEndingCr => ("Line Ending: Set CR Mac", "");
+    C::SetLineEndingCrlf => ("Line Ending: Set CRLF Windows", "");
+    C::HelpAbout => ("Help: About NoteZero", "");
     C::ClearRecentFiles => ("File: Clear Recent Files", "");
 };
 /// Scores a single Linux Command Palette entry against a trimmed query and its lowercase form.
@@ -539,7 +557,16 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::ToggleAutoSave
         | C::ToggleFollowTail
         | C::NewWindow
-        | C::MoveTabNewWindow => exec::execute_core_command(app, cmd),
+        | C::MoveTabNewWindow
+        | C::SetEncodingUtf8
+        | C::SetEncodingUtf8Bom
+        | C::SetEncodingUtf16Le
+        | C::SetEncodingUtf16Be
+        | C::SetEncodingAnsi
+        | C::SetLineEndingLf
+        | C::SetLineEndingCrlf
+        | C::SetLineEndingCr
+        | C::HelpAbout => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]

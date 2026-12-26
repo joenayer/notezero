@@ -2,6 +2,7 @@
 
 use std::ffi::c_int;
 
+use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::settings::{ReaderMode, ThemeMode};
 
 use crate::linux::gtk_ffi::{
@@ -9,8 +10,8 @@ use crate::linux::gtk_ffi::{
     GTK_WINDOW_TOPLEVEL,
 };
 use crate::linux::{
-    actions, bracket_task_gtk, disk_diff_gtk, multicursor_gtk, reader_interactive, settings_io_gtk,
-    view_chrome_gtk, window_and_tail_gtk, LinuxApp,
+    actions, bracket_task_gtk, disk_diff_gtk, encoding_eol_about_gtk, multicursor_gtk,
+    reader_interactive, settings_io_gtk, view_chrome_gtk, window_and_tail_gtk, LinuxApp,
 };
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
@@ -147,6 +148,23 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::ToggleFollowTail => window_and_tail_gtk::toggle_follow_tail_active(app),
         C::NewWindow => window_and_tail_gtk::open_new_window(app),
         C::MoveTabNewWindow => window_and_tail_gtk::move_tab_to_new_window(app),
+        C::SetEncodingUtf8 => encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf8),
+        C::SetEncodingUtf8Bom => {
+            encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf8Bom)
+        }
+        C::SetEncodingUtf16Le => {
+            encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf16Le)
+        }
+        C::SetEncodingUtf16Be => {
+            encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf16Be)
+        }
+        C::SetEncodingAnsi => encoding_eol_about_gtk::set_encoding_active(app, Encoding::Ansi),
+        C::SetLineEndingLf => encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Lf),
+        C::SetLineEndingCrlf => {
+            encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Crlf)
+        }
+        C::SetLineEndingCr => encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Cr),
+        C::HelpAbout => encoding_eol_about_gtk::show_about_dialog(app),
         _ => {}
     }
 }

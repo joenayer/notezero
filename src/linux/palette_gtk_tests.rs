@@ -83,6 +83,15 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::ViewReaderMode,
         LinuxCommandId::ViewSplitMode,
         LinuxCommandId::ViewSourceMode,
+        LinuxCommandId::SetEncodingUtf8,
+        LinuxCommandId::SetEncodingUtf8Bom,
+        LinuxCommandId::SetEncodingUtf16Le,
+        LinuxCommandId::SetEncodingUtf16Be,
+        LinuxCommandId::SetEncodingAnsi,
+        LinuxCommandId::SetLineEndingLf,
+        LinuxCommandId::SetLineEndingCrlf,
+        LinuxCommandId::SetLineEndingCr,
+        LinuxCommandId::HelpAbout,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -313,6 +322,30 @@ fn palette_rule_116_autosave_tail_window_parity() {
         assert_eq!(
             top.map(|c| c.shortcut),
             Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_117_encoding_eol_about_parity() {
+    for (q, expected) in [
+        ("utf-8", C::SetEncodingUtf8),
+        ("utf-8 bom", C::SetEncodingUtf8Bom),
+        ("utf-16 le", C::SetEncodingUtf16Le),
+        ("utf-16 be", C::SetEncodingUtf16Be),
+        ("ansi", C::SetEncodingAnsi),
+        ("lf", C::SetLineEndingLf),
+        ("crlf", C::SetLineEndingCrlf),
+        ("cr", C::SetLineEndingCr),
+        ("about", C::HelpAbout),
+        ("about notezero", C::HelpAbout),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(""),
             "shortcut mismatch for {expected:?}"
         );
     }
