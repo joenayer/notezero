@@ -34,6 +34,9 @@ pub(crate) enum LinuxCommandId {
     ZoomOut,
     ZoomReset,
     CycleTheme,
+    ThemeDark,
+    ThemeLight,
+    ThemePaper,
     CycleViewMode,
     ViewReaderMode,
     ViewSplitMode,
@@ -59,6 +62,7 @@ pub(crate) enum LinuxCommandId {
     FoldAll,
     UnfoldAll,
     ReloadFromDisk,
+    CompareAgainstDisk,
     ToggleSplitCompare,
     ToggleCloneView,
     NextDiffHunk,
@@ -111,6 +115,7 @@ pub(crate) enum LinuxCommandId {
     CloseTabsToRight,
     ToggleSecretShield,
     CopyRedacted,
+    CopyRenderedHtml,
     ToggleSyncScroll,
     ClearRecentFiles,
 }
@@ -144,6 +149,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ZoomOut => ("View: Zoom Out", "Ctrl+-");
     C::ZoomReset => ("View: Reset Zoom (100%)", "Ctrl+0");
     C::CycleTheme => ("Theme: Cycle Dark / Light / Paper", "");
+    C::ThemeDark => ("Theme: Set Dark Theme", "");
+    C::ThemeLight => ("Theme: Set Light Theme", "");
+    C::ThemePaper => ("Theme: Set Paper Theme", "");
     C::CycleViewMode => ("View: Cycle Split / Reader / Source", "F11");
     C::ViewReaderMode => ("View: Switch to Reader Mode", "Ctrl+1");
     C::ViewSplitMode => ("View: Switch to Split Mode", "Ctrl+2");
@@ -169,6 +177,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::FoldAll => ("Code: Fold All Regions", "Ctrl+Alt+0");
     C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
     LinuxCommandId::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
+    C::CompareAgainstDisk => ("Compare: Compare Active Tab Against Disk", "");
     LinuxCommandId::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
     LinuxCommandId::ToggleCloneView => ("View: Clone Active Tab to Other View", "Ctrl+Alt+C");
     LinuxCommandId::NextDiffHunk => ("Compare: Jump to Next Difference Hunk", "Alt+F7");
@@ -221,6 +230,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CloseTabsToRight => ("Tab: Close Clean Tabs to the Right", "");
     C::ToggleSecretShield => ("View: Toggle Secret Shield (Mask Secrets)", "");
     C::CopyRedacted => ("Edit: Copy Redacted (Mask Secrets)", "");
+    C::CopyRenderedHtml => ("Edit: Copy Rendered HTML", "");
     C::ToggleSyncScroll => ("View: Toggle Sync Scroll", "");
     C::ClearRecentFiles => ("File: Clear Recent Files", "");
 };
@@ -489,6 +499,11 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::JumpToMatchingBracket
         | C::SelectToMatchingBracket
         | C::ToggleTaskCheckbox
+        | C::CompareAgainstDisk
+        | C::CopyRenderedHtml
+        | C::ThemeDark
+        | C::ThemeLight
+        | C::ThemePaper
         | C::ViewReaderMode
         | C::ViewSplitMode
         | C::ViewSourceMode => exec::execute_core_command(app, cmd),
