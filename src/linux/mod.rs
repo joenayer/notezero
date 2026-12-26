@@ -40,6 +40,7 @@ mod table_ops_gtk;
 mod text_ops_gtk;
 mod view_chrome_gtk;
 mod watch_and_compare_gtk;
+mod window_and_tail_gtk;
 mod workflow_ops_gtk;
 mod workspace_tree_gtk;
 use gtk_ffi::{
@@ -87,6 +88,7 @@ struct LinuxTab {
     pub(crate) watch: watch_and_compare_gtk::TabWatchState,
     pub(crate) stats: TextStats,
     pub(crate) reader_rendered: bool,
+    pub(crate) follow_tail: bool,
 }
 struct LinuxApp {
     gtk: GtkLib,
@@ -251,6 +253,7 @@ impl LinuxApp {
             watch,
             stats,
             reader_rendered: false,
+            follow_tail: false,
         });
         self.last_find_char_offset = None;
         if large {

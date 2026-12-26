@@ -11,6 +11,7 @@ fn palette_empty_query_returns_all_unique_commands() {
         assert!(!a.label.is_empty());
         for b in all.iter().skip(i + 1) {
             assert_ne!(a.id, b.id, "duplicate LinuxCommandId in palette");
+            assert_ne!(a.label, b.label, "duplicate label in palette: {}", a.label);
         }
     }
     let ids: Vec<LinuxCommandId> = all.iter().map(|c| c.id).collect();
@@ -286,6 +287,26 @@ fn palette_rule_115_view_chrome_and_nav_parity() {
         ("previous tab", C::PrevTab, "Ctrl+Shift+Tab"),
         ("open containing folder", C::OpenContainingFolder, ""),
         ("containing folder", C::OpenContainingFolder, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_116_autosave_tail_window_parity() {
+    for (q, expected, shortcut) in [
+        ("toggle auto-save", C::ToggleAutoSave, ""),
+        ("auto-save", C::ToggleAutoSave, ""),
+        ("toggle follow tail", C::ToggleFollowTail, ""),
+        ("follow tail", C::ToggleFollowTail, ""),
+        ("file: new window", C::NewWindow, "Ctrl+Shift+N"),
+        ("move active tab to new window", C::MoveTabNewWindow, ""),
     ] {
         let top = filter_linux_palette_commands(q).first().copied();
         assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");

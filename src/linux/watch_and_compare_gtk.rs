@@ -201,6 +201,7 @@ pub(crate) unsafe fn check_tab_external_change(app: &mut LinuxApp, idx: usize) {
         }
         ExternalChangeAction::AutoReload(stamp) => {
             if reload_tab_from_disk_inner(app, idx, path_str, Some(stamp)) {
+                crate::linux::window_and_tail_gtk::on_tab_reloaded(app, idx);
                 set_status_notice(app, &format!("Reloaded external changes: {title}"));
             }
         }
@@ -208,12 +209,10 @@ pub(crate) unsafe fn check_tab_external_change(app: &mut LinuxApp, idx: usize) {
             if let Some(t) = app.tabs.get_mut(idx) {
                 t.watch.mark_conflict(stamp);
             }
-            set_status_notice(
-                app,
-                &format!(
-                    "External disk change in {title} — use Command Palette (Reload from Disk) or Save"
-                ),
+            let msg = format!(
+                "External disk change in {title} — use Command Palette (Reload from Disk) or Save"
             );
+            set_status_notice(app, &msg);
         }
         ExternalChangeAction::FileMissing => {
             if let Some(t) = app.tabs.get_mut(idx) {
@@ -460,6 +459,7 @@ unsafe extern "C" fn on_file_watch_tick(data: GPointer) -> c_int {
     if let Some(idx) = app.active_index() {
         check_tab_external_change(app, idx);
     }
+    crate::linux::window_and_tail_gtk::on_periodic_tick(app);
     1
 }
 
