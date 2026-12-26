@@ -113,6 +113,24 @@ pub(super) unsafe fn close_command_palette_impl(app: &mut LinuxApp) {
     }
 }
 
+unsafe extern "C" fn on_deferred_exit(data: *mut std::ffi::c_void) -> c_int {
+    if data.is_null() {
+        return 0;
+    }
+    let quit_fn = (*(data as *mut LinuxApp)).gtk.gtk_main_quit;
+    if actions::on_delete_event(std::ptr::null_mut(), std::ptr::null_mut(), data) == 0 {
+        (quit_fn)();
+    }
+    0
+}
+
+unsafe fn exit_app_graceful(app: &mut LinuxApp) {
+    // Schedule on the next GTK main-loop turn so no `&mut LinuxApp` stays live
+    // across `on_delete_event` if an unsaved-changes dialog runs a nested loop.
+    let app_ptr: *mut std::ffi::c_void = (app as *mut LinuxApp).cast();
+    (app.gtk.g_timeout_add)(0, on_deferred_exit, app_ptr);
+}
+
 pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
     match cmd {
         C::OpenFile => {
@@ -171,6 +189,12 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::MultiCursorAddBelow => multicursor_gtk::add_caret_below_active(app),
         C::MultiCursorAddAbove => multicursor_gtk::add_caret_above_active(app),
         C::MultiCursorClear => multicursor_gtk::clear_multi_cursor_active(app),
+        C::MultiCursorColRight => multicursor_gtk::extend_column_active(app, 1),
+        C::MultiCursorColLeft => multicursor_gtk::extend_column_active(app, -1),
+        C::MultiCursorCopyColumn => multicursor_gtk::copy_column_block_active(app),
+        C::MultiCursorPasteColumn => multicursor_gtk::paste_column_block_active(app),
+        C::ThemeSystem => disk_diff_gtk::set_theme_active(app, ThemeMode::System),
+        C::ExitApp => exit_app_graceful(app),
         C::ExitSplitCompare => watch_and_compare_gtk::exit_split_compare(app),
         _ => {}
     }
