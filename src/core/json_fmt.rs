@@ -240,7 +240,7 @@ fn push_spaces(out: &mut String, count: usize) {
 }
 
 /// Validates RFC 8259 JSON and returns a 2-space-indented formatted string.
-pub(crate) fn parse_and_format_json(input: &str) -> Result<String, String> {
+pub fn parse_and_format_json(input: &str) -> Result<String, String> {
     let mut parser = JsonParser::new(input);
     let mut out = String::with_capacity(input.len() + 64);
     parser
@@ -255,7 +255,7 @@ pub(crate) fn parse_and_format_json(input: &str) -> Result<String, String> {
 
 /// Strips JSONC `//` line comments, `/* ... */` block comments, and trailing commas
 /// before `]` / `}` outside string literals so `tsconfig.json` & `.vscode/*.json` format cleanly.
-pub(crate) fn strip_jsonc(input: &str) -> String {
+pub fn strip_jsonc(input: &str) -> String {
     let mut no_comments = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0;

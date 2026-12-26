@@ -19,7 +19,7 @@ pub mod find_in_files;
 pub mod focus_mode;
 pub mod image_codec;
 pub mod inline_diff;
-pub(crate) mod json_fmt;
+pub mod json_fmt;
 pub mod load_progress;
 pub mod macros;
 pub mod mcp_jail;

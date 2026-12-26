@@ -45,6 +45,8 @@ pub(crate) enum LinuxCommandId {
     MacroLoad,
     CleanAiOutput,
     FormatJson,
+    MinifyJson,
+    ValidateJson,
     SortLinesAsc,
     DedupeLines,
     RemoveEmptyLines,
@@ -110,7 +112,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::MacroSave => ("Macro: Save Macro (.nzmacro)…", "");
     C::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
     C::CleanAiOutput => ("Transform: Clean AI Output", "");
-    C::FormatJson => ("Transform: Format JSON Pretty", "");
+    C::FormatJson => ("Transform: Format JSON Pretty", "Ctrl+Shift+J");
+    C::MinifyJson => ("Transform: Minify JSON", "");
+    C::ValidateJson => ("Transform: Validate JSON", "");
     C::SortLinesAsc => ("Lines: Sort Lines Ascending", "");
     C::DedupeLines => ("Lines: Remove Duplicate Lines", "");
     C::RemoveEmptyLines => ("Lines: Remove Empty Lines", "");
@@ -352,9 +356,18 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CleanAiOutput => {
             macros_gtk::run_macro_step_active(app, MacroStep::CleanAi, "Cleaned AI output")
         }
-        C::FormatJson => {
-            macros_gtk::run_macro_step_active(app, MacroStep::FormatJson, "Formatted JSON")
-        }
+        C::FormatJson => crate::linux::json_fmt_gtk::run_json_action_active(
+            app,
+            crate::linux::json_fmt_gtk::JsonTransformKind::Pretty,
+        ),
+        C::MinifyJson => crate::linux::json_fmt_gtk::run_json_action_active(
+            app,
+            crate::linux::json_fmt_gtk::JsonTransformKind::Minify,
+        ),
+        C::ValidateJson => crate::linux::json_fmt_gtk::run_json_action_active(
+            app,
+            crate::linux::json_fmt_gtk::JsonTransformKind::Validate,
+        ),
         C::SortLinesAsc | C::DedupeLines | C::RemoveEmptyLines | C::TrimTrailingWhitespace => {
             let (op, msg) = match cmd {
                 C::SortLinesAsc => (MacroLineOp::SortAsc, "Sorted lines"),

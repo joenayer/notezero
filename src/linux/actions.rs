@@ -391,6 +391,13 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             crate::linux::macros_gtk::toggle_macro_recording_active(app);
             1
         }
+        Some('j') if shift && !alt => {
+            crate::linux::json_fmt_gtk::run_json_action_active(
+                app,
+                crate::linux::json_fmt_gtk::JsonTransformKind::Pretty,
+            );
+            1
+        }
         Some('b') if !shift && !alt => {
             crate::linux::workspace_tree_gtk::toggle_workspace_tree(app);
             1
