@@ -224,6 +224,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
     }
     if crate::linux::text_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt)
         || crate::linux::tab_ops_gtk::handle_key_press(app, keyval, ctrl, shift, alt)
+        || crate::linux::bracket_task_gtk::handle_key_press(app, keyval, ctrl, shift, alt)
     {
         return 1;
     }

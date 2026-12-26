@@ -52,6 +52,9 @@ pub(crate) enum LinuxCommandId {
     Undo,
     Redo,
     SelectAllOccurrences,
+    JumpToMatchingBracket,
+    SelectToMatchingBracket,
+    ToggleTaskCheckbox,
     ToggleFold,
     FoldAll,
     UnfoldAll,
@@ -159,6 +162,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::Undo => ("Edit: Undo", "Ctrl+Z");
     C::Redo => ("Edit: Redo", "Ctrl+Y");
     C::SelectAllOccurrences => ("Multi-Cursor: Select All Occurrences", "Alt+F3");
+    C::JumpToMatchingBracket => ("Navigation: Go to Matching Bracket", "Ctrl+Shift+M");
+    C::SelectToMatchingBracket => ("Navigation: Select to Matching Bracket", "Ctrl+Shift+Alt+M");
+    C::ToggleTaskCheckbox => ("Markdown: Toggle Task Checkbox", "Ctrl+Shift+Enter");
     C::ToggleFold => ("Code: Toggle Fold at Cursor", "Ctrl+Shift+[");
     C::FoldAll => ("Code: Fold All Regions", "Ctrl+Alt+0");
     C::UnfoldAll => ("Code: Unfold All Regions", "Ctrl+Shift+]");
@@ -480,6 +486,9 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::FindInTab
         | C::ReplaceInTab
         | C::SelectAllOccurrences
+        | C::JumpToMatchingBracket
+        | C::SelectToMatchingBracket
+        | C::ToggleTaskCheckbox
         | C::ViewReaderMode
         | C::ViewSplitMode
         | C::ViewSourceMode => exec::execute_core_command(app, cmd),
