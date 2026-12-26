@@ -799,6 +799,7 @@ def main() -> int:
     check_v084_linux_json_fmt_parity_guard(errors)
     check_v084_linux_agent_tools_parity_guard(errors)
     check_v084_linux_workflow_ops_parity_guard(errors)
+    check_v084_linux_bookmark_ops_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -808,7 +809,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (107/107): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (108/108): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4365,6 +4366,77 @@ def check_v084_linux_workflow_ops_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod workflow_ops_gtk;" not in mod_src:
         errors.append("Rule 107: src/linux/mod.rs must declare `mod workflow_ops_gtk;`")
+
+
+def check_v084_linux_bookmark_ops_parity_guard(errors: list[str]) -> None:
+    """Rule 108: Linux GTK 3 must expose Notepad++ Bookmark Bulk Operations (Invert, Copy, Cut, Delete Bookmarked, Delete Unbookmarked) via core::bookmarks."""
+    required = [
+        "src/linux/bookmark_ops_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 108: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    bm_src = sources["src/linux/bookmark_ops_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn apply_bookmark_bulk_op(",
+            [
+                "bookmarks.invert(",
+                "copy_bookmarked_lines(",
+                "cut_bookmarked_lines(",
+                "delete_bookmarked_lines(",
+                "delete_unbookmarked_lines(",
+            ],
+        ),
+        (
+            "pub(crate) unsafe fn run_bookmark_op_active(",
+            [
+                "reject_if_read_only(",
+                "tab_full_text(",
+                "apply_bookmark_bulk_op(",
+                "copy_to_gtk_clipboard(",
+                "record_undo_transition(",
+                "reload_projected_buffer(",
+            ],
+        ),
+    ]:
+        body = _extract_rust_fn_body(bm_src, sig)
+        if body is None:
+            errors.append(f"Rule 108: {sig!r} missing in src/linux/bookmark_ops_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 108: {sig!r} in src/linux/bookmark_ops_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_bookmark_bulk_ops_invert_copy_cut_and_delete_parity(" not in bm_src:
+        errors.append(
+            "Rule 108: src/linux/bookmark_ops_gtk.rs must include #[test] fn linux_bookmark_bulk_ops_invert_copy_cut_and_delete_parity()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in [
+        "InvertBookmarks",
+        "CopyBookmarkedLines",
+        "CutBookmarkedLines",
+        "DeleteBookmarkedLines",
+        "DeleteUnbookmarkedLines",
+        "bookmark_ops_gtk::run_bookmark_op_active(",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 108: src/linux/palette_gtk.rs must reference {token!r}")
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod bookmark_ops_gtk;" not in mod_src:
+        errors.append("Rule 108: src/linux/mod.rs must declare `mod bookmark_ops_gtk;`")
 
 
 if __name__ == "__main__":

@@ -22,6 +22,11 @@ pub(crate) enum LinuxCommandId {
     NextBookmark,
     PrevBookmark,
     ClearBookmarks,
+    InvertBookmarks,
+    CopyBookmarkedLines,
+    CutBookmarkedLines,
+    DeleteBookmarkedLines,
+    DeleteUnbookmarkedLines,
     CycleEncoding,
     CycleLineEnding,
     ToggleWordWrap,
@@ -94,6 +99,11 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::NextBookmark => ("Bookmarks: Jump to Next Bookmark", "F2");
     C::PrevBookmark => ("Bookmarks: Jump to Previous Bookmark", "Shift+F2");
     C::ClearBookmarks => ("Bookmarks: Clear All Bookmarks in Tab", "");
+    C::InvertBookmarks => ("Bookmarks: Invert Bookmarks", "");
+    C::CopyBookmarkedLines => ("Bookmarks: Copy Bookmarked Lines", "");
+    C::CutBookmarkedLines => ("Bookmarks: Cut Bookmarked Lines", "");
+    C::DeleteBookmarkedLines => ("Bookmarks: Remove Bookmarked Lines", "");
+    C::DeleteUnbookmarkedLines => ("Bookmarks: Remove Unmarked Lines", "");
     C::CycleEncoding => ("Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)", "");
     C::CycleLineEnding => ("Line Ending: Cycle EOL (LF / CRLF / CR)", "");
     C::ToggleWordWrap => ("View: Toggle Word Wrap", "Alt+Z");
@@ -333,6 +343,26 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::NextBookmark => ob::navigate_bookmark_active(app, true),
         C::PrevBookmark => ob::navigate_bookmark_active(app, false),
         C::ClearBookmarks => ob::clear_bookmarks_active(app),
+        C::InvertBookmarks => crate::linux::bookmark_ops_gtk::run_bookmark_op_active(
+            app,
+            crate::linux::bookmark_ops_gtk::BookmarkBulkOp::Invert,
+        ),
+        C::CopyBookmarkedLines => crate::linux::bookmark_ops_gtk::run_bookmark_op_active(
+            app,
+            crate::linux::bookmark_ops_gtk::BookmarkBulkOp::CopyBookmarked,
+        ),
+        C::CutBookmarkedLines => crate::linux::bookmark_ops_gtk::run_bookmark_op_active(
+            app,
+            crate::linux::bookmark_ops_gtk::BookmarkBulkOp::CutBookmarked,
+        ),
+        C::DeleteBookmarkedLines => crate::linux::bookmark_ops_gtk::run_bookmark_op_active(
+            app,
+            crate::linux::bookmark_ops_gtk::BookmarkBulkOp::DeleteBookmarked,
+        ),
+        C::DeleteUnbookmarkedLines => crate::linux::bookmark_ops_gtk::run_bookmark_op_active(
+            app,
+            crate::linux::bookmark_ops_gtk::BookmarkBulkOp::DeleteUnbookmarked,
+        ),
         C::CycleEncoding => ob::cycle_encoding_active(app),
         C::CycleLineEnding => ob::cycle_line_ending_active(app),
         C::ToggleWordWrap => actions::toggle_word_wrap(app),
