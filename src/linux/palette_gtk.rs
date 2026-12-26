@@ -1,11 +1,11 @@
 //! Linux GTK 3 Command Palette (`Ctrl+K` / `Ctrl+Shift+P`) powered by `fuzzy_score`.
 
-use std::ffi::{c_int, c_uint, CStr};
+use std::ffi::c_int;
 
 use notezero::core::command_palette::fuzzy_score;
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::macros::{MacroLineOp, MacroStep};
-use notezero::core::settings::ReaderMode;
+use notezero::core::settings::{step_zoom, ReaderMode};
 
 use crate::linux::gtk_ffi::{
     cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL,
@@ -14,7 +14,9 @@ use crate::linux::{
     actions, export_ui, find_in_files_dialog, fold_gutter_gtk, macros_gtk, watch_and_compare_gtk,
     LinuxApp,
 };
-const GDK_KEY_ESCAPE: c_uint = 0xff1b;
+
+#[path = "palette_gtk_callbacks.rs"]
+mod callbacks;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinuxCommandId {
     ToggleOutline,
@@ -30,6 +32,9 @@ pub(crate) enum LinuxCommandId {
     CycleEncoding,
     CycleLineEnding,
     ToggleWordWrap,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     CycleTheme,
     CycleViewMode,
     FindInFiles,
@@ -61,9 +66,16 @@ pub(crate) enum LinuxCommandId {
     DedupeLines,
     RemoveEmptyLines,
     TrimTrailingWhitespace,
+    DuplicateLine,
+    MoveLinesUp,
+    MoveLinesDown,
     ConvertUppercase,
     ConvertLowercase,
     ConvertTitleCase,
+    MdBold,
+    MdItalic,
+    MdStrikethrough,
+    MdInlineCode,
     MdInsertTable,
     MdFormatTable,
     MdCycleTableAlign,
@@ -116,6 +128,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CycleEncoding => ("Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)", "");
     C::CycleLineEnding => ("Line Ending: Cycle EOL (LF / CRLF / CR)", "");
     C::ToggleWordWrap => ("View: Toggle Word Wrap", "Alt+Z");
+    C::ZoomIn => ("View: Zoom In", "Ctrl++");
+    C::ZoomOut => ("View: Zoom Out", "Ctrl+-");
+    C::ZoomReset => ("View: Reset Zoom (100%)", "Ctrl+0");
     C::CycleTheme => ("Theme: Cycle Dark / Light / Paper", "");
     C::CycleViewMode => ("View: Cycle Split / Reader / Source", "F11");
     C::FindInFiles => ("Search: Find / Replace in Files", "Ctrl+Shift+F");
@@ -142,6 +157,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::FormatJson => ("Transform: Format JSON Pretty", "Ctrl+Shift+J");
     C::MinifyJson => ("Transform: Minify JSON", "");
     C::ValidateJson => ("Transform: Validate JSON", "");
+    C::DuplicateLine => ("Lines: Duplicate Line", "Ctrl+Shift+D");
+    C::MoveLinesUp => ("Lines: Move Line Up", "Alt+Up");
+    C::MoveLinesDown => ("Lines: Move Line Down", "Alt+Down");
     C::SortLinesAsc => ("Lines: Sort Lines Ascending", "");
     C::SortLinesDesc => ("Lines: Sort Lines Descending", "");
     C::DedupeLines => ("Lines: Remove Duplicate Lines", "");
@@ -150,6 +168,10 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ConvertUppercase => ("Transform: Convert Selection to UPPERCASE", "Ctrl+Shift+U");
     C::ConvertLowercase => ("Transform: Convert Selection to lowercase", "Ctrl+Alt+U");
     C::ConvertTitleCase => ("Transform: Convert Selection to Title Case", "Ctrl+Shift+Alt+T");
+    C::MdBold => ("Markdown: Toggle Bold", "Ctrl+Shift+B");
+    C::MdItalic => ("Markdown: Toggle Italic", "Ctrl+I");
+    C::MdStrikethrough => ("Markdown: Toggle Strikethrough", "Ctrl+Shift+X");
+    C::MdInlineCode => ("Markdown: Toggle Inline Code", "Ctrl+`");
     C::MdInsertTable => ("Markdown: Insert 3x2 Table", "Ctrl+Alt+T");
     C::MdFormatTable => ("Markdown: Format Table at Cursor", "Ctrl+Alt+G");
     C::MdCycleTableAlign => ("Markdown: Cycle Table Column Alignment", "Ctrl+Alt+A");
@@ -220,10 +242,6 @@ struct PaletteState {
     list_box: GtkWidget,
     filtered: Vec<crate::linux::recent_files_gtk::LinuxPaletteAction>,
 }
-unsafe extern "C" fn destroy_child_widget(child: GtkWidget, gtk_ptr: GPointer) {
-    let gtk = &*(gtk_ptr as *const GtkLib);
-    (gtk.gtk_widget_destroy)(child);
-}
 /// Opens (or focuses if already open) the non-blocking Linux GTK 3 Command Palette.
 pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     if !app.palette_state.is_null() {
@@ -269,19 +287,34 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
     let cb2 = |f: Cb2| -> GCallback { std::mem::transmute::<Cb2, GCallback>(f) };
     let cb3 = |f: Cb3| -> GCallback { std::mem::transmute::<Cb3, GCallback>(f) };
     let cbr = |f: CbRow| -> GCallback { std::mem::transmute::<CbRow, GCallback>(f) };
-    gtk.connect(window, "destroy", cb2(on_palette_destroy), state_ptr);
+    gtk.connect(
+        window,
+        "destroy",
+        cb2(callbacks::on_palette_destroy),
+        state_ptr,
+    );
     gtk.connect(
         window,
         "key-press-event",
-        cb3(on_palette_key_press),
+        cb3(callbacks::on_palette_key_press),
         state_ptr,
     );
-    gtk.connect(entry, "changed", cb2(on_palette_changed), state_ptr);
-    gtk.connect(entry, "activate", cb2(on_palette_activate), state_ptr);
+    gtk.connect(
+        entry,
+        "changed",
+        cb2(callbacks::on_palette_changed),
+        state_ptr,
+    );
+    gtk.connect(
+        entry,
+        "activate",
+        cb2(callbacks::on_palette_activate),
+        state_ptr,
+    );
     gtk.connect(
         list_box,
         "row-activated",
-        cbr(on_palette_row_activated),
+        cbr(callbacks::on_palette_row_activated),
         state_ptr,
     );
     (gtk.gtk_widget_show_all)(window);
@@ -290,7 +323,7 @@ pub(crate) unsafe fn open_command_palette(app: &mut LinuxApp) {
 unsafe fn populate_palette(state: &mut PaletteState, query: &str) {
     let app = &*state.app;
     let gtk_ptr: GPointer = (&app.gtk as *const GtkLib).cast_mut().cast();
-    (app.gtk.gtk_container_foreach)(state.list_box, destroy_child_widget, gtk_ptr);
+    (app.gtk.gtk_container_foreach)(state.list_box, callbacks::destroy_child_widget, gtk_ptr);
     state.filtered.clear();
     let matches =
         crate::linux::recent_files_gtk::filter_palette_actions(query, &app.settings.recent_files);
@@ -384,6 +417,13 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CycleEncoding => ob::cycle_encoding_active(app),
         C::CycleLineEnding => ob::cycle_line_ending_active(app),
         C::ToggleWordWrap => actions::toggle_word_wrap(app),
+        C::ZoomIn => {
+            crate::linux::settings_io_gtk::apply_user_zoom(app, step_zoom(app.zoom_pct, 10));
+        }
+        C::ZoomOut => {
+            crate::linux::settings_io_gtk::apply_user_zoom(app, step_zoom(app.zoom_pct, -10));
+        }
+        C::ZoomReset => crate::linux::settings_io_gtk::apply_user_zoom(app, 100),
         C::CycleTheme => actions::cycle_theme(app),
         C::CycleViewMode => {
             let next = match app.mode {
@@ -440,12 +480,28 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
             };
             macros_gtk::run_macro_step_active(app, MacroStep::LineOp(op), msg);
         }
-        C::ConvertUppercase | C::ConvertLowercase | C::ConvertTitleCase => {
+        C::DuplicateLine
+        | C::MoveLinesUp
+        | C::MoveLinesDown
+        | C::ConvertUppercase
+        | C::ConvertLowercase
+        | C::ConvertTitleCase
+        | C::MdBold
+        | C::MdItalic
+        | C::MdStrikethrough
+        | C::MdInlineCode => {
             use crate::linux::text_ops_gtk::LinuxTextOp;
             let op = match cmd {
+                C::DuplicateLine => LinuxTextOp::DuplicateLineOrSelection,
+                C::MoveLinesUp => LinuxTextOp::MoveLinesUp,
+                C::MoveLinesDown => LinuxTextOp::MoveLinesDown,
                 C::ConvertUppercase => LinuxTextOp::ConvertUppercase,
                 C::ConvertLowercase => LinuxTextOp::ConvertLowercase,
-                _ => LinuxTextOp::ConvertTitleCase,
+                C::ConvertTitleCase => LinuxTextOp::ConvertTitleCase,
+                C::MdBold => LinuxTextOp::MarkdownBold,
+                C::MdItalic => LinuxTextOp::MarkdownItalic,
+                C::MdStrikethrough => LinuxTextOp::MarkdownStrikethrough,
+                _ => LinuxTextOp::MarkdownInlineCode,
             };
             crate::linux::text_ops_gtk::run_text_op_active(app, op);
         }
@@ -484,75 +540,6 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
         C::ToggleSyncScroll => crate::linux::sync_scroll_gtk::toggle_sync_scroll(app),
         C::ClearRecentFiles => crate::linux::recent_files_gtk::clear_recent_files(app),
-    }
-}
-unsafe extern "C" fn on_palette_changed(_entry: GPointer, data: GPointer) {
-    if data.is_null() {
-        return;
-    }
-    let state = &mut *(data as *mut PaletteState);
-    let raw = ((*(state.app)).gtk.gtk_entry_get_text)(state.entry);
-    let query = if raw.is_null() {
-        String::new()
-    } else {
-        CStr::from_ptr(raw).to_string_lossy().into_owned()
-    };
-    populate_palette(state, &query);
-}
-unsafe extern "C" fn on_palette_activate(_entry: GPointer, data: GPointer) {
-    let s = data as *mut PaletteState;
-    if s.is_null() {
-        return;
-    }
-    let gtk = &(*(*s).app).gtk;
-    let sel = (gtk.gtk_list_box_get_selected_row)((*s).list_box);
-    let idx = if sel.is_null() {
-        0
-    } else {
-        (gtk.gtk_list_box_row_get_index)(sel).max(0) as usize
-    };
-    if let Some(action) = (&*s).filtered.get(idx).cloned() {
-        run_action_and_close(s, action);
-    }
-}
-unsafe extern "C" fn on_palette_row_activated(_lb: GPointer, row: GPointer, data: GPointer) {
-    let s = data as *mut PaletteState;
-    if row.is_null() || s.is_null() {
-        return;
-    }
-    let idx = ((*(*s).app).gtk.gtk_list_box_row_get_index)(row);
-    if let Some(action) = usize::try_from(idx)
-        .ok()
-        .and_then(|i| (&*s).filtered.get(i).cloned())
-    {
-        run_action_and_close(s, action);
-    }
-}
-unsafe extern "C" fn on_palette_key_press(_w: GPointer, ev: GPointer, data: GPointer) -> c_int {
-    let state_ptr = data as *mut PaletteState;
-    if ev.is_null() || state_ptr.is_null() {
-        return 0;
-    }
-    let app_ptr = (*state_ptr).app;
-    let window = (*state_ptr).window;
-    if app_ptr.is_null() || window.is_null() {
-        return 0;
-    }
-    let mut keyval: c_uint = 0;
-    ((*app_ptr).gtk.gdk_event_get_keyval)(ev, &mut keyval);
-    if keyval == GDK_KEY_ESCAPE {
-        ((*app_ptr).gtk.gtk_widget_destroy)(window);
-        return 1;
-    }
-    0
-}
-unsafe extern "C" fn on_palette_destroy(_w: GPointer, data: GPointer) {
-    if data.is_null() {
-        return;
-    }
-    let boxed: Box<PaletteState> = Box::from_raw(data as *mut PaletteState);
-    if !boxed.app.is_null() && (*boxed.app).palette_state == data {
-        (*boxed.app).palette_state = std::ptr::null_mut();
     }
 }
 #[cfg(test)]
