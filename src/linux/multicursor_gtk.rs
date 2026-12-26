@@ -73,7 +73,13 @@ unsafe fn ensure_primary(app: &mut LinuxApp, idx: usize) {
 }
 
 unsafe fn position_primary_caret(app: &LinuxApp, idx: usize) {
+    if app.tabs[idx].src_view.is_null() {
+        return;
+    }
     let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    if buf.is_null() {
+        return;
+    }
     if let Some(&sp) = app.tabs[idx].multi_cursor.spans().first() {
         let sb = caret_to_byte_offset(
             &app.tabs[idx].full_text,
@@ -89,12 +95,16 @@ unsafe fn position_primary_caret(app: &LinuxApp, idx: usize) {
                 col: sp.end_col,
             },
         );
-        let s_ch = byte_to_char(&app.tabs[idx].full_text, sb);
-        let e_ch = byte_to_char(&app.tabs[idx].full_text, eb);
+        let Ok(s_ch) = std::ffi::c_int::try_from(byte_to_char(&app.tabs[idx].full_text, sb)) else {
+            return;
+        };
+        let Ok(e_ch) = std::ffi::c_int::try_from(byte_to_char(&app.tabs[idx].full_text, eb)) else {
+            return;
+        };
         let mut s_it = GtkTextIter::zeroed();
         let mut e_it = GtkTextIter::zeroed();
-        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, s_ch as std::ffi::c_int);
-        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, e_ch as std::ffi::c_int);
+        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut s_it, s_ch);
+        (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut e_it, e_ch);
         (app.gtk.gtk_text_buffer_select_range)(buf, &s_it, &e_it);
         return;
     }
@@ -102,9 +112,12 @@ unsafe fn position_primary_caret(app: &LinuxApp, idx: usize) {
         return;
     };
     let byte_off = caret_to_byte_offset(&app.tabs[idx].full_text, primary);
-    let char_off = byte_to_char(&app.tabs[idx].full_text, byte_off);
+    let Ok(char_off) = std::ffi::c_int::try_from(byte_to_char(&app.tabs[idx].full_text, byte_off))
+    else {
+        return;
+    };
     let mut iter = GtkTextIter::zeroed();
-    (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut iter, char_off as std::ffi::c_int);
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut iter, char_off);
     (app.gtk.gtk_text_buffer_select_range)(buf, &iter, &iter);
 }
 
@@ -138,12 +151,9 @@ unsafe fn apply_mc_text(
 
 /// Selects all occurrences of the current selection or word under the caret (`Alt+F3`).
 pub(crate) unsafe fn select_all_occurrences_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
+    let Some(idx) = active_eligible_tab(app) else {
         return;
     };
-    if !check_mc_eligible(app, idx) {
-        return;
-    }
     let was_folded = !app.tabs[idx].fold.collapsed_lines().is_empty();
     let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
     let mut s_it = GtkTextIter::zeroed();
@@ -224,14 +234,19 @@ unsafe fn check_mc_eligible(app: &mut LinuxApp, idx: usize) -> bool {
     true
 }
 
+unsafe fn active_eligible_tab(app: &mut LinuxApp) -> Option<usize> {
+    let idx = app.active_index()?;
+    if !check_mc_eligible(app, idx) {
+        return None;
+    }
+    Some(idx)
+}
+
 /// Adds a multi-cursor caret on the line below the lowest active caret (`Alt+Shift+Down`).
 pub(crate) unsafe fn add_caret_below_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
+    let Some(idx) = active_eligible_tab(app) else {
         return;
     };
-    if !check_mc_eligible(app, idx) {
-        return;
-    }
     ensure_primary(app, idx);
     let text = app.tabs[idx].full_text.clone();
     app.tabs[idx].multi_cursor.add_caret_below(&text);
@@ -246,12 +261,9 @@ pub(crate) unsafe fn add_caret_below_active(app: &mut LinuxApp) {
 
 /// Adds a multi-cursor caret on the line above the highest active caret (`Alt+Shift+Up`).
 pub(crate) unsafe fn add_caret_above_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
+    let Some(idx) = active_eligible_tab(app) else {
         return;
     };
-    if !check_mc_eligible(app, idx) {
-        return;
-    }
     ensure_primary(app, idx);
     let text = app.tabs[idx].full_text.clone();
     app.tabs[idx].multi_cursor.add_caret_above(&text);
@@ -283,6 +295,91 @@ pub(crate) unsafe fn clear_multi_cursor_active(app: &mut LinuxApp) {
     app.refresh_reader_and_status(idx);
 }
 
+/// Extends or shrinks multi-cursor column selection horizontally (`Alt+Shift+Right`/`Left`).
+pub(crate) unsafe fn extend_column_active(app: &mut LinuxApp, delta: isize) {
+    let Some(idx) = active_eligible_tab(app) else {
+        return;
+    };
+    ensure_primary(app, idx);
+    app.tabs[idx].multi_cursor.extend_column_horizontal(delta);
+    let summary = app.tabs[idx].multi_cursor.status_summary();
+    let count = app.tabs[idx].multi_cursor.caret_count();
+    app.status_notice = Some(match summary.as_deref() {
+        Some(s) => format!("Column select: {s} (Esc to exit)"),
+        None if app.tabs[idx].multi_cursor.is_multi() => {
+            format!("Column select: {count} carets (Esc to exit)")
+        }
+        None => "Column select: single caret".to_owned(),
+    });
+    queue_gutter_redraw(app, idx);
+    app.refresh_reader_and_status(idx);
+}
+
+/// Copies the current multi-cursor column block to the GTK clipboard (`Alt+Shift+C`).
+pub(crate) unsafe fn copy_column_block_active(app: &mut LinuxApp) {
+    let Some(idx) = active_eligible_tab(app) else {
+        return;
+    };
+    ensure_primary(app, idx);
+    let block = app.tabs[idx]
+        .multi_cursor
+        .copy_column_block(&app.tabs[idx].full_text)
+        .replace('\0', " ");
+    let Ok(len) = std::ffi::c_int::try_from(block.len()) else {
+        app.status_notice = Some("Column block too large for clipboard.".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    };
+    let disp = (app.gtk.gdk_display_get_default)();
+    let cb = if disp.is_null() {
+        std::ptr::null_mut()
+    } else {
+        (app.gtk.gtk_clipboard_get_default)(disp)
+    };
+    if cb.is_null() {
+        app.status_notice = Some("Clipboard unavailable.".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    }
+    (app.gtk.gtk_clipboard_set_text)(cb, block.as_ptr().cast(), len);
+    app.status_notice = Some(format!(
+        "Copied column block ({} row(s))",
+        app.tabs[idx].multi_cursor.caret_count()
+    ));
+    app.refresh_reader_and_status(idx);
+}
+
+/// Pastes clipboard lines as a multi-cursor column block (`Alt+Shift+V`).
+pub(crate) unsafe fn paste_column_block_active(app: &mut LinuxApp) {
+    let Some(idx) = active_eligible_tab(app) else {
+        return;
+    };
+    if app.tabs[idx].read_only {
+        app.status_notice = Some("Document is read-only".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    }
+    let clip = read_gtk_clipboard(app);
+    // Re-validate active tab & guards after `gtk_clipboard_wait_for_text`'s nested loop.
+    let Some(idx) = active_eligible_tab(app) else {
+        return;
+    };
+    let Some(clip) = clip.filter(|s| !s.is_empty()) else {
+        app.status_notice = Some("Clipboard is empty".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    };
+    if app.tabs[idx].read_only {
+        app.status_notice = Some("Document is read-only".to_owned());
+        app.refresh_reader_and_status(idx);
+        return;
+    }
+    ensure_primary(app, idx);
+    let src = app.tabs[idx].full_text.clone();
+    let updated = app.tabs[idx].multi_cursor.paste_column_block(&src, &clip);
+    apply_mc_text(app, idx, updated, None);
+}
+
 /// Handles `Alt+Shift+*` multi-cursor/column shortcuts and live typing while multi-cursor is active.
 /// Returns `true` if the key event was consumed.
 pub(crate) unsafe fn handle_key_press(
@@ -295,6 +392,9 @@ pub(crate) unsafe fn handle_key_press(
     let Some(idx) = app.active_index() else {
         return false;
     };
+    if app.tabs[idx].src_view.is_null() {
+        return false;
+    }
     let focused = app
         .gutter_ffi
         .as_ref()
@@ -303,6 +403,9 @@ pub(crate) unsafe fn handle_key_press(
         return false;
     }
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
+    if src_buf.is_null() {
+        return false;
+    }
     if crate::linux::large_file_gtk::is_large_file(app.tabs[idx].stats.bytes)
         || (app.tabs[idx].full_text.is_empty()
             && (app.gtk.gtk_text_buffer_get_char_count)(src_buf) > 0)
@@ -328,14 +431,7 @@ pub(crate) unsafe fn handle_key_press(
                 return true;
             }
             GDK_KEY_RIGHT | GDK_KEY_LEFT => {
-                ensure_primary(app, idx);
-                let delta = if keyval == GDK_KEY_RIGHT { 1 } else { -1 };
-                app.tabs[idx].multi_cursor.extend_column_horizontal(delta);
-                if let Some(s) = app.tabs[idx].multi_cursor.status_summary() {
-                    app.status_notice = Some(format!("Column select: {s} (Esc to exit)"));
-                }
-                queue_gutter_redraw(app, idx);
-                app.refresh_reader_and_status(idx);
+                extend_column_active(app, if keyval == GDK_KEY_RIGHT { 1 } else { -1 });
                 return true;
             }
             GDK_KEY_ESCAPE => {
@@ -345,40 +441,11 @@ pub(crate) unsafe fn handle_key_press(
             _ => {
                 let lower = char::from_u32(keyval).map(|c| c.to_ascii_lowercase());
                 if lower == Some('c') {
-                    ensure_primary(app, idx);
-                    let block = app.tabs[idx]
-                        .multi_cursor
-                        .copy_column_block(&app.tabs[idx].full_text);
-                    let disp = (app.gtk.gdk_display_get_default)();
-                    if !disp.is_null() {
-                        let cb = (app.gtk.gtk_clipboard_get_default)(disp);
-                        if !cb.is_null() {
-                            (app.gtk.gtk_clipboard_set_text)(
-                                cb,
-                                block.as_ptr().cast(),
-                                block.len() as std::ffi::c_int,
-                            );
-                        }
-                    }
-                    app.status_notice = Some(format!(
-                        "Copied column block ({} row(s))",
-                        app.tabs[idx].multi_cursor.caret_count()
-                    ));
-                    app.refresh_reader_and_status(idx);
+                    copy_column_block_active(app);
                     return true;
                 }
                 if lower == Some('v') {
-                    if app.tabs[idx].read_only {
-                        app.status_notice = Some("Document is read-only".to_owned());
-                        app.refresh_reader_and_status(idx);
-                        return true;
-                    }
-                    if let Some(clip) = read_gtk_clipboard(app) {
-                        ensure_primary(app, idx);
-                        let src = app.tabs[idx].full_text.clone();
-                        let updated = app.tabs[idx].multi_cursor.paste_column_block(&src, &clip);
-                        apply_mc_text(app, idx, updated, None);
-                    }
+                    paste_column_block_active(app);
                     return true;
                 }
             }
@@ -503,5 +570,29 @@ mod tests {
         assert!(mc.is_multi());
         mc.clear();
         assert!(!mc.is_multi());
+    }
+
+    #[test]
+    fn multicursor_column_block_parity() {
+        let text = "abcd\nefgh\nijkl";
+        let mut mc = MultiCursorState::default();
+        mc.set_primary(Caret { line: 0, col: 1 });
+        mc.add_caret_below(text);
+        mc.extend_column_horizontal(2);
+        assert_eq!(mc.copy_column_block(text), "bc\nfg");
+        assert_eq!(mc.paste_column_block(text, "XY\nZW"), "aXYd\neZWh\nijkl");
+        mc.extend_column_horizontal(-1);
+        assert_eq!(mc.copy_column_block(text), "b\nf");
+        mc.extend_column_horizontal(-1);
+        mc.extend_column_horizontal(-2);
+        assert!(mc.is_multi());
+        assert_eq!(mc.caret_count(), 2);
+        let ragged = "a\nefgh";
+        let mut mc2 = MultiCursorState::default();
+        mc2.set_primary(Caret { line: 0, col: 0 });
+        mc2.add_caret_below(ragged);
+        mc2.extend_column_horizontal(2);
+        assert_eq!(mc2.copy_column_block(ragged), "a\nef");
+        assert_eq!(mc2.paste_column_block(ragged, "Z"), "Z\nZgh");
     }
 }

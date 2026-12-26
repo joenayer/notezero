@@ -142,6 +142,12 @@ pub(crate) enum LinuxCommandId {
     MultiCursorAddBelow,
     MultiCursorAddAbove,
     MultiCursorClear,
+    MultiCursorColRight,
+    MultiCursorColLeft,
+    MultiCursorCopyColumn,
+    MultiCursorPasteColumn,
+    ThemeSystem,
+    ExitApp,
     ExitSplitCompare,
     ClearRecentFiles,
 }
@@ -181,6 +187,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ThemeDark => ("Theme: Set Dark Theme", "");
     C::ThemeLight => ("Theme: Set Light Theme", "");
     C::ThemePaper => ("Theme: Set Paper Theme", "");
+    C::ThemeSystem => ("Theme: Set System Theme", "");
     C::CycleViewMode => ("View: Cycle Split / Reader / Source", "F11");
     C::ViewReaderMode => ("View: Switch to Reader Mode", "Ctrl+1");
     C::ViewSplitMode => ("View: Switch to Split Mode", "Ctrl+2");
@@ -202,6 +209,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::PrevTab => ("Tab: Previous Tab", "Ctrl+Shift+Tab");
     C::MoveTabNewWindow => ("Tab: Move Active Tab to New Window", "");
     C::NewWindow => ("File: New Window", "Ctrl+Shift+N");
+    C::ExitApp => ("File: Exit NoteZero", "Ctrl+Q");
     C::ToggleAutoSave => ("File: Toggle Auto-Save", "");
     C::OpenContainingFolder => ("File: Open Containing Folder", "");
     C::ToggleFollowTail => ("View: Toggle Follow Tail (Live Log Monitoring)", "");
@@ -212,6 +220,10 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::MultiCursorAddBelow => ("Multi-Cursor: Add Caret Below", "Alt+Shift+Down");
     C::MultiCursorAddAbove => ("Multi-Cursor: Add Caret Above", "Alt+Shift+Up");
     C::MultiCursorClear => ("Multi-Cursor: Clear Extra Carets", "Esc");
+    C::MultiCursorColRight => ("Multi-Cursor: Extend Column Right", "Alt+Shift+Right");
+    C::MultiCursorColLeft => ("Multi-Cursor: Extend Column Left", "Alt+Shift+Left");
+    C::MultiCursorCopyColumn => ("Multi-Cursor: Copy Column Block", "Alt+Shift+C");
+    C::MultiCursorPasteColumn => ("Multi-Cursor: Paste Column Block", "Alt+Shift+V");
     C::JumpToMatchingBracket => ("Navigation: Go to Matching Bracket", "Ctrl+Shift+M");
     C::SelectToMatchingBracket => ("Navigation: Select to Matching Bracket", "Ctrl+Shift+Alt+M");
     C::ToggleTaskCheckbox => ("Markdown: Toggle Task Checkbox", "Ctrl+Shift+Enter");
@@ -540,51 +552,7 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::CopyRedacted => crate::linux::secret_shield_gtk::copy_redacted_active_tab(app),
         C::ToggleSyncScroll => crate::linux::sync_scroll_gtk::toggle_sync_scroll(app),
         C::ClearRecentFiles => crate::linux::recent_files_gtk::clear_recent_files(app),
-        C::OpenFile
-        | C::SaveFile
-        | C::CloseTab
-        | C::Undo
-        | C::Redo
-        | C::FindInTab
-        | C::ReplaceInTab
-        | C::SelectAllOccurrences
-        | C::JumpToMatchingBracket
-        | C::SelectToMatchingBracket
-        | C::ToggleTaskCheckbox
-        | C::CompareAgainstDisk
-        | C::CopyRenderedHtml
-        | C::ThemeDark
-        | C::ThemeLight
-        | C::ThemePaper
-        | C::ViewReaderMode
-        | C::ViewSplitMode
-        | C::ViewSourceMode
-        | C::ToggleZeroPromptSession
-        | C::ToggleLineNumbers
-        | C::ToggleStatusBar
-        | C::SelectAll
-        | C::NextTab
-        | C::PrevTab
-        | C::OpenContainingFolder
-        | C::ToggleAutoSave
-        | C::ToggleFollowTail
-        | C::NewWindow
-        | C::MoveTabNewWindow
-        | C::SetEncodingUtf8
-        | C::SetEncodingUtf8Bom
-        | C::SetEncodingUtf16Le
-        | C::SetEncodingUtf16Be
-        | C::SetEncodingAnsi
-        | C::SetLineEndingLf
-        | C::SetLineEndingCrlf
-        | C::SetLineEndingCr
-        | C::HelpAbout
-        | C::FindNext
-        | C::FindPrev
-        | C::MultiCursorAddBelow
-        | C::MultiCursorAddAbove
-        | C::MultiCursorClear
-        | C::ExitSplitCompare => exec::execute_core_command(app, cmd),
+        other => exec::execute_core_command(app, other),
     }
 }
 #[cfg(test)]

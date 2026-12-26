@@ -98,6 +98,12 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::MultiCursorAddAbove,
         LinuxCommandId::MultiCursorClear,
         LinuxCommandId::ExitSplitCompare,
+        LinuxCommandId::MultiCursorColRight,
+        LinuxCommandId::MultiCursorColLeft,
+        LinuxCommandId::MultiCursorCopyColumn,
+        LinuxCommandId::MultiCursorPasteColumn,
+        LinuxCommandId::ThemeSystem,
+        LinuxCommandId::ExitApp,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -372,6 +378,44 @@ fn palette_rule_118_find_mc_compare_parity() {
         ("clear caret", C::MultiCursorClear, "Esc"),
         ("exit split compare", C::ExitSplitCompare, ""),
         ("exit compare", C::ExitSplitCompare, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_119_column_theme_exit_parity() {
+    for (q, expected, shortcut) in [
+        (
+            "extend column right",
+            C::MultiCursorColRight,
+            "Alt+Shift+Right",
+        ),
+        ("extend right", C::MultiCursorColRight, "Alt+Shift+Right"),
+        (
+            "extend column left",
+            C::MultiCursorColLeft,
+            "Alt+Shift+Left",
+        ),
+        ("extend left", C::MultiCursorColLeft, "Alt+Shift+Left"),
+        ("copy column block", C::MultiCursorCopyColumn, "Alt+Shift+C"),
+        ("copy column", C::MultiCursorCopyColumn, "Alt+Shift+C"),
+        (
+            "paste column block",
+            C::MultiCursorPasteColumn,
+            "Alt+Shift+V",
+        ),
+        ("paste column", C::MultiCursorPasteColumn, "Alt+Shift+V"),
+        ("set system theme", C::ThemeSystem, ""),
+        ("system theme", C::ThemeSystem, ""),
+        ("file: exit notezero", C::ExitApp, "Ctrl+Q"),
+        ("exit notezero", C::ExitApp, "Ctrl+Q"),
     ] {
         let top = filter_linux_palette_commands(q).first().copied();
         assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");

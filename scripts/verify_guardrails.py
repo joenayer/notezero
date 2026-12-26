@@ -810,6 +810,7 @@ def main() -> int:
     check_v084_linux_autosave_tail_window_parity_guard(errors)
     check_v084_linux_encoding_eol_about_parity_guard(errors)
     check_v084_linux_find_mc_compare_palette_parity_guard(errors)
+    check_v084_linux_column_theme_exit_palette_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -819,7 +820,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (118/118): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (119/119): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5053,6 +5054,72 @@ def check_v084_linux_find_mc_compare_palette_parity_guard(errors: list[str]) -> 
     if "fn palette_rule_118_find_mc_compare_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 118: src/linux/palette_gtk_tests.rs must include fn palette_rule_118_find_mc_compare_parity()"
+        )
+
+
+def check_v084_linux_column_theme_exit_palette_parity_guard(errors: list[str]) -> None:
+    """Rule 119: Linux GTK 3 Command Palette must expose Multi-Cursor Column ops (Right/Left/Copy/Paste), System Theme, and graceful File: Exit."""
+    required = [
+        "src/linux/disk_diff_gtk.rs",
+        "src/linux/multicursor_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 119: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    if 'ThemeMode::System => "System"' not in sources["src/linux/disk_diff_gtk.rs"]:
+        errors.append('Rule 119: src/linux/disk_diff_gtk.rs must handle ThemeMode::System => "System"')
+
+    mc_src = sources["src/linux/multicursor_gtk.rs"]
+    for token in [
+        "pub(crate) unsafe fn extend_column_active(",
+        "pub(crate) unsafe fn copy_column_block_active(",
+        "pub(crate) unsafe fn paste_column_block_active(",
+        "fn multicursor_column_block_parity(",
+    ]:
+        if token not in mc_src:
+            errors.append(f"Rule 119: src/linux/multicursor_gtk.rs must define {token!r}")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_raw = sources["src/linux/palette_gtk_exec.rs"]
+    exec_src = " ".join(exec_raw.split())
+    for token in [
+        "unsafe extern \"C\" fn on_deferred_exit(",
+        "unsafe fn exit_app_graceful(",
+        "g_timeout_add",
+        "actions::on_delete_event(",
+        "gtk_main_quit",
+    ]:
+        if token not in exec_raw:
+            errors.append(f"Rule 119: src/linux/palette_gtk_exec.rs must include {token!r}")
+    dispatch_pairs = [
+        ("MultiCursorColRight", "multicursor_gtk::extend_column_active(app, 1)"),
+        ("MultiCursorColLeft", "multicursor_gtk::extend_column_active(app, -1)"),
+        ("MultiCursorCopyColumn", "multicursor_gtk::copy_column_block_active(app)"),
+        ("MultiCursorPasteColumn", "multicursor_gtk::paste_column_block_active(app)"),
+        ("ThemeSystem", "disk_diff_gtk::set_theme_active(app, ThemeMode::System)"),
+        ("ExitApp", "exit_app_graceful(app)"),
+    ]
+    for token, handler in dispatch_pairs:
+        if f"    {token}," not in pal_src or f"C::{token} =>" not in pal_src:
+            errors.append(
+                f"Rule 119: src/linux/palette_gtk.rs must define enum variant and command entry for {token!r}"
+            )
+        if f"C::{token} => {handler}" not in exec_src and f"C::{token} => {{ {handler} }}" not in exec_src:
+            errors.append(
+                f"Rule 119: src/linux/palette_gtk_exec.rs must dispatch `C::{token} => {handler}`"
+            )
+
+    if "fn palette_rule_119_column_theme_exit_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 119: src/linux/palette_gtk_tests.rs must include fn palette_rule_119_column_theme_exit_parity()"
         )
 
 
