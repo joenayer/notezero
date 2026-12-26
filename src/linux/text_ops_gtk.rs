@@ -144,7 +144,7 @@ pub(crate) fn resolve_text_op_shortcut(
         Some('x') if shift && !alt => Some(LinuxTextOp::MarkdownStrikethrough),
         Some('u') if shift && !alt => Some(LinuxTextOp::ConvertUppercase),
         Some('u') if !shift && alt => Some(LinuxTextOp::ConvertLowercase),
-        Some('t') if !shift && alt => Some(LinuxTextOp::ConvertTitleCase),
+        Some('t') if shift && alt => Some(LinuxTextOp::ConvertTitleCase),
         _ => None,
     }
 }
@@ -365,8 +365,13 @@ mod tests {
             Some(LinuxTextOp::ConvertLowercase)
         );
         assert_eq!(
-            resolve_text_op_shortcut(b't' as c_uint, true, false, true),
+            resolve_text_op_shortcut(b'T' as c_uint, true, true, true),
             Some(LinuxTextOp::ConvertTitleCase)
+        );
+        // Ctrl+Alt+T belongs to md_live_gtk::try_handle_gtk_table_key (Insert 3x2 Table).
+        assert_eq!(
+            resolve_text_op_shortcut(b't' as c_uint, true, false, true),
+            None
         );
         // Existing shortcuts must NOT be captured: Ctrl+B (Workspace), Ctrl+D (Multi-cursor), Ctrl+Alt+D (Compare).
         assert_eq!(

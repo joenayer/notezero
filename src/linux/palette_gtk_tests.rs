@@ -1,0 +1,112 @@
+use super::*;
+
+#[test]
+fn palette_empty_query_returns_all_unique_commands() {
+    let all = filter_linux_palette_commands("");
+    let ws = filter_linux_palette_commands("   ");
+    assert_eq!(all.len(), LINUX_PALETTE_COMMANDS.len());
+    assert_eq!(ws.len(), all.len());
+    assert!(all.len() >= 15);
+    for (i, a) in all.iter().enumerate() {
+        assert!(!a.label.is_empty());
+        for b in all.iter().skip(i + 1) {
+            assert_ne!(a.id, b.id, "duplicate LinuxCommandId in palette");
+        }
+    }
+    let ids: Vec<LinuxCommandId> = all.iter().map(|c| c.id).collect();
+    for required in [
+        LinuxCommandId::ReloadFromDisk,
+        LinuxCommandId::ToggleSplitCompare,
+        LinuxCommandId::ToggleCloneView,
+        LinuxCommandId::NextDiffHunk,
+        LinuxCommandId::PrevDiffHunk,
+        LinuxCommandId::MacroToggleRecord,
+        LinuxCommandId::MacroPlayback,
+        LinuxCommandId::MacroSave,
+        LinuxCommandId::MacroLoad,
+        LinuxCommandId::SpellcheckDocument,
+        LinuxCommandId::ToggleSpellcheck,
+        LinuxCommandId::WorkspaceToggle,
+        LinuxCommandId::WorkspaceOpenFolder,
+        LinuxCommandId::WorkspaceRefresh,
+        LinuxCommandId::WorkspaceQuickOpen,
+        LinuxCommandId::ToggleSecretShield,
+        LinuxCommandId::CopyRedacted,
+        LinuxCommandId::ToggleSyncScroll,
+        LinuxCommandId::ClearRecentFiles,
+        LinuxCommandId::CleanAiOutput,
+        LinuxCommandId::PasteClean,
+        LinuxCommandId::InsertTimeDate,
+        LinuxCommandId::SaveAll,
+        LinuxCommandId::FoldAll,
+        LinuxCommandId::InvertBookmarks,
+        LinuxCommandId::CopyBookmarkedLines,
+        LinuxCommandId::CutBookmarkedLines,
+        LinuxCommandId::DeleteBookmarkedLines,
+        LinuxCommandId::DeleteUnbookmarkedLines,
+        LinuxCommandId::SortLinesDesc,
+        LinuxCommandId::ConvertUppercase,
+        LinuxCommandId::ConvertLowercase,
+        LinuxCommandId::ConvertTitleCase,
+        LinuxCommandId::MdInsertTable,
+        LinuxCommandId::MdFormatTable,
+        LinuxCommandId::MdCycleTableAlign,
+        LinuxCommandId::MdAddTableRow,
+        LinuxCommandId::MdAddTableCol,
+    ] {
+        assert!(ids.contains(&required), "missing {required:?} in palette");
+    }
+}
+
+#[test]
+fn palette_fuzzy_filter_ranks_outline_bookmark_encoding_and_eol() {
+    for (q, expected) in [
+        ("outline", C::ToggleOutline),
+        ("OUTLINE", C::ToggleOutline),
+        ("Encoding", C::CycleEncoding),
+        ("eol", C::CycleLineEnding),
+        ("clear bookmark", C::ClearBookmarks),
+        ("next bookmark", C::NextBookmark),
+        ("prev bookmark", C::PrevBookmark),
+        ("invert bookmark", C::InvertBookmarks),
+        ("copy bookmarked", C::CopyBookmarkedLines),
+        ("cut bookmarked", C::CutBookmarkedLines),
+        ("remove bookmarked", C::DeleteBookmarkedLines),
+        ("remove unmarked", C::DeleteUnbookmarkedLines),
+        ("reload", C::ReloadFromDisk),
+        ("split-view", C::ToggleSplitCompare),
+        ("clone", C::ToggleCloneView),
+        ("record", C::MacroToggleRecord),
+        ("playback", C::MacroPlayback),
+        ("save macro", C::MacroSave),
+        ("load macro", C::MacroLoad),
+        ("spellcheck", C::SpellcheckDocument),
+        ("workspace tree", C::WorkspaceToggle),
+        ("quick open", C::WorkspaceQuickOpen),
+        ("secret shield", C::ToggleSecretShield),
+        ("copy redacted", C::CopyRedacted),
+        ("sync scroll", C::ToggleSyncScroll),
+        ("clear recent", C::ClearRecentFiles),
+        ("clean ai", C::CleanAiOutput),
+        ("paste clean", C::PasteClean),
+        ("time/date", C::InsertTimeDate),
+        ("save all", C::SaveAll),
+        ("fold all", C::FoldAll),
+        ("sort lines descending", C::SortLinesDesc),
+        ("uppercase", C::ConvertUppercase),
+        ("lowercase", C::ConvertLowercase),
+        ("title case", C::ConvertTitleCase),
+        ("insert 3x2 table", C::MdInsertTable),
+        ("format table", C::MdFormatTable),
+        ("cycle table column", C::MdCycleTableAlign),
+        ("add table row", C::MdAddTableRow),
+        ("add table column", C::MdAddTableCol),
+    ] {
+        assert_eq!(
+            filter_linux_palette_commands(q).first().map(|c| c.id),
+            Some(expected),
+            "query {q:?}"
+        );
+    }
+    assert!(filter_linux_palette_commands("zzzzzz_no_match").is_empty());
+}
