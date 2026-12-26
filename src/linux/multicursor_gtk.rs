@@ -141,6 +141,9 @@ pub(crate) unsafe fn select_all_occurrences_active(app: &mut LinuxApp) {
     let Some(idx) = app.active_index() else {
         return;
     };
+    if !check_mc_eligible(app, idx) {
+        return;
+    }
     let was_folded = !app.tabs[idx].fold.collapsed_lines().is_empty();
     let buf = (app.gtk.gtk_text_view_get_buffer)(app.tabs[idx].src_view);
     let mut s_it = GtkTextIter::zeroed();
@@ -193,6 +196,93 @@ pub(crate) unsafe fn select_all_occurrences_active(app: &mut LinuxApp) {
     app.refresh_reader_and_status(idx);
 }
 
+/// Formats the status bar notice for a multi-cursor caret operation.
+pub(crate) fn format_multicursor_notice(summary: Option<&str>, fallback: &str) -> String {
+    match summary {
+        Some(s) => format!("Multi-cursor: {s} (Esc to exit)"),
+        None => fallback.to_owned(),
+    }
+}
+
+unsafe fn check_mc_eligible(app: &mut LinuxApp, idx: usize) -> bool {
+    let src_view = app.tabs[idx].src_view;
+    if src_view.is_null() {
+        return false;
+    }
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
+    if src_buf.is_null() {
+        return false;
+    }
+    if crate::linux::large_file_gtk::is_large_file(app.tabs[idx].stats.bytes)
+        || (app.tabs[idx].full_text.is_empty()
+            && (app.gtk.gtk_text_buffer_get_char_count)(src_buf) > 0)
+    {
+        app.status_notice = Some("Multi-cursor unavailable in large-file mode".to_owned());
+        app.refresh_reader_and_status(idx);
+        return false;
+    }
+    true
+}
+
+/// Adds a multi-cursor caret on the line below the lowest active caret (`Alt+Shift+Down`).
+pub(crate) unsafe fn add_caret_below_active(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    if !check_mc_eligible(app, idx) {
+        return;
+    }
+    ensure_primary(app, idx);
+    let text = app.tabs[idx].full_text.clone();
+    app.tabs[idx].multi_cursor.add_caret_below(&text);
+    let summary = app.tabs[idx].multi_cursor.status_summary();
+    app.status_notice = Some(format_multicursor_notice(
+        summary.as_deref(),
+        "Multi-cursor: already at last line",
+    ));
+    queue_gutter_redraw(app, idx);
+    app.refresh_reader_and_status(idx);
+}
+
+/// Adds a multi-cursor caret on the line above the highest active caret (`Alt+Shift+Up`).
+pub(crate) unsafe fn add_caret_above_active(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    if !check_mc_eligible(app, idx) {
+        return;
+    }
+    ensure_primary(app, idx);
+    let text = app.tabs[idx].full_text.clone();
+    app.tabs[idx].multi_cursor.add_caret_above(&text);
+    let summary = app.tabs[idx].multi_cursor.status_summary();
+    app.status_notice = Some(format_multicursor_notice(
+        summary.as_deref(),
+        "Multi-cursor: already at first line",
+    ));
+    queue_gutter_redraw(app, idx);
+    app.refresh_reader_and_status(idx);
+}
+
+/// Clears all extra multi-cursor carets and returns to single-caret editing (`Esc`).
+pub(crate) unsafe fn clear_multi_cursor_active(app: &mut LinuxApp) {
+    let Some(idx) = app.active_index() else {
+        return;
+    };
+    let was_multi = app.tabs[idx].multi_cursor.is_multi();
+    app.tabs[idx].multi_cursor.clear();
+    app.status_notice = Some(
+        if was_multi {
+            "Multi-cursor cleared"
+        } else {
+            "Multi-cursor: single caret"
+        }
+        .to_owned(),
+    );
+    queue_gutter_redraw(app, idx);
+    app.refresh_reader_and_status(idx);
+}
+
 /// Handles `Alt+Shift+*` multi-cursor/column shortcuts and live typing while multi-cursor is active.
 /// Returns `true` if the key event was consumed.
 pub(crate) unsafe fn handle_key_press(
@@ -230,25 +320,11 @@ pub(crate) unsafe fn handle_key_press(
     if alt && shift && !ctrl {
         match keyval {
             GDK_KEY_DOWN => {
-                ensure_primary(app, idx);
-                let text = app.tabs[idx].full_text.clone();
-                app.tabs[idx].multi_cursor.add_caret_below(&text);
-                if let Some(s) = app.tabs[idx].multi_cursor.status_summary() {
-                    app.status_notice = Some(format!("Multi-cursor: {s} (Esc to exit)"));
-                }
-                queue_gutter_redraw(app, idx);
-                app.refresh_reader_and_status(idx);
+                add_caret_below_active(app);
                 return true;
             }
             GDK_KEY_UP => {
-                ensure_primary(app, idx);
-                let text = app.tabs[idx].full_text.clone();
-                app.tabs[idx].multi_cursor.add_caret_above(&text);
-                if let Some(s) = app.tabs[idx].multi_cursor.status_summary() {
-                    app.status_notice = Some(format!("Multi-cursor: {s} (Esc to exit)"));
-                }
-                queue_gutter_redraw(app, idx);
-                app.refresh_reader_and_status(idx);
+                add_caret_above_active(app);
                 return true;
             }
             GDK_KEY_RIGHT | GDK_KEY_LEFT => {
@@ -263,10 +339,7 @@ pub(crate) unsafe fn handle_key_press(
                 return true;
             }
             GDK_KEY_ESCAPE => {
-                app.tabs[idx].multi_cursor.clear();
-                app.status_notice = Some("Multi-cursor cleared".to_owned());
-                queue_gutter_redraw(app, idx);
-                app.refresh_reader_and_status(idx);
+                clear_multi_cursor_active(app);
                 return true;
             }
             _ => {
@@ -317,10 +390,7 @@ pub(crate) unsafe fn handle_key_press(
     }
 
     if keyval == GDK_KEY_ESCAPE {
-        app.tabs[idx].multi_cursor.clear();
-        app.status_notice = Some("Multi-cursor cleared".to_owned());
-        queue_gutter_redraw(app, idx);
-        app.refresh_reader_and_status(idx);
+        clear_multi_cursor_active(app);
         return true;
     }
     if ctrl
@@ -401,4 +471,37 @@ pub(crate) unsafe fn handle_key_press(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notezero::core::multi_cursor::MultiCursorState;
+
+    #[test]
+    fn multicursor_palette_helpers_guard_and_format() {
+        assert_eq!(
+            format_multicursor_notice(Some("2 carets"), "fallback"),
+            "Multi-cursor: 2 carets (Esc to exit)"
+        );
+        assert_eq!(
+            format_multicursor_notice(None, "Multi-cursor: already at last line"),
+            "Multi-cursor: already at last line"
+        );
+        let text = "alpha\nbeta\ngamma";
+        let mut mc = MultiCursorState::default();
+        mc.set_primary(Caret { line: 1, col: 0 });
+        mc.add_caret_below(text);
+        assert_eq!(mc.caret_count(), 2);
+        mc.add_caret_above(text);
+        assert_eq!(mc.caret_count(), 3);
+        // Boundary checks: adding beyond first or last line leaves caret count unchanged.
+        mc.add_caret_below(text);
+        assert_eq!(mc.caret_count(), 3);
+        mc.add_caret_above(text);
+        assert_eq!(mc.caret_count(), 3);
+        assert!(mc.is_multi());
+        mc.clear();
+        assert!(!mc.is_multi());
+    }
 }

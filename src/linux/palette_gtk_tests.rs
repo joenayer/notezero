@@ -92,6 +92,12 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::SetLineEndingCrlf,
         LinuxCommandId::SetLineEndingCr,
         LinuxCommandId::HelpAbout,
+        LinuxCommandId::FindNext,
+        LinuxCommandId::FindPrev,
+        LinuxCommandId::MultiCursorAddBelow,
+        LinuxCommandId::MultiCursorAddAbove,
+        LinuxCommandId::MultiCursorClear,
+        LinuxCommandId::ExitSplitCompare,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -346,6 +352,32 @@ fn palette_rule_117_encoding_eol_about_parity() {
         assert_eq!(
             top.map(|c| c.shortcut),
             Some(""),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_118_find_mc_compare_parity() {
+    for (q, expected, shortcut) in [
+        ("find next", C::FindNext, "F3"),
+        ("find next f3", C::FindNext, "F3"),
+        ("find previous", C::FindPrev, "Shift+F3"),
+        ("find prev", C::FindPrev, "Shift+F3"),
+        ("add caret below", C::MultiCursorAddBelow, "Alt+Shift+Down"),
+        ("caret below", C::MultiCursorAddBelow, "Alt+Shift+Down"),
+        ("add caret above", C::MultiCursorAddAbove, "Alt+Shift+Up"),
+        ("caret above", C::MultiCursorAddAbove, "Alt+Shift+Up"),
+        ("clear extra carets", C::MultiCursorClear, "Esc"),
+        ("clear caret", C::MultiCursorClear, "Esc"),
+        ("exit split compare", C::ExitSplitCompare, ""),
+        ("exit compare", C::ExitSplitCompare, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
             "shortcut mismatch for {expected:?}"
         );
     }

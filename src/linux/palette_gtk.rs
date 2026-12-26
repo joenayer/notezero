@@ -137,6 +137,12 @@ pub(crate) enum LinuxCommandId {
     SetLineEndingCrlf,
     SetLineEndingCr,
     HelpAbout,
+    FindNext,
+    FindPrev,
+    MultiCursorAddBelow,
+    MultiCursorAddAbove,
+    MultiCursorClear,
+    ExitSplitCompare,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -180,6 +186,8 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ViewSplitMode => ("View: Switch to Split Mode", "Ctrl+2");
     C::ViewSourceMode => ("View: Switch to Source Mode", "Ctrl+3");
     C::FindInTab => ("Search: Find in Active Tab", "Ctrl+F");
+    C::FindNext => ("Search: Find Next", "F3");
+    C::FindPrev => ("Search: Find Previous", "Shift+F3");
     C::ReplaceInTab => ("Search: Find and Replace in Active Tab", "Ctrl+H");
     C::FindInFiles => ("Search: Find / Replace in Files", "Ctrl+Shift+F");
     C::ExportHtml => ("Export: Save Rendered HTML", "Ctrl+E");
@@ -201,6 +209,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::Undo => ("Edit: Undo", "Ctrl+Z");
     C::Redo => ("Edit: Redo", "Ctrl+Y");
     C::SelectAllOccurrences => ("Multi-Cursor: Select All Occurrences", "Alt+F3");
+    C::MultiCursorAddBelow => ("Multi-Cursor: Add Caret Below", "Alt+Shift+Down");
+    C::MultiCursorAddAbove => ("Multi-Cursor: Add Caret Above", "Alt+Shift+Up");
+    C::MultiCursorClear => ("Multi-Cursor: Clear Extra Carets", "Esc");
     C::JumpToMatchingBracket => ("Navigation: Go to Matching Bracket", "Ctrl+Shift+M");
     C::SelectToMatchingBracket => ("Navigation: Select to Matching Bracket", "Ctrl+Shift+Alt+M");
     C::ToggleTaskCheckbox => ("Markdown: Toggle Task Checkbox", "Ctrl+Shift+Enter");
@@ -210,6 +221,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     LinuxCommandId::ReloadFromDisk => ("File: Reload Active Tab from Disk", "");
     C::CompareAgainstDisk => ("Compare: Compare Active Tab Against Disk", "");
     LinuxCommandId::ToggleSplitCompare => ("Compare: Toggle Split-View Two-Document Compare", "Ctrl+Alt+D");
+    C::ExitSplitCompare => ("Compare: Exit Split Compare", "");
     LinuxCommandId::ToggleCloneView => ("View: Clone Active Tab to Other View", "Ctrl+Alt+C");
     LinuxCommandId::NextDiffHunk => ("Compare: Jump to Next Difference Hunk", "Alt+F7");
     LinuxCommandId::PrevDiffHunk => ("Compare: Jump to Previous Difference Hunk", "Shift+Alt+F7");
@@ -566,7 +578,13 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::SetLineEndingLf
         | C::SetLineEndingCrlf
         | C::SetLineEndingCr
-        | C::HelpAbout => exec::execute_core_command(app, cmd),
+        | C::HelpAbout
+        | C::FindNext
+        | C::FindPrev
+        | C::MultiCursorAddBelow
+        | C::MultiCursorAddAbove
+        | C::MultiCursorClear
+        | C::ExitSplitCompare => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]

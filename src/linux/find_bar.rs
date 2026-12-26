@@ -230,6 +230,15 @@ pub(crate) unsafe fn read_entry_text(app: &LinuxApp, entry: GtkWidget) -> String
     }
 }
 
+/// Advances to the next/previous match, or opens & focuses the Find bar if hidden and empty.
+pub(crate) unsafe fn find_next_or_open(app: &mut LinuxApp, forward: bool) {
+    if !app.find_visible && read_entry_text(app, app.find_bar.find_entry).is_empty() {
+        crate::linux::actions::open_find_bar(app, false);
+        return;
+    }
+    find_in_active(app, forward);
+}
+
 /// Finds, selects, and scrolls to the next (`forward = true`) or previous (`forward = false`)
 /// match in the active tab's source view using full `SearchOptions` and `SearchMode`.
 pub(crate) unsafe fn find_in_active(app: &mut LinuxApp, forward: bool) {

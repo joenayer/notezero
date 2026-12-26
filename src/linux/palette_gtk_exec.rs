@@ -10,8 +10,9 @@ use crate::linux::gtk_ffi::{
     GTK_WINDOW_TOPLEVEL,
 };
 use crate::linux::{
-    actions, bracket_task_gtk, disk_diff_gtk, encoding_eol_about_gtk, multicursor_gtk,
-    reader_interactive, settings_io_gtk, view_chrome_gtk, window_and_tail_gtk, LinuxApp,
+    actions, bracket_task_gtk, disk_diff_gtk, encoding_eol_about_gtk, find_bar, multicursor_gtk,
+    reader_interactive, settings_io_gtk, view_chrome_gtk, watch_and_compare_gtk,
+    window_and_tail_gtk, LinuxApp,
 };
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
@@ -165,6 +166,12 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         }
         C::SetLineEndingCr => encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Cr),
         C::HelpAbout => encoding_eol_about_gtk::show_about_dialog(app),
+        C::FindNext => find_bar::find_next_or_open(app, true),
+        C::FindPrev => find_bar::find_next_or_open(app, false),
+        C::MultiCursorAddBelow => multicursor_gtk::add_caret_below_active(app),
+        C::MultiCursorAddAbove => multicursor_gtk::add_caret_above_active(app),
+        C::MultiCursorClear => multicursor_gtk::clear_multi_cursor_active(app),
+        C::ExitSplitCompare => watch_and_compare_gtk::exit_split_compare(app),
         _ => {}
     }
 }
