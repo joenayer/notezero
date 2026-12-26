@@ -808,6 +808,7 @@ def main() -> int:
     check_v084_linux_zero_prompt_session_exit_guard(errors)
     check_v084_linux_view_chrome_nav_parity_guard(errors)
     check_v084_linux_autosave_tail_window_parity_guard(errors)
+    check_v084_linux_encoding_eol_about_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -817,7 +818,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (116/116): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (117/117): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4920,6 +4921,70 @@ def check_v084_linux_autosave_tail_window_parity_guard(errors: list[str]) -> Non
     if "fn palette_rule_116_autosave_tail_window_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 116: src/linux/palette_gtk_tests.rs must include fn palette_rule_116_autosave_tail_window_parity()"
+        )
+
+
+def check_v084_linux_encoding_eol_about_parity_guard(errors: list[str]) -> None:
+    """Rule 117: Linux GTK 3 must expose direct Encoding setters (5), direct Line Ending setters (3), and Help: About NoteZero in the Command Palette."""
+    required = [
+        "src/linux/encoding_eol_about_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 117: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    eea_src = sources["src/linux/encoding_eol_about_gtk.rs"]
+    for token in [
+        "static ABOUT_ACTIVE: AtomicBool",
+        "pub(crate) fn apply_encoding_change(",
+        "pub(crate) fn apply_line_ending_change(",
+        "pub(crate) fn format_about_body(",
+        "pub(crate) unsafe fn set_encoding_active(",
+        "pub(crate) unsafe fn set_line_ending_active(",
+        "pub(crate) unsafe fn show_about_dialog(",
+        "tab_ops_gtk::focus_tab_pane(",
+        "fn linux_encoding_eol_about_parity(",
+    ]:
+        if token not in eea_src:
+            errors.append(f"Rule 117: src/linux/encoding_eol_about_gtk.rs must define/use {token!r}")
+
+    if "mod encoding_eol_about_gtk;" not in sources["src/linux/mod.rs"]:
+        errors.append("Rule 117: src/linux/mod.rs must include 'mod encoding_eol_about_gtk;'")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = " ".join(sources["src/linux/palette_gtk_exec.rs"].split())
+    dispatch_pairs = [
+        ("SetEncodingUtf8", "encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf8)"),
+        ("SetEncodingUtf8Bom", "encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf8Bom)"),
+        ("SetEncodingUtf16Le", "encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf16Le)"),
+        ("SetEncodingUtf16Be", "encoding_eol_about_gtk::set_encoding_active(app, Encoding::Utf16Be)"),
+        ("SetEncodingAnsi", "encoding_eol_about_gtk::set_encoding_active(app, Encoding::Ansi)"),
+        ("SetLineEndingLf", "encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Lf)"),
+        ("SetLineEndingCrlf", "encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Crlf)"),
+        ("SetLineEndingCr", "encoding_eol_about_gtk::set_line_ending_active(app, LineEnding::Cr)"),
+        ("HelpAbout", "encoding_eol_about_gtk::show_about_dialog(app)"),
+    ]
+    for token, handler in dispatch_pairs:
+        if f"    {token}," not in pal_src or f"C::{token} =>" not in pal_src:
+            errors.append(
+                f"Rule 117: src/linux/palette_gtk.rs must define enum variant and command entry for {token!r}"
+            )
+        if f"C::{token} => {handler}" not in exec_src and f"C::{token} => {{ {handler} }}" not in exec_src:
+            errors.append(
+                f"Rule 117: src/linux/palette_gtk_exec.rs must dispatch `C::{token} => {handler}`"
+            )
+
+    if "fn palette_rule_117_encoding_eol_about_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 117: src/linux/palette_gtk_tests.rs must include fn palette_rule_117_encoding_eol_about_parity()"
         )
 
 
