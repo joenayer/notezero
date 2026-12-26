@@ -280,6 +280,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             return 1;
         }
     }
+    if keyval == 0xffc0 && !ctrl && !alt {
+        crate::linux::find_bar::find_next_or_open(app, !shift);
+        return 1;
+    }
     if keyval == GDK_KEY_F5 && !ctrl && !alt && !shift {
         crate::linux::workflow_ops_gtk::insert_time_date_active(app);
         return 1;

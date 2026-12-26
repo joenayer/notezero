@@ -346,10 +346,11 @@ pub(crate) unsafe fn toggle_clone_view(app: &mut LinuxApp) {
 /// Exits Split-View Compare or Clone View and restores standard Reader View.
 pub(crate) unsafe fn exit_split_compare(app: &mut LinuxApp) {
     if !app.split_compare.is_active() {
+        set_status_notice(app, "Split Compare / Clone view is not active");
         return;
     }
     app.split_compare.exit();
-    app.status_notice = None;
+    set_status_notice(app, "Exited Split Compare / Clone view");
     if let Some(idx) = app.active_index() {
         app.refresh_reader_and_status(idx);
     }

@@ -809,6 +809,7 @@ def main() -> int:
     check_v084_linux_view_chrome_nav_parity_guard(errors)
     check_v084_linux_autosave_tail_window_parity_guard(errors)
     check_v084_linux_encoding_eol_about_parity_guard(errors)
+    check_v084_linux_find_mc_compare_palette_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -818,7 +819,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (117/117): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (118/118): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4985,6 +4986,73 @@ def check_v084_linux_encoding_eol_about_parity_guard(errors: list[str]) -> None:
     if "fn palette_rule_117_encoding_eol_about_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 117: src/linux/palette_gtk_tests.rs must include fn palette_rule_117_encoding_eol_about_parity()"
+        )
+
+
+def check_v084_linux_find_mc_compare_palette_parity_guard(errors: list[str]) -> None:
+    """Rule 118: Linux GTK 3 Command Palette must expose Find Next/Prev, Multi-Cursor Add Below/Above/Clear, and Exit Split Compare."""
+    required = [
+        "src/linux/actions.rs",
+        "src/linux/find_bar.rs",
+        "src/linux/multicursor_gtk.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 118: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    if "find_bar::find_next_or_open(app, !shift)" not in sources["src/linux/actions.rs"]:
+        errors.append(
+            "Rule 118: src/linux/actions.rs must bind F3/Shift+F3 to find_bar::find_next_or_open(app, !shift)"
+        )
+    if "pub(crate) unsafe fn find_next_or_open(" not in sources["src/linux/find_bar.rs"]:
+        errors.append("Rule 118: src/linux/find_bar.rs must define pub(crate) unsafe fn find_next_or_open(")
+    if "Exited Split Compare / Clone view" not in sources["src/linux/watch_and_compare_gtk.rs"]:
+        errors.append(
+            "Rule 118: src/linux/watch_and_compare_gtk.rs exit_split_compare must emit 'Exited Split Compare / Clone view'"
+        )
+
+    mc_src = sources["src/linux/multicursor_gtk.rs"]
+    for token in [
+        "pub(crate) unsafe fn add_caret_below_active(",
+        "pub(crate) unsafe fn add_caret_above_active(",
+        "pub(crate) unsafe fn clear_multi_cursor_active(",
+        "if !check_mc_eligible(app, idx)",
+        "fn multicursor_palette_helpers_guard_and_format(",
+    ]:
+        if token not in mc_src:
+            errors.append(f"Rule 118: src/linux/multicursor_gtk.rs must define {token!r}")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = " ".join(sources["src/linux/palette_gtk_exec.rs"].split())
+    dispatch_pairs = [
+        ("FindNext", "find_bar::find_next_or_open(app, true)"),
+        ("FindPrev", "find_bar::find_next_or_open(app, false)"),
+        ("MultiCursorAddBelow", "multicursor_gtk::add_caret_below_active(app)"),
+        ("MultiCursorAddAbove", "multicursor_gtk::add_caret_above_active(app)"),
+        ("MultiCursorClear", "multicursor_gtk::clear_multi_cursor_active(app)"),
+        ("ExitSplitCompare", "watch_and_compare_gtk::exit_split_compare(app)"),
+    ]
+    for token, handler in dispatch_pairs:
+        if f"    {token}," not in pal_src or f"C::{token} =>" not in pal_src:
+            errors.append(
+                f"Rule 118: src/linux/palette_gtk.rs must define enum variant and command entry for {token!r}"
+            )
+        if f"C::{token} => {handler}" not in exec_src and f"C::{token} => {{ {handler} }}" not in exec_src:
+            errors.append(
+                f"Rule 118: src/linux/palette_gtk_exec.rs must dispatch `C::{token} => {handler}`"
+            )
+
+    if "fn palette_rule_118_find_mc_compare_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 118: src/linux/palette_gtk_tests.rs must include fn palette_rule_118_find_mc_compare_parity()"
         )
 
 
