@@ -807,6 +807,7 @@ def main() -> int:
     check_v084_linux_disk_diff_html_theme_parity_guard(errors)
     check_v084_linux_zero_prompt_session_exit_guard(errors)
     check_v084_linux_view_chrome_nav_parity_guard(errors)
+    check_v084_linux_autosave_tail_window_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -816,7 +817,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (115/115): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (116/116): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4847,6 +4848,78 @@ def check_v084_linux_view_chrome_nav_parity_guard(errors: list[str]) -> None:
     if "fn palette_rule_115_view_chrome_and_nav_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 115: src/linux/palette_gtk_tests.rs must include fn palette_rule_115_view_chrome_and_nav_parity()"
+        )
+
+
+def check_v084_linux_autosave_tail_window_parity_guard(errors: list[str]) -> None:
+    """Rule 116: Linux GTK 3 must expose Toggle Auto-Save, Toggle Follow Tail, New Window, and Move Tab to New Window in the Command Palette with periodic auto-save and reload-driven Follow Tail."""
+    required = [
+        "src/linux/window_and_tail_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 116: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    wt_src = sources["src/linux/window_and_tail_gtk.rs"]
+    for token in [
+        "pub(crate) fn should_autosave_tab(",
+        "pub(crate) fn build_new_window_args(",
+        "pub(crate) unsafe fn toggle_auto_save_active(",
+        "pub(crate) unsafe fn toggle_follow_tail_active(",
+        "pub(crate) unsafe fn scroll_tab_to_bottom(",
+        "pub(crate) unsafe fn on_tab_reloaded(",
+        "pub(crate) unsafe fn on_periodic_tick(",
+        "pub(crate) unsafe fn open_new_window(",
+        "pub(crate) unsafe fn move_tab_to_new_window(",
+        "fn linux_autosave_tail_window_parity(",
+    ]:
+        if token not in wt_src:
+            errors.append(f"Rule 116: src/linux/window_and_tail_gtk.rs must define/use {token!r}")
+
+    mod_src = sources["src/linux/mod.rs"]
+    for token in ["mod window_and_tail_gtk;", "pub(crate) follow_tail: bool,"]:
+        if token not in mod_src:
+            errors.append(f"Rule 116: src/linux/mod.rs must include {token!r}")
+
+    watch_src = sources["src/linux/watch_and_compare_gtk.rs"]
+    for token in [
+        "window_and_tail_gtk::on_tab_reloaded(",
+        "window_and_tail_gtk::on_periodic_tick(",
+    ]:
+        if token not in watch_src:
+            errors.append(
+                f"Rule 116: src/linux/watch_and_compare_gtk.rs must invoke {token!r}"
+            )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = sources["src/linux/palette_gtk_exec.rs"]
+    for token in [
+        "ToggleAutoSave",
+        "ToggleFollowTail",
+        "NewWindow",
+        "MoveTabNewWindow",
+    ]:
+        if f"    {token}," not in pal_src or f"C::{token} =>" not in pal_src:
+            errors.append(
+                f"Rule 116: src/linux/palette_gtk.rs must define enum variant and command entry for {token!r}"
+            )
+        if f"C::{token} =>" not in exec_src:
+            errors.append(
+                f"Rule 116: src/linux/palette_gtk_exec.rs must dispatch `C::{token} =>`"
+            )
+
+    if "fn palette_rule_116_autosave_tail_window_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 116: src/linux/palette_gtk_tests.rs must include fn palette_rule_116_autosave_tail_window_parity()"
         )
 
 

@@ -124,6 +124,10 @@ pub(crate) enum LinuxCommandId {
     NextTab,
     PrevTab,
     OpenContainingFolder,
+    ToggleAutoSave,
+    ToggleFollowTail,
+    NewWindow,
+    MoveTabNewWindow,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -179,7 +183,11 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CloseTab => ("Tab: Close Active Tab", "Ctrl+W");
     C::NextTab => ("Tab: Next Tab", "Ctrl+Tab");
     C::PrevTab => ("Tab: Previous Tab", "Ctrl+Shift+Tab");
+    C::MoveTabNewWindow => ("Tab: Move Active Tab to New Window", "");
+    C::NewWindow => ("File: New Window", "Ctrl+Shift+N");
+    C::ToggleAutoSave => ("File: Toggle Auto-Save", "");
     C::OpenContainingFolder => ("File: Open Containing Folder", "");
+    C::ToggleFollowTail => ("View: Toggle Follow Tail (Live Log Monitoring)", "");
     C::SelectAll => ("Edit: Select All", "Ctrl+A");
     C::Undo => ("Edit: Undo", "Ctrl+Z");
     C::Redo => ("Edit: Redo", "Ctrl+Y");
@@ -527,7 +535,11 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::SelectAll
         | C::NextTab
         | C::PrevTab
-        | C::OpenContainingFolder => exec::execute_core_command(app, cmd),
+        | C::OpenContainingFolder
+        | C::ToggleAutoSave
+        | C::ToggleFollowTail
+        | C::NewWindow
+        | C::MoveTabNewWindow => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]
