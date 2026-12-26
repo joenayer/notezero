@@ -35,12 +35,12 @@ const RTLD_LOCAL: c_int = 0;
 
 #[repr(C)]
 pub struct GtkTextIter {
-    _opaque: [u8; 80],
+    _opaque: [u64; 10],
 }
 
 impl GtkTextIter {
     pub fn zeroed() -> Self {
-        Self { _opaque: [0u8; 80] }
+        Self { _opaque: [0; 10] }
     }
 }
 

@@ -38,6 +38,7 @@ mod sync_scroll_gtk;
 mod tab_ops_gtk;
 mod table_ops_gtk;
 mod text_ops_gtk;
+mod view_chrome_gtk;
 mod watch_and_compare_gtk;
 mod workflow_ops_gtk;
 mod workspace_tree_gtk;
@@ -194,6 +195,7 @@ impl LinuxApp {
         let tab_lbl = (self.gtk.gtk_label_new)(cstr(&title).as_ptr());
         let page_idx = (self.gtk.gtk_notebook_append_page)(self.notebook, paned, tab_lbl);
         (self.gtk.gtk_widget_show_all)(paned);
+        view_chrome_gtk::apply_tab_gutter_visibility(self, gutter_area);
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(src_view);
         {
             let _suppress = gtk_ffi::SuppressChangeGuard::enter();
@@ -563,6 +565,7 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
             }
         }
         (app.gtk.gtk_widget_show_all)(window);
+        view_chrome_gtk::apply_chrome_visibility(&app);
         (app.gtk.gtk_widget_set_visible)(app.workspace.container, 0);
         actions::finalize_startup_window(&mut app);
         if app.ipc.is_some() {
