@@ -270,16 +270,20 @@ pub(crate) unsafe fn set_status_notice(app: &mut LinuxApp, msg: &str) {
     (app.gtk.gtk_label_set_text)(app.status_label, s.as_ptr());
 }
 
-unsafe fn copy_to_gtk_clipboard(app: &LinuxApp, text: &str) {
+pub(crate) unsafe fn copy_to_gtk_clipboard(app: &LinuxApp, text: &str) -> bool {
+    let Ok(len) = c_int::try_from(text.len()) else {
+        return false;
+    };
     let display = (app.gtk.gdk_display_get_default)();
     if display.is_null() {
-        return;
+        return false;
     }
     let clip = (app.gtk.gtk_clipboard_get_default)(display);
     if clip.is_null() {
-        return;
+        return false;
     }
-    (app.gtk.gtk_clipboard_set_text)(clip, text.as_ptr().cast(), text.len() as c_int);
+    (app.gtk.gtk_clipboard_set_text)(clip, text.as_ptr().cast(), len);
+    true
 }
 
 unsafe fn scroll_tab_views(app: &LinuxApp, idx: usize, line_1based: usize, rdr_char_off: usize) {
