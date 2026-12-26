@@ -10,8 +10,8 @@ use crate::linux::gtk_ffi::{
     GTK_WINDOW_TOPLEVEL,
 };
 use crate::linux::{
-    actions, bracket_task_gtk, disk_diff_gtk, encoding_eol_about_gtk, find_bar, multicursor_gtk,
-    reader_interactive, settings_io_gtk, view_chrome_gtk, watch_and_compare_gtk,
+    actions, bracket_task_gtk, disk_diff_gtk, edit_ops_gtk, encoding_eol_about_gtk, find_bar,
+    multicursor_gtk, reader_interactive, settings_io_gtk, view_chrome_gtk, watch_and_compare_gtk,
     window_and_tail_gtk, LinuxApp,
 };
 
@@ -196,6 +196,11 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::ThemeSystem => disk_diff_gtk::set_theme_active(app, ThemeMode::System),
         C::ExitApp => exit_app_graceful(app),
         C::ExitSplitCompare => watch_and_compare_gtk::exit_split_compare(app),
+        C::EditCut => edit_ops_gtk::cut_active_tab(app),
+        C::EditCopy => edit_ops_gtk::copy_active_tab(app),
+        C::EditPaste => edit_ops_gtk::paste_active_tab(app),
+        C::EditDelete => edit_ops_gtk::delete_selection_active_tab(app),
+        C::OpenSettings => edit_ops_gtk::open_settings_file_active(app),
         _ => {}
     }
 }
