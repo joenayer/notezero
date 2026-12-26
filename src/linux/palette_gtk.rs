@@ -117,6 +117,7 @@ pub(crate) enum LinuxCommandId {
     CopyRedacted,
     CopyRenderedHtml,
     ToggleSyncScroll,
+    ToggleZeroPromptSession,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -145,6 +146,7 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CycleEncoding => ("Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)", "");
     C::CycleLineEnding => ("Line Ending: Cycle EOL (LF / CRLF / CR)", "");
     C::ToggleWordWrap => ("View: Toggle Word Wrap", "Alt+Z");
+    C::ToggleZeroPromptSession => ("Settings: Toggle Zero Prompt Session Exit", "");
     C::ZoomIn => ("View: Zoom In", "Ctrl++");
     C::ZoomOut => ("View: Zoom Out", "Ctrl+-");
     C::ZoomReset => ("View: Reset Zoom (100%)", "Ctrl+0");
@@ -506,7 +508,8 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::ThemePaper
         | C::ViewReaderMode
         | C::ViewSplitMode
-        | C::ViewSourceMode => exec::execute_core_command(app, cmd),
+        | C::ViewSourceMode
+        | C::ToggleZeroPromptSession => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]

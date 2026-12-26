@@ -136,6 +136,7 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::ViewReaderMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Reader),
         C::ViewSplitMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Split),
         C::ViewSourceMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Source),
+        C::ToggleZeroPromptSession => settings_io_gtk::toggle_zero_prompt_session(app),
         _ => {}
     }
 }

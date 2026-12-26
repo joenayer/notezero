@@ -168,24 +168,33 @@ pub(crate) unsafe extern "C" fn on_delete_event(
     data: GPointer,
 ) -> c_int {
     let app = &mut *(data as *mut LinuxApp);
-    let dirty_count = app.tabs.iter().filter(|t| t.dirty).count();
-    if dirty_count == 0 {
+    let prompt_indices = crate::linux::settings_io_gtk::collect_exit_prompt_indices(app);
+    if prompt_indices.is_empty() {
         session_io::save_session_journal(app);
         return 0;
     }
+    // Snapshot stable widget handles BEFORE the modal dialog runs so reentrant tab list
+    // mutations during prompt_unsaved_changes can never cause out-of-bounds indexing.
+    let prompt_views: Vec<GPointer> = prompt_indices
+        .iter()
+        .map(|&i| app.tabs[i].src_view)
+        .collect();
+    let prompt_count = prompt_views.len();
     let resp = prompt_unsaved_changes(
         app,
-        &format!("You have {dirty_count} unsaved tab(s). Save before exiting?"),
+        &format!("You have {prompt_count} unsaved tab(s). Save before exiting?"),
     );
     match decide_unsaved_close(resp) {
         UnsavedCloseDecision::DiscardAndClose => {
-            for tab in &mut app.tabs {
-                tab.dirty = false;
-                if tab.path.is_none() {
-                    let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-                    {
-                        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
-                        app.gtk.write_buffer(src_buf, "");
+            for view in prompt_views {
+                if let Some(tab) = app.tabs.iter_mut().find(|t| t.src_view == view) {
+                    tab.dirty = false;
+                    if tab.path.is_none() {
+                        let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+                        {
+                            let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+                            app.gtk.write_buffer(src_buf, "");
+                        }
                     }
                 }
             }
@@ -193,8 +202,10 @@ pub(crate) unsafe extern "C" fn on_delete_event(
             0
         }
         UnsavedCloseDecision::SaveAndClose => {
-            while let Some(i) = app.tabs.iter().position(|t| t.dirty) {
-                let view = app.tabs[i].src_view;
+            for view in prompt_views {
+                let Some(i) = app.tabs.iter().position(|t| t.src_view == view && t.dirty) else {
+                    continue;
+                };
                 (app.gtk.gtk_notebook_set_current_page)(app.notebook, i as c_int);
                 app.save_active(false);
                 if app.tabs.iter().any(|t| t.src_view == view && t.dirty) {
