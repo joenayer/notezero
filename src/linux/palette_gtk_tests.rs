@@ -53,6 +53,16 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::MdCycleTableAlign,
         LinuxCommandId::MdAddTableRow,
         LinuxCommandId::MdAddTableCol,
+        LinuxCommandId::ZoomIn,
+        LinuxCommandId::ZoomOut,
+        LinuxCommandId::ZoomReset,
+        LinuxCommandId::DuplicateLine,
+        LinuxCommandId::MoveLinesUp,
+        LinuxCommandId::MoveLinesDown,
+        LinuxCommandId::MdBold,
+        LinuxCommandId::MdItalic,
+        LinuxCommandId::MdStrikethrough,
+        LinuxCommandId::MdInlineCode,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -109,4 +119,46 @@ fn palette_fuzzy_filter_ranks_outline_bookmark_encoding_and_eol() {
         );
     }
     assert!(filter_linux_palette_commands("zzzzzz_no_match").is_empty());
+}
+
+#[test]
+fn palette_rule_110_zoom_line_and_markdown_format_parity() {
+    for (q, expected, shortcut) in [
+        ("zoom in", C::ZoomIn, "Ctrl++"),
+        ("zoom out", C::ZoomOut, "Ctrl+-"),
+        ("reset zoom", C::ZoomReset, "Ctrl+0"),
+        ("100%", C::ZoomReset, "Ctrl+0"),
+        ("duplicate line", C::DuplicateLine, "Ctrl+Shift+D"),
+        ("remove duplicate", C::DedupeLines, ""),
+        ("move line up", C::MoveLinesUp, "Alt+Up"),
+        ("move line down", C::MoveLinesDown, "Alt+Down"),
+        ("toggle bold", C::MdBold, "Ctrl+Shift+B"),
+        ("bold", C::MdBold, "Ctrl+Shift+B"),
+        ("toggle italic", C::MdItalic, "Ctrl+I"),
+        ("italic", C::MdItalic, "Ctrl+I"),
+        ("strikethrough", C::MdStrikethrough, "Ctrl+Shift+X"),
+        ("strike", C::MdStrikethrough, "Ctrl+Shift+X"),
+        ("inline code", C::MdInlineCode, "Ctrl+`"),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+    // Verify zero non-empty shortcut collisions across the entire Linux Command Palette.
+    for (i, a) in LINUX_PALETTE_COMMANDS.iter().enumerate() {
+        if a.shortcut.is_empty() {
+            continue;
+        }
+        for b in LINUX_PALETTE_COMMANDS.iter().skip(i + 1) {
+            assert_ne!(
+                a.shortcut, b.shortcut,
+                "shortcut collision {:?} between {:?} and {:?}",
+                a.shortcut, a.id, b.id
+            );
+        }
+    }
 }

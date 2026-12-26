@@ -801,6 +801,7 @@ def main() -> int:
     check_v084_linux_workflow_ops_parity_guard(errors)
     check_v084_linux_bookmark_ops_parity_guard(errors)
     check_v084_linux_table_text_parity_guard(errors)
+    check_v084_linux_zoom_format_palette_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -810,7 +811,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (109/109): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (110/110): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4513,6 +4514,53 @@ def check_v084_linux_table_text_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod table_ops_gtk;" not in mod_src:
         errors.append("Rule 109: src/linux/mod.rs must declare `mod table_ops_gtk;`")
+
+
+def check_v084_linux_zoom_format_palette_parity_guard(errors: list[str]) -> None:
+    """Rule 110: Linux GTK 3 Command Palette must expose Zoom (In/Out/Reset), Line Ops (Duplicate/Move Up/Move Down), and Inline Markdown Formatting (Bold/Italic/Strikethrough/Inline Code) parity."""
+    required = [
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_callbacks.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 110: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in [
+        "ZoomIn",
+        "ZoomOut",
+        "ZoomReset",
+        "DuplicateLine",
+        "MoveLinesUp",
+        "MoveLinesDown",
+        "MdBold",
+        "MdItalic",
+        "MdStrikethrough",
+        "MdInlineCode",
+        "settings_io_gtk::apply_user_zoom(",
+        "step_zoom(",
+        "LinuxTextOp::DuplicateLineOrSelection",
+        "LinuxTextOp::MoveLinesUp",
+        "LinuxTextOp::MoveLinesDown",
+        "LinuxTextOp::MarkdownBold",
+        "LinuxTextOp::MarkdownItalic",
+        "LinuxTextOp::MarkdownStrikethrough",
+        "LinuxTextOp::MarkdownInlineCode",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 110: src/linux/palette_gtk.rs must reference {token!r}")
+
+    tests_src = sources["src/linux/palette_gtk_tests.rs"]
+    if "fn palette_rule_110_zoom_line_and_markdown_format_parity(" not in tests_src:
+        errors.append(
+            "Rule 110: src/linux/palette_gtk_tests.rs must include fn palette_rule_110_zoom_line_and_markdown_format_parity()"
+        )
 
 
 if __name__ == "__main__":
