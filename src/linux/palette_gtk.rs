@@ -118,6 +118,12 @@ pub(crate) enum LinuxCommandId {
     CopyRenderedHtml,
     ToggleSyncScroll,
     ToggleZeroPromptSession,
+    ToggleLineNumbers,
+    ToggleStatusBar,
+    SelectAll,
+    NextTab,
+    PrevTab,
+    OpenContainingFolder,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +152,8 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::CycleEncoding => ("Encoding: Cycle File Encoding (UTF-8 / BOM / UTF-16 / ANSI)", "");
     C::CycleLineEnding => ("Line Ending: Cycle EOL (LF / CRLF / CR)", "");
     C::ToggleWordWrap => ("View: Toggle Word Wrap", "Alt+Z");
+    C::ToggleLineNumbers => ("View: Toggle Line Numbers Gutter", "");
+    C::ToggleStatusBar => ("View: Toggle Status Bar", "");
     C::ToggleZeroPromptSession => ("Settings: Toggle Zero Prompt Session Exit", "");
     C::ZoomIn => ("View: Zoom In", "Ctrl++");
     C::ZoomOut => ("View: Zoom Out", "Ctrl+-");
@@ -169,6 +177,10 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::SaveAs => ("File: Save As…", "Ctrl+Shift+S");
     C::SaveAll => ("File: Save All Open Tabs", "Ctrl+Alt+S");
     C::CloseTab => ("Tab: Close Active Tab", "Ctrl+W");
+    C::NextTab => ("Tab: Next Tab", "Ctrl+Tab");
+    C::PrevTab => ("Tab: Previous Tab", "Ctrl+Shift+Tab");
+    C::OpenContainingFolder => ("File: Open Containing Folder", "");
+    C::SelectAll => ("Edit: Select All", "Ctrl+A");
     C::Undo => ("Edit: Undo", "Ctrl+Z");
     C::Redo => ("Edit: Redo", "Ctrl+Y");
     C::SelectAllOccurrences => ("Multi-Cursor: Select All Occurrences", "Alt+F3");
@@ -509,7 +521,13 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         | C::ViewReaderMode
         | C::ViewSplitMode
         | C::ViewSourceMode
-        | C::ToggleZeroPromptSession => exec::execute_core_command(app, cmd),
+        | C::ToggleZeroPromptSession
+        | C::ToggleLineNumbers
+        | C::ToggleStatusBar
+        | C::SelectAll
+        | C::NextTab
+        | C::PrevTab
+        | C::OpenContainingFolder => exec::execute_core_command(app, cmd),
     }
 }
 #[cfg(test)]

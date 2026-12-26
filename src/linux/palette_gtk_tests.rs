@@ -272,3 +272,27 @@ fn palette_rule_114_zero_prompt_session_parity() {
         );
     }
 }
+
+#[test]
+fn palette_rule_115_view_chrome_and_nav_parity() {
+    for (q, expected, shortcut) in [
+        ("toggle line numbers gutter", C::ToggleLineNumbers, ""),
+        ("line numbers", C::ToggleLineNumbers, ""),
+        ("toggle status bar", C::ToggleStatusBar, ""),
+        ("status bar", C::ToggleStatusBar, ""),
+        ("edit: select all", C::SelectAll, "Ctrl+A"),
+        ("select all", C::SelectAll, "Ctrl+A"),
+        ("next tab", C::NextTab, "Ctrl+Tab"),
+        ("previous tab", C::PrevTab, "Ctrl+Shift+Tab"),
+        ("open containing folder", C::OpenContainingFolder, ""),
+        ("containing folder", C::OpenContainingFolder, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}

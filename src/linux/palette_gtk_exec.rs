@@ -10,7 +10,7 @@ use crate::linux::gtk_ffi::{
 };
 use crate::linux::{
     actions, bracket_task_gtk, disk_diff_gtk, multicursor_gtk, reader_interactive, settings_io_gtk,
-    LinuxApp,
+    view_chrome_gtk, LinuxApp,
 };
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
@@ -137,6 +137,12 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::ViewSplitMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Split),
         C::ViewSourceMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Source),
         C::ToggleZeroPromptSession => settings_io_gtk::toggle_zero_prompt_session(app),
+        C::ToggleLineNumbers => view_chrome_gtk::toggle_line_numbers_active(app),
+        C::ToggleStatusBar => view_chrome_gtk::toggle_status_bar_active(app),
+        C::SelectAll => view_chrome_gtk::select_all_active_tab(app),
+        C::NextTab => view_chrome_gtk::cycle_tab_palette(app, true),
+        C::PrevTab => view_chrome_gtk::cycle_tab_palette(app, false),
+        C::OpenContainingFolder => view_chrome_gtk::open_containing_folder_active(app),
         _ => {}
     }
 }
