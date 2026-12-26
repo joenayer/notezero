@@ -797,6 +797,7 @@ def main() -> int:
     check_v084_linux_search_badge_parity_guard(errors)
     check_v084_linux_inline_diff_parity_guard(errors)
     check_v084_linux_json_fmt_parity_guard(errors)
+    check_v084_linux_agent_tools_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -806,7 +807,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (105/105): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (106/106): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4203,6 +4204,79 @@ def check_v084_linux_json_fmt_parity_guard(errors: list[str]) -> None:
     mod_src = sources["src/linux/mod.rs"]
     if "mod json_fmt_gtk;" not in mod_src:
         errors.append("Rule 105: src/linux/mod.rs must declare `mod json_fmt_gtk;`")
+
+
+def check_v084_linux_agent_tools_parity_guard(errors: list[str]) -> None:
+    """Rule 106: Linux GTK 3 must expose Clean AI Output (Ctrl+Shift+K) and Paste Clean (Ctrl+Shift+V) backed by core::agent_tools."""
+    required = [
+        "src/linux/agent_tools_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 106: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    at_src = sources["src/linux/agent_tools_gtk.rs"]
+    for sig, must_contain in [
+        (
+            "pub(crate) fn clean_text_for_agent(",
+            ["clean_llm_paste(", "clean_ai_output("],
+        ),
+        (
+            "pub(crate) fn format_clean_ai_notice(",
+            ["removed_zero_width", "stripped_trailing_ws", "removed_preamble"],
+        ),
+        (
+            "pub(crate) unsafe fn clean_ai_output_active(",
+            ["reject_if_read_only(", "clean_text_for_agent(", "record_undo_transition(", "MacroStep::CleanAi"],
+        ),
+        (
+            "pub(crate) unsafe fn paste_clean_active(",
+            ["reject_if_read_only(", "clean_text_for_agent(", "record_undo_transition("],
+        ),
+    ]:
+        body = _extract_rust_fn_body(at_src, sig)
+        if body is None:
+            errors.append(f"Rule 106: {sig!r} missing in src/linux/agent_tools_gtk.rs")
+        else:
+            for must in must_contain:
+                if must not in body:
+                    errors.append(
+                        f"Rule 106: {sig!r} in src/linux/agent_tools_gtk.rs must reference {must!r}"
+                    )
+
+    if "#[test]\n    fn linux_agent_tools_clean_ai_and_paste_clean_parity(" not in at_src:
+        errors.append(
+            "Rule 106: src/linux/agent_tools_gtk.rs must include #[test] fn linux_agent_tools_clean_ai_and_paste_clean_parity()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    for token in [
+        "CleanAiOutput",
+        "PasteClean",
+        "agent_tools_gtk::clean_ai_output_active(",
+        "agent_tools_gtk::paste_clean_active(",
+    ]:
+        if token not in pal_src:
+            errors.append(f"Rule 106: src/linux/palette_gtk.rs must reference {token!r}")
+
+    act_src = sources["src/linux/actions.rs"]
+    for token in [
+        "agent_tools_gtk::clean_ai_output_active(",
+        "agent_tools_gtk::paste_clean_active(",
+    ]:
+        if token not in act_src:
+            errors.append(f"Rule 106: src/linux/actions.rs must reference {token!r}")
+
+    mod_src = sources["src/linux/mod.rs"]
+    if "mod agent_tools_gtk;" not in mod_src:
+        errors.append("Rule 106: src/linux/mod.rs must declare `mod agent_tools_gtk;`")
 
 
 if __name__ == "__main__":
