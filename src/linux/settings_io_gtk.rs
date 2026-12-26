@@ -8,6 +8,7 @@
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
+use notezero::core::session::MAX_DRAFT_BYTES;
 use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
 
 use crate::linux::gtk_ffi::GtkLib;
@@ -207,6 +208,90 @@ pub(crate) unsafe fn apply_user_zoom(app: &mut LinuxApp, zoom_pct: i32) {
     persist_settings(app);
 }
 
+/// Returns `true` if a tab with `(dirty, byte_len)` requires an unsaved-changes confirmation
+/// prompt before exiting, matching Win32 `handle_close` (`src/win32/app_events.rs:455-461`).
+/// When `zero_prompt_session` is `true`, dirty tabs within `MAX_DRAFT_BYTES` are silently
+/// persisted into `session.nzs1` without blocking exit.
+pub(crate) fn requires_unsaved_exit_prompt(
+    dirty: bool,
+    byte_len: usize,
+    zero_prompt_session: bool,
+) -> bool {
+    dirty && !(zero_prompt_session && byte_len <= MAX_DRAFT_BYTES)
+}
+
+/// Returns the indices of tabs `(dirty, byte_len)` that require an unsaved-changes exit prompt.
+pub(crate) fn tabs_requiring_exit_prompt(
+    tabs: &[(bool, usize)],
+    zero_prompt_session: bool,
+) -> Vec<usize> {
+    tabs.iter()
+        .enumerate()
+        .filter_map(|(i, &(dirty, byte_len))| {
+            requires_unsaved_exit_prompt(dirty, byte_len, zero_prompt_session).then_some(i)
+        })
+        .collect()
+}
+
+/// Collects indices of open tabs in `app` that require an unsaved-changes confirmation prompt
+/// before exiting, honoring `app.settings.zero_prompt_session` and `MAX_DRAFT_BYTES`.
+///
+/// SAFETY: Caller must pass a valid `&LinuxApp` with initialized GTK FFI pointers.
+pub(crate) unsafe fn collect_exit_prompt_indices(app: &LinuxApp) -> Vec<usize> {
+    let zero_prompt = app.settings.zero_prompt_session;
+    let tab_states: Vec<(bool, usize)> = app
+        .tabs
+        .iter()
+        .map(|t| {
+            if !t.dirty {
+                return (false, 0);
+            }
+            if !zero_prompt {
+                return (true, 0);
+            }
+            if t.stats.bytes > MAX_DRAFT_BYTES {
+                return (true, t.stats.bytes);
+            }
+            let src_buf = (app.gtk.gtk_text_view_get_buffer)(t.src_view);
+            if !src_buf.is_null() {
+                let char_count = (app.gtk.gtk_text_buffer_get_char_count)(src_buf).max(0) as usize;
+                if char_count > MAX_DRAFT_BYTES {
+                    return (true, char_count);
+                }
+            }
+            let byte_len = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t)
+                .len()
+                .max(t.stats.bytes);
+            (true, byte_len)
+        })
+        .collect();
+    tabs_requiring_exit_prompt(&tab_states, zero_prompt)
+}
+
+/// Toggles `zero_prompt_session`, persists `settings.ini`, and announces the state.
+///
+/// SAFETY: Caller must pass a valid `&mut LinuxApp` with initialized GTK FFI pointers.
+pub(crate) unsafe fn toggle_zero_prompt_session(app: &mut LinuxApp) {
+    let enabled = !app.settings.zero_prompt_session;
+    app.settings.zero_prompt_session = enabled;
+    let save_failed = !app.benchmark_exit
+        && settings_file_path().is_some_and(|p| save_settings_to_path(&p, &app.settings).is_err());
+    let limit_mib = MAX_DRAFT_BYTES / (1024 * 1024);
+    let suffix = if save_failed {
+        " (settings.ini save failed)"
+    } else {
+        ""
+    };
+    let msg = if enabled {
+        format!(
+            "Zero-Prompt Session Exit: ON (unsaved drafts <= {limit_mib} MiB auto-saved on exit){suffix}."
+        )
+    } else {
+        format!("Zero-Prompt Session Exit: OFF (prompt before closing unsaved tabs){suffix}.")
+    };
+    crate::linux::reader_interactive::set_status_notice(app, &msg);
+}
+
 /// Checks for an active X11/Wayland display, dynamically loads `libgtk-3`, and runs `gtk_init_check`.
 pub(crate) fn init_gtk_display() -> Option<GtkLib> {
     let has_display =
@@ -402,5 +487,65 @@ mod tests {
         assert_eq!(load_startup_settings(true), linux_default_settings());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn linux_zero_prompt_session_exit_parity() {
+        // Default Linux settings enable zero_prompt_session=true (Win32 / Notepad++ parity).
+        let defaults = linux_default_settings();
+        assert!(defaults.zero_prompt_session);
+
+        // 1. zero_prompt_session=true: dirty tabs <= MAX_DRAFT_BYTES require NO exit prompt.
+        assert!(!requires_unsaved_exit_prompt(true, 0, true));
+        assert!(!requires_unsaved_exit_prompt(true, 28, true));
+        assert!(!requires_unsaved_exit_prompt(true, MAX_DRAFT_BYTES, true));
+
+        // 2. zero_prompt_session=true: dirty tabs > MAX_DRAFT_BYTES MUST still prompt.
+        assert!(requires_unsaved_exit_prompt(
+            true,
+            MAX_DRAFT_BYTES + 1,
+            true
+        ));
+        // Clean tabs never prompt regardless of size or setting.
+        assert!(!requires_unsaved_exit_prompt(
+            false,
+            MAX_DRAFT_BYTES + 1024,
+            true
+        ));
+        assert!(!requires_unsaved_exit_prompt(false, 128, false));
+
+        // 3. zero_prompt_session=false: any dirty tab prompts.
+        assert!(requires_unsaved_exit_prompt(true, 0, false));
+        assert!(requires_unsaved_exit_prompt(true, 28, false));
+
+        // 4. Mixed tab list: zero_prompt_session=true prompts ONLY for oversized dirty tab.
+        let tabs = [
+            (false, 100),
+            (true, 256),
+            (true, MAX_DRAFT_BYTES + 1),
+            (true, MAX_DRAFT_BYTES),
+        ];
+        assert_eq!(tabs_requiring_exit_prompt(&tabs, true), vec![2]);
+        assert_eq!(tabs_requiring_exit_prompt(&tabs, false), vec![1, 2, 3]);
+
+        // 5. zero_prompt_session=false persists across build_updated_settings & INI roundtrip.
+        let mut off = defaults.clone();
+        off.zero_prompt_session = false;
+        let kept = build_updated_settings(
+            &off,
+            &LinuxSettingsSnapshot {
+                theme: ThemeMode::Dark,
+                theme_overridden: false,
+                mode: ReaderMode::Split,
+                zoom_pct: 100,
+                word_wrap: true,
+                spellcheck_enabled: true,
+                mask_secrets: true,
+                sync_scroll: true,
+            },
+        );
+        assert!(!kept.zero_prompt_session);
+        let parsed = Settings::parse_ini(&kept.to_ini());
+        assert!(!parsed.zero_prompt_session);
     }
 }

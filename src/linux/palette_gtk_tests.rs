@@ -256,3 +256,19 @@ fn palette_rule_113_disk_diff_html_and_theme_parity() {
         assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
     }
 }
+
+#[test]
+fn palette_rule_114_zero_prompt_session_parity() {
+    for q in [
+        "toggle zero prompt session exit",
+        "zero prompt session",
+        "zero prompt",
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(
+            top.map(|c| c.id),
+            Some(C::ToggleZeroPromptSession),
+            "query {q:?}"
+        );
+    }
+}

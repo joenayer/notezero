@@ -805,6 +805,7 @@ def main() -> int:
     check_v084_linux_core_palette_parity_guard(errors)
     check_v084_linux_bracket_task_ops_parity_guard(errors)
     check_v084_linux_disk_diff_html_theme_parity_guard(errors)
+    check_v084_linux_zero_prompt_session_exit_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -814,7 +815,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (113/113): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (114/114): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4731,6 +4732,54 @@ def check_v084_linux_disk_diff_html_theme_parity_guard(errors: list[str]) -> Non
     if "fn palette_rule_113_disk_diff_html_and_theme_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
         errors.append(
             "Rule 113: src/linux/palette_gtk_tests.rs must include fn palette_rule_113_disk_diff_html_and_theme_parity()"
+        )
+
+
+def check_v084_linux_zero_prompt_session_exit_guard(errors: list[str]) -> None:
+    """Rule 114 (Issue #187): Linux GTK 3 exit must honor zero_prompt_session=true for dirty tabs <= MAX_DRAFT_BYTES (Win32 parity) and expose a Command Palette toggle."""
+    required = [
+        "src/linux/settings_io_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 114: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    s_src = sources["src/linux/settings_io_gtk.rs"]
+    for token in [
+        "MAX_DRAFT_BYTES",
+        "pub(crate) fn requires_unsaved_exit_prompt(",
+        "pub(crate) fn tabs_requiring_exit_prompt(",
+        "pub(crate) unsafe fn collect_exit_prompt_indices(",
+        "pub(crate) unsafe fn toggle_zero_prompt_session(",
+        "fn linux_zero_prompt_session_exit_parity(",
+    ]:
+        if token not in s_src:
+            errors.append(f"Rule 114: src/linux/settings_io_gtk.rs must define/use {token!r}")
+
+    a_src = sources["src/linux/actions.rs"]
+    if "settings_io_gtk::collect_exit_prompt_indices(" not in a_src:
+        errors.append(
+            "Rule 114: src/linux/actions.rs on_delete_event must use settings_io_gtk::collect_exit_prompt_indices()"
+        )
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = sources["src/linux/palette_gtk_exec.rs"]
+    if "ToggleZeroPromptSession" not in pal_src:
+        errors.append("Rule 114: src/linux/palette_gtk.rs must define 'ToggleZeroPromptSession'")
+    if "ToggleZeroPromptSession" not in exec_src:
+        errors.append("Rule 114: src/linux/palette_gtk_exec.rs must dispatch 'ToggleZeroPromptSession'")
+
+    if "fn palette_rule_114_zero_prompt_session_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 114: src/linux/palette_gtk_tests.rs must include fn palette_rule_114_zero_prompt_session_parity()"
         )
 
 
