@@ -371,8 +371,16 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             app.save_active(shift);
             1
         }
+        Some('k') if shift && !alt => {
+            crate::linux::agent_tools_gtk::clean_ai_output_active(app);
+            1
+        }
         Some('k') if !shift && !alt => {
             crate::linux::palette_gtk::open_command_palette(app);
+            1
+        }
+        Some('v') if shift && !alt => {
+            crate::linux::agent_tools_gtk::paste_clean_active(app);
             1
         }
         Some('p') if !shift && !alt => {
@@ -501,43 +509,6 @@ pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
 
 pub(crate) unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
     cycle_theme(&mut *(data as *mut LinuxApp));
-}
-
-pub(crate) unsafe fn choose_file(app: &LinuxApp, action: c_int, title: &str) -> Option<String> {
-    let t = cstr(title);
-    let cancel = cstr("Cancel");
-    let accept = cstr(
-        if action == crate::linux::gtk_ffi::GTK_FILE_CHOOSER_ACTION_SAVE {
-            "Save"
-        } else {
-            "Open"
-        },
-    );
-    let dlg = (app.gtk.gtk_file_chooser_dialog_new)(
-        t.as_ptr(),
-        app.window,
-        action,
-        cancel.as_ptr(),
-        GTK_RESPONSE_CANCEL,
-        accept.as_ptr(),
-        crate::linux::gtk_ffi::GTK_RESPONSE_ACCEPT,
-        std::ptr::null(),
-    );
-    let resp = (app.gtk.gtk_dialog_run)(dlg);
-    let chosen = if resp == crate::linux::gtk_ffi::GTK_RESPONSE_ACCEPT {
-        let raw = (app.gtk.gtk_file_chooser_get_filename)(dlg);
-        if raw.is_null() {
-            None
-        } else {
-            let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
-            (app.gtk.g_free)(raw.cast());
-            Some(s)
-        }
-    } else {
-        None
-    };
-    (app.gtk.gtk_widget_destroy)(dlg);
-    chosen
 }
 
 /// Returns `true` when startup keyboard focus should land on the source editor (`src_view`)

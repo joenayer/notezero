@@ -389,6 +389,49 @@ pub(crate) fn format_tab_label(title: &str, dirty: bool) -> String {
     }
 }
 
+/// Opens a GTK 3 file chooser dialog (Open, Save, or Select Folder) and returns the chosen path.
+pub(crate) unsafe fn choose_file(
+    app: &LinuxApp,
+    action: std::ffi::c_int,
+    title: &str,
+) -> Option<String> {
+    use crate::linux::gtk_ffi::{
+        cstr, GTK_FILE_CHOOSER_ACTION_SAVE, GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL,
+    };
+    let t = cstr(title);
+    let cancel = cstr("Cancel");
+    let accept = cstr(if action == GTK_FILE_CHOOSER_ACTION_SAVE {
+        "Save"
+    } else {
+        "Open"
+    });
+    let dlg = (app.gtk.gtk_file_chooser_dialog_new)(
+        t.as_ptr(),
+        app.window,
+        action,
+        cancel.as_ptr(),
+        GTK_RESPONSE_CANCEL,
+        accept.as_ptr(),
+        GTK_RESPONSE_ACCEPT,
+        std::ptr::null(),
+    );
+    let resp = (app.gtk.gtk_dialog_run)(dlg);
+    let chosen = if resp == GTK_RESPONSE_ACCEPT {
+        let raw = (app.gtk.gtk_file_chooser_get_filename)(dlg);
+        if raw.is_null() {
+            None
+        } else {
+            let s = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+            (app.gtk.g_free)(raw.cast());
+            Some(s)
+        }
+    } else {
+        None
+    };
+    (app.gtk.gtk_widget_destroy)(dlg);
+    chosen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

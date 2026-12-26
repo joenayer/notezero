@@ -44,6 +44,7 @@ pub(crate) enum LinuxCommandId {
     MacroSave,
     MacroLoad,
     CleanAiOutput,
+    PasteClean,
     FormatJson,
     MinifyJson,
     ValidateJson,
@@ -111,7 +112,8 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::MacroPlayback => ("Macro: Playback Last Recorded Macro", "Ctrl+Alt+P");
     C::MacroSave => ("Macro: Save Macro (.nzmacro)…", "");
     C::MacroLoad => ("Macro: Load Macro (.nzmacro)…", "");
-    C::CleanAiOutput => ("Transform: Clean AI Output", "");
+    C::CleanAiOutput => ("Transform: Clean AI Output", "Ctrl+Shift+K");
+    C::PasteClean => ("Edit: Paste Clean (Strip AI Artifacts)", "Ctrl+Shift+V");
     C::FormatJson => ("Transform: Format JSON Pretty", "Ctrl+Shift+J");
     C::MinifyJson => ("Transform: Minify JSON", "");
     C::ValidateJson => ("Transform: Validate JSON", "");
@@ -353,9 +355,8 @@ unsafe fn execute_linux_command(app: &mut LinuxApp, cmd: LinuxCommandId) {
         C::MacroPlayback => macros_gtk::playback_macro_active(app),
         C::MacroSave => macros_gtk::save_macro_dialog(app),
         C::MacroLoad => macros_gtk::load_macro_dialog(app),
-        C::CleanAiOutput => {
-            macros_gtk::run_macro_step_active(app, MacroStep::CleanAi, "Cleaned AI output")
-        }
+        C::CleanAiOutput => crate::linux::agent_tools_gtk::clean_ai_output_active(app),
+        C::PasteClean => crate::linux::agent_tools_gtk::paste_clean_active(app),
         C::FormatJson => crate::linux::json_fmt_gtk::run_json_action_active(
             app,
             crate::linux::json_fmt_gtk::JsonTransformKind::Pretty,
@@ -505,6 +506,8 @@ mod tests {
             LinuxCommandId::CopyRedacted,
             LinuxCommandId::ToggleSyncScroll,
             LinuxCommandId::ClearRecentFiles,
+            LinuxCommandId::CleanAiOutput,
+            LinuxCommandId::PasteClean,
         ] {
             assert!(ids.contains(&required), "missing {required:?} in palette");
         }
@@ -533,6 +536,8 @@ mod tests {
             ("copy redacted", C::CopyRedacted),
             ("sync scroll", C::ToggleSyncScroll),
             ("clear recent", C::ClearRecentFiles),
+            ("clean ai", C::CleanAiOutput),
+            ("paste clean", C::PasteClean),
         ] {
             assert_eq!(
                 filter_linux_palette_commands(q).first().map(|c| c.id),
