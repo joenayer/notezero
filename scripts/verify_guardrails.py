@@ -803,6 +803,7 @@ def main() -> int:
     check_v084_linux_table_text_parity_guard(errors)
     check_v084_linux_zoom_format_palette_parity_guard(errors)
     check_v084_linux_core_palette_parity_guard(errors)
+    check_v084_linux_bracket_task_ops_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -812,7 +813,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (111/111): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (112/112): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -4618,6 +4619,61 @@ def check_v084_linux_core_palette_parity_guard(errors: list[str]) -> None:
     if "fn palette_rule_111_core_file_edit_find_view_multicursor_parity(" not in tests_src:
         errors.append(
             "Rule 111: src/linux/palette_gtk_tests.rs must include fn palette_rule_111_core_file_edit_find_view_multicursor_parity()"
+        )
+
+
+def check_v084_linux_bracket_task_ops_parity_guard(errors: list[str]) -> None:
+    """Rule 112: Linux GTK 3 must expose Notepad++ Jump/Select Matching Bracket (Ctrl+Shift+M / Ctrl+Shift+Alt+M) and Typora Toggle Markdown Task Checkbox (Ctrl+Shift+Enter) via shortcuts and Command Palette."""
+    required = [
+        "src/linux/bracket_task_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+        "src/linux/mod.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 112: missing {rel}")
+            return
+        sources[rel] = path.read_text(encoding="utf-8")
+
+    bt_src = sources["src/linux/bracket_task_gtk.rs"]
+    for token in [
+        "find_matching_bracket",
+        "toggle_task_line",
+        "pub(crate) fn plan_bracket_jump(",
+        "pub(crate) fn plan_task_checkbox_toggle(",
+        "pub(crate) fn resolve_bracket_task_shortcut(",
+        "pub(crate) unsafe fn jump_to_matching_bracket_active(",
+        "pub(crate) unsafe fn select_to_matching_bracket_active(",
+        "pub(crate) unsafe fn toggle_task_checkbox_active(",
+        "pub(crate) unsafe fn handle_key_press(",
+        "reject_if_read_only",
+        "record_undo_transition",
+        "fn linux_bracket_jump_select_and_task_checkbox_parity(",
+    ]:
+        if token not in bt_src:
+            errors.append(f"Rule 112: src/linux/bracket_task_gtk.rs must define/use {token!r}")
+
+    if "bracket_task_gtk::handle_key_press(" not in sources["src/linux/actions.rs"]:
+        errors.append("Rule 112: src/linux/actions.rs must route shortcuts to bracket_task_gtk::handle_key_press()")
+    if "mod bracket_task_gtk;" not in sources["src/linux/mod.rs"]:
+        errors.append("Rule 112: src/linux/mod.rs must declare `mod bracket_task_gtk;`")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = sources["src/linux/palette_gtk_exec.rs"]
+    for token in ["JumpToMatchingBracket", "SelectToMatchingBracket", "ToggleTaskCheckbox"]:
+        if token not in pal_src:
+            errors.append(f"Rule 112: src/linux/palette_gtk.rs must define {token!r}")
+        if token not in exec_src:
+            errors.append(f"Rule 112: src/linux/palette_gtk_exec.rs must dispatch {token!r}")
+
+    if "fn palette_rule_112_bracket_and_task_checkbox_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 112: src/linux/palette_gtk_tests.rs must include fn palette_rule_112_bracket_and_task_checkbox_parity()"
         )
 
 

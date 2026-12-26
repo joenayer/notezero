@@ -71,6 +71,9 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::FindInTab,
         LinuxCommandId::ReplaceInTab,
         LinuxCommandId::SelectAllOccurrences,
+        LinuxCommandId::JumpToMatchingBracket,
+        LinuxCommandId::SelectToMatchingBracket,
+        LinuxCommandId::ToggleTaskCheckbox,
         LinuxCommandId::ViewReaderMode,
         LinuxCommandId::ViewSplitMode,
         LinuxCommandId::ViewSourceMode,
@@ -188,6 +191,37 @@ fn palette_rule_111_core_file_edit_find_view_multicursor_parity() {
         ("reader mode", C::ViewReaderMode, "Ctrl+1"),
         ("split mode", C::ViewSplitMode, "Ctrl+2"),
         ("source mode", C::ViewSourceMode, "Ctrl+3"),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_112_bracket_and_task_checkbox_parity() {
+    for (q, expected, shortcut) in [
+        (
+            "go to matching bracket",
+            C::JumpToMatchingBracket,
+            "Ctrl+Shift+M",
+        ),
+        ("matching bracket", C::JumpToMatchingBracket, "Ctrl+Shift+M"),
+        (
+            "select to matching bracket",
+            C::SelectToMatchingBracket,
+            "Ctrl+Shift+Alt+M",
+        ),
+        (
+            "toggle task checkbox",
+            C::ToggleTaskCheckbox,
+            "Ctrl+Shift+Enter",
+        ),
+        ("task checkbox", C::ToggleTaskCheckbox, "Ctrl+Shift+Enter"),
     ] {
         let top = filter_linux_palette_commands(q).first().copied();
         assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");

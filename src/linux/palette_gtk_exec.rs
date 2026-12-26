@@ -8,7 +8,9 @@ use crate::linux::gtk_ffi::{
     cstr, GCallback, GPointer, GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_VERTICAL,
     GTK_WINDOW_TOPLEVEL,
 };
-use crate::linux::{actions, multicursor_gtk, reader_interactive, settings_io_gtk, LinuxApp};
+use crate::linux::{
+    actions, bracket_task_gtk, multicursor_gtk, reader_interactive, settings_io_gtk, LinuxApp,
+};
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
 
@@ -122,6 +124,9 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::FindInTab => actions::open_find_bar(app, false),
         C::ReplaceInTab => actions::open_find_bar(app, true),
         C::SelectAllOccurrences => multicursor_gtk::select_all_occurrences_active(app),
+        C::JumpToMatchingBracket => bracket_task_gtk::jump_to_matching_bracket_active(app),
+        C::SelectToMatchingBracket => bracket_task_gtk::select_to_matching_bracket_active(app),
+        C::ToggleTaskCheckbox => bracket_task_gtk::toggle_task_checkbox_active(app),
         C::ViewReaderMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Reader),
         C::ViewSplitMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Split),
         C::ViewSourceMode => settings_io_gtk::apply_user_mode(app, ReaderMode::Source),

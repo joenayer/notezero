@@ -2,6 +2,7 @@
 mod actions;
 mod agent_tools_gtk;
 mod bookmark_ops_gtk;
+mod bracket_task_gtk;
 mod export_ui;
 mod find_bar;
 mod find_in_files_dialog;
