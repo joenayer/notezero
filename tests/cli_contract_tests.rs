@@ -374,3 +374,176 @@ fn issue_199_cli_and_mcp_find_in_files_reject_invalid_regex() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn issue_201_cli_rejects_option_flags_as_positional_args() {
+    use std::process::Command;
+
+    // 1. Unit-level parser checks: --export-html / --export-pdf / --find-in-files / --mcp
+    // must reject `--*` option flags when a positional path/query/value is omitted.
+    assert_eq!(
+        parse_cli_args(&args(&["--export-html", "rich.md", "--dark"])),
+        CliCommand::Error("Missing <output> path for --export-html".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--export-html", "--dark", "out.html"])),
+        CliCommand::Error("Missing <input> path for --export-html".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&[
+            "--export-html",
+            "a.md",
+            "a.html",
+            "--theme",
+            "--dark"
+        ])),
+        CliCommand::Error("Missing value for --theme".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--export-pdf", "rich.md", "--dark"])),
+        CliCommand::Error("Missing <output> path for --export-pdf".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--export-pdf", "--dark", "out.pdf"])),
+        CliCommand::Error("Missing <input> path for --export-pdf".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--find-in-files", "src", "--regex"])),
+        CliCommand::Error("Missing <query> for --find-in-files".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--find-in-files", "--regex", "needle"])),
+        CliCommand::Error("Missing <dir> path for --find-in-files".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&[
+            "--find-in-files",
+            "src",
+            "needle",
+            "--include",
+            "--case"
+        ])),
+        CliCommand::Error("Missing value for --include".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&[
+            "--find-in-files",
+            "src",
+            "needle",
+            "--exclude",
+            "--regex"
+        ])),
+        CliCommand::Error("Missing value for --exclude".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--mcp", "--read-root", "--write-root", "/tmp"])),
+        CliCommand::Error("Missing directory path for --read-root".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--mcp", "--write-root", "--read-root", "/tmp"])),
+        CliCommand::Error("Missing directory path for --write-root".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--theme", "--portable"])),
+        CliCommand::Error("Missing value for --theme".to_string())
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--theme="])),
+        CliCommand::Error("Missing value for --theme".to_string())
+    );
+
+    // 2. Explicit `--` separator still allows literal `--*` filenames/queries intentionally.
+    assert_eq!(
+        parse_cli_args(&args(&["--export-html", "rich.md", "--", "--dark"])),
+        CliCommand::ExportHtml {
+            input: "rich.md".to_string(),
+            output: "--dark".to_string(),
+            theme: ThemeMode::Light,
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--export-pdf", "--", "--in.pdf", "--out.pdf"])),
+        CliCommand::ExportPdf {
+            input: "--in.pdf".to_string(),
+            output: "--out.pdf".to_string(),
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&args(&["--", "--export-html"])),
+        CliCommand::LaunchGui(GuiLaunchArgs {
+            files: vec!["--export-html".to_string()],
+            ..GuiLaunchArgs::default()
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&args(&[
+            "--dark",
+            "--export-html",
+            "rich.md",
+            "--",
+            "--out.html"
+        ])),
+        CliCommand::ExportHtml {
+            input: "rich.md".to_string(),
+            output: "--out.html".to_string(),
+            theme: ThemeMode::Dark,
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&args(&[
+            "--case",
+            "--find-in-files",
+            "src",
+            "--",
+            "--regex"
+        ])),
+        CliCommand::FindInFiles {
+            root: "src".to_string(),
+            query: "--regex".to_string(),
+            include: String::new(),
+            exclude: String::new(),
+            case_sensitive: true,
+            whole_word: false,
+            regex: false,
+            extended: false,
+        }
+    );
+
+    // 3. End-to-end CLI check: `notezero --export-html rich.md --dark` must exit non-zero
+    // and must NOT create a literal `--dark` file in CWD.
+    let bin = env!("CARGO_BIN_EXE_notezero");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "notezero_issue_201_cli_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let rich_md = base.join("rich.md");
+    std::fs::write(&rich_md, "# Hello\n\nWorld\n").unwrap();
+
+    let out = Command::new(bin)
+        .current_dir(&base)
+        .args(["--export-html", rich_md.to_str().unwrap(), "--dark"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit when <output> is omitted before --dark"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Missing <output> path for --export-html"),
+        "expected Missing <output> diagnostic, got: {stderr:?}"
+    );
+    assert!(
+        !base.join("--dark").exists(),
+        "must not silently create literal '--dark' file in CWD"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

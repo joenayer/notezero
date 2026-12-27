@@ -820,6 +820,7 @@ def main() -> int:
     check_v084_linux_macro_record_case_bookmarks_guard(errors)
     check_v084_find_in_files_invalid_regex_guard(errors)
     check_v084_linux_large_file_undo_redo_guard(errors)
+    check_v084_cli_positional_flag_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -829,7 +830,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (128/128): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (129/129): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5599,6 +5600,54 @@ def check_v084_linux_large_file_undo_redo_guard(errors: list[str]) -> None:
             "Rule 128: src/linux/large_file_undo_gtk.rs must define "
             "'fn issue_200_large_file_typing_supports_undo_redo_and_budget_notice('"
         )
+
+
+def check_v084_cli_positional_flag_guard(errors: list[str]) -> None:
+    """Rule 129: CLI --export-html/--export-pdf/--find-in-files/--mcp must reject `--*` flags as positional/option values unless escaped via `--` (#201)."""
+    required_files = [
+        "src/core/cli.rs",
+        "tests/cli_contract_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 129: missing required file {rel}")
+            return
+        raw = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        lines = [ln for ln in raw.splitlines() if not ln.lstrip().startswith("//")]
+        sources[rel] = "\n".join(lines)
+
+    cli_src = sources["src/core/cli.rs"]
+    for token in [
+        "fn is_valid_option_value(",
+        "fn take_positional_arg<",
+        'starts_with("--")',
+    ]:
+        if token not in cli_src:
+            errors.append(f"Rule 129: src/core/cli.rs must contain {token!r}")
+
+    pos_calls = cli_src.count("take_positional_arg(args, &mut idx, &mut literal_only)")
+    if pos_calls < 6:
+        errors.append(
+            f"Rule 129: src/core/cli.rs must call take_positional_arg at all 6 positional sites "
+            f"(--export-pdf, --export-html, --find-in-files), found {pos_calls}"
+        )
+    opt_calls = cli_src.count("is_valid_option_value(")
+    if opt_calls < 9:
+        errors.append(
+            f"Rule 129: src/core/cli.rs must validate option values via is_valid_option_value "
+            f"across --theme/--theme=/--include/--exclude/--read-root/--write-root (found {opt_calls} occurrences, need >= 9)"
+        )
+
+    test_src = sources["tests/cli_contract_tests.rs"]
+    for token in [
+        "#[test]\nfn issue_201_cli_rejects_option_flags_as_positional_args(",
+        '"Missing <output> path for --export-html"',
+        '!base.join("--dark").exists()',
+    ]:
+        if token not in test_src:
+            errors.append(f"Rule 129: tests/cli_contract_tests.rs must contain {token!r}")
 
 
 if __name__ == "__main__":
