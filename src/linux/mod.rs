@@ -39,6 +39,7 @@ mod source_highlight;
 mod spellcheck_gtk;
 mod status_inspector_gtk;
 mod sync_scroll_gtk;
+mod tab_open_gtk;
 mod tab_ops_gtk;
 mod table_ops_gtk;
 mod text_ops_gtk;
@@ -47,10 +48,7 @@ mod watch_and_compare_gtk;
 mod window_and_tail_gtk;
 mod workflow_ops_gtk;
 mod workspace_tree_gtk;
-use gtk_ffi::{
-    cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GTK_WRAP_WORD,
-};
+use gtk_ffi::{cstr, GCallback, GPointer, GtkLib, GtkWidget, GTK_ORIENTATION_VERTICAL};
 use notezero::core::{
     cli::GuiLaunchArgs,
     encoding::{compute_stats, Encoding, LineEnding, TextStats},
@@ -62,7 +60,6 @@ use notezero::core::{
 };
 use single_instance::{try_forward_to_existing, IpcServer};
 use std::ffi::c_int;
-use std::path::Path;
 struct LinuxTab {
     path: Option<String>,
     title: String,
@@ -170,38 +167,19 @@ impl LinuxApp {
     ) {
         let large = large_file_gtk::is_large_file(text.len());
         let stats = precomputed_stats.unwrap_or_else(|| compute_stats(text));
-        let title = path
-            .as_deref()
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("Untitled")
-            .to_owned();
+        let title = tab_open_gtk::tab_title_from_path(path.as_deref());
         let format = detect_format(
             path.as_deref(),
             large_file_gtk::slice_reader_prefix(text, 8192),
         );
-        let paned = (self.gtk.gtk_paned_new)(GTK_ORIENTATION_HORIZONTAL);
-        let null = std::ptr::null_mut();
-        let src_scroll = (self.gtk.gtk_scrolled_window_new)(null, null);
-        let rdr_scroll = (self.gtk.gtk_scrolled_window_new)(null, null);
-        let src_view = (self.gtk.gtk_text_view_new)();
+        let views = tab_open_gtk::create_tab_views(&self.gtk, self.word_wrap, text.len());
+        let (src_view, rdr_view) = (views.src_view, views.rdr_view);
         self.gtk.set_accessible_name(src_view, "Editor");
-        large_file_gtk::configure_source_view(&self.gtk, src_view, self.word_wrap, text.len());
-        (self.gtk.gtk_container_add)(src_scroll, src_view);
-        let rdr_view = (self.gtk.gtk_text_view_new)();
         self.gtk.set_accessible_name(rdr_view, "Reader View");
-        (self.gtk.gtk_text_view_set_editable)(rdr_view, 0);
-        (self.gtk.gtk_text_view_set_wrap_mode)(rdr_view, GTK_WRAP_WORD);
-        reader_interactive::configure_reader_view(&self.gtk, rdr_view);
-        (self.gtk.gtk_container_add)(rdr_scroll, rdr_view);
         let self_ptr: GPointer = (self as *mut LinuxApp).cast();
         let (src_wrap, gutter_area) =
-            fold_gutter_gtk::build_gutter_widget(self, src_scroll, self_ptr);
-        (self.gtk.gtk_paned_pack1)(paned, src_wrap, 1, 0);
-        (self.gtk.gtk_paned_pack2)(paned, rdr_scroll, 1, 0);
-        let tab_lbl = (self.gtk.gtk_label_new)(cstr(&title).as_ptr());
-        let page_idx = (self.gtk.gtk_notebook_append_page)(self.notebook, paned, tab_lbl);
-        (self.gtk.gtk_widget_show_all)(paned);
+            fold_gutter_gtk::build_gutter_widget(self, views.src_scroll, self_ptr);
+        let page_idx = tab_open_gtk::pack_and_append_tab_page(self, &views, src_wrap, &title);
         view_chrome_gtk::apply_tab_gutter_visibility(self, gutter_area);
         let src_buf = (self.gtk.gtk_text_view_get_buffer)(src_view);
         {
@@ -222,53 +200,16 @@ impl LinuxApp {
         );
         source_highlight::connect_editor_assist(&self.gtk, src_view, src_buf, self_ptr);
         reader_interactive::connect_reader_clicks(&self.gtk, rdr_view, self_ptr);
-        sync_scroll_gtk::connect_tab_sync_scroll(self, src_scroll, rdr_scroll, self_ptr);
-        let watch = watch_and_compare_gtk::TabWatchState::from_path(path.as_deref());
-        self.tabs.push(LinuxTab {
-            path,
-            title,
-            encoding: enc,
-            line_ending: eol,
-            format,
-            dirty: false,
-            meta_dirty: false,
-            read_only: false,
-            reader_hits: Vec::new(),
-            reader_headings: Vec::new(),
-            revealed_secrets: Vec::new(),
-            page_root: paned,
-            paned,
-            src_wrap,
-            gutter_area,
-            src_scroll,
-            rdr_scroll,
-            src_view,
-            rdr_view,
-            sync_scroll_guard: notezero::core::sync_scroll::SyncScrollGuard::new(),
-            ast_cache: IncrementalReaderCache::new(),
-            undo: reader_interactive::new_undo_stack(text),
-            fold: notezero::core::code_fold::FoldState::default(),
-            full_text: if large {
-                String::new()
-            } else {
-                text.to_owned()
-            },
-            multi_cursor: notezero::core::multi_cursor::MultiCursorState::default(),
-            bookmarks: notezero::core::bookmarks::BookmarkSet::default(),
-            watch,
-            stats,
-            reader_rendered: false,
-            follow_tail: false,
-        });
-        self.last_find_char_offset = None;
-        if large {
-            self.mode = large_file_gtk::initial_view_mode(self.mode, text.len());
-        }
-        (self.gtk.gtk_notebook_set_current_page)(self.notebook, page_idx);
-        self.apply_mode_to_all_tabs();
-        if page_idx >= 0 && !self.tabs[page_idx as usize].reader_rendered {
-            self.refresh_reader_and_status(page_idx as usize);
-        }
+        sync_scroll_gtk::connect_tab_sync_scroll(
+            self,
+            views.src_scroll,
+            views.rdr_scroll,
+            self_ptr,
+        );
+        let spec = tab_open_gtk::TabInitSpec::new(path, title, enc, eol, format, stats);
+        let tab = tab_open_gtk::build_linux_tab(spec, views, src_wrap, gutter_area, text, large);
+        self.tabs.push(tab);
+        tab_open_gtk::finalize_opened_tab(self, page_idx, large, text.len());
     }
     pub(crate) unsafe fn open_path(&mut self, path: &str) {
         let tab_paths: Vec<Option<&str>> = self.tabs.iter().map(|t| t.path.as_deref()).collect();
@@ -279,19 +220,13 @@ impl LinuxApp {
             recent_files_gtk::record_recent_file(self, path);
             return;
         }
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) => {
-                let msg = format!("Failed to open {path}: {e}");
-                eprintln!("notezero: {msg}");
-                reader_interactive::set_status_notice(self, &msg);
-                return;
-            }
+        let Some(bytes) = tab_open_gtk::read_file_bytes_or_notice(self, path) else {
+            return;
         };
         let fs_ro = std::fs::metadata(path)
             .map(|m| m.permissions().readonly())
             .unwrap_or(false);
-        let (text, encoding, line_ending, stats, mut is_ro) =
+        let (text, encoding, line_ending, stats, base_ro) =
             match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
                 Some(Ok(md)) => {
                     drop(bytes);
@@ -310,18 +245,10 @@ impl LinuxApp {
                     (t, enc, eol, st, fs_ro)
                 }
             };
-        let nul_count = text.as_bytes().iter().filter(|&&b| b == 0).count();
-        if nul_count > 0 {
-            is_ro = true;
-            self.status_notice = Some(format!(
-                "Opened read-only: replaced {nul_count} embedded NUL byte(s) — Save As to write copy."
-            ));
-        } else if fs_ro && !notezero::core::onenote::is_onenote_extension(Some(path)) {
-            self.status_notice =
-                Some("Opened read-only (file permissions) — Save As to write copy.".to_owned());
-        } else {
-            self.status_notice = None;
-        }
+        let is_onenote = notezero::core::onenote::is_onenote_extension(Some(path));
+        let (is_ro, notice) =
+            tab_open_gtk::classify_open_read_only(&text, base_ro, fs_ro, is_onenote);
+        self.status_notice = notice;
         if self.tabs.len() == 1
             && self.tabs[0].path.is_none()
             && !is_tab_unsaved(self.tabs[0].dirty, self.tabs[0].meta_dirty, false)
@@ -416,25 +343,6 @@ unsafe extern "C" fn on_switch_page(_nb: GPointer, _page: GPointer, page_num: u3
     tab_ops_gtk::schedule_focus_active_tab(app);
 }
 
-unsafe extern "C" fn on_ipc_tick(data: GPointer) -> c_int {
-    let app = &mut *(data as *mut LinuxApp);
-    if let Some(incoming) = app.ipc.as_ref().map(IpcServer::poll_incoming) {
-        if !incoming.is_empty() {
-            for p in incoming {
-                app.open_path(&p);
-            }
-            (app.gtk.gtk_window_present)(app.window);
-        }
-    }
-    1
-}
-
-unsafe extern "C" fn on_benchmark_quit(data: GPointer) -> c_int {
-    let app = &*(data as *const LinuxApp);
-    (app.gtk.gtk_main_quit)();
-    0
-}
-
 /// Launches the native Linux GTK 3 desktop GUI (X11 & Wayland).
 pub fn run(args: GuiLaunchArgs) -> i32 {
     session_io::set_portable_mode(args.portable);
@@ -447,13 +355,8 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
     unsafe {
         let loaded_settings = settings_io_gtk::load_startup_settings(args.benchmark_exit);
         let prefs = settings_io_gtk::resolve_launch_prefs(&loaded_settings, args.theme_override);
-        let window = (gtk.gtk_window_new)(GTK_WINDOW_TOPLEVEL);
-        (gtk.gtk_window_set_default_size)(window, prefs.window_w, prefs.window_h);
-        (gtk.gtk_window_set_title)(window, cstr("Untitled — NoteZero").as_ptr());
-        let header = (gtk.gtk_header_bar_new)();
-        (gtk.gtk_header_bar_set_show_close_button)(header, 1);
-        (gtk.gtk_header_bar_set_title)(header, cstr("NoteZero").as_ptr());
-        (gtk.gtk_window_set_titlebar)(window, header);
+        let (window, header) =
+            tab_open_gtk::build_window_and_header(&gtk, prefs.window_w, prefs.window_h);
 
         let [btn_new, btn_close, btn_open, btn_save, btn_find] = ["+", "×", "Open", "Save", "Find"]
             .map(|l| (gtk.gtk_button_new_with_label)(cstr(l).as_ptr()));
@@ -539,29 +442,17 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         ] {
             app.gtk.connect(window, sig, cb3(f), app_ptr);
         }
-        for (w, f) in [
-            (btn_new, actions::on_new_tab as Cb2),
-            (btn_close, actions::on_close_tab),
-            (btn_open, actions::on_open),
-            (btn_save, actions::on_save),
-            (btn_find, find_bar::on_toggle_find),
-            (btn_export, export_ui::on_export_pdf),
-            (mode_btn, actions::on_toggle_mode),
-            (theme_btn, actions::on_toggle_theme),
-        ] {
-            app.gtk.connect(w, "clicked", cb(f), app_ptr);
-        }
-        find_bar::connect_signals(&app, app_ptr);
-        outline_and_bookmarks_gtk::connect_signals(&app, app_ptr);
-        workspace_tree_gtk::connect_signals(&app, app_ptr);
-        app.gtk.connect(
-            notebook,
-            "switch-page",
-            std::mem::transmute::<unsafe extern "C" fn(GPointer, GPointer, u32, GPointer), GCallback>(
-                on_switch_page,
-            ),
+        app.gtk
+            .connect(btn_export, "clicked", cb(export_ui::on_export_pdf), app_ptr);
+        tab_open_gtk::connect_header_and_panel_signals(
+            &app,
             app_ptr,
+            [
+                btn_new, btn_close, btn_open, btn_save, btn_find, mode_btn, theme_btn,
+            ],
+            on_switch_page,
         );
+        workspace_tree_gtk::connect_signals(&app, app_ptr);
         if args.files.is_empty() {
             if !session_io::restore_session_tabs(&mut app) {
                 app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
@@ -580,11 +471,11 @@ pub fn run(args: GuiLaunchArgs) -> i32 {
         (app.gtk.gtk_widget_set_visible)(app.workspace.container, 0);
         actions::finalize_startup_window(&mut app);
         if app.ipc.is_some() {
-            (app.gtk.g_timeout_add)(120, on_ipc_tick, app_ptr);
+            (app.gtk.g_timeout_add)(120, tab_open_gtk::on_ipc_tick, app_ptr);
         }
         watch_and_compare_gtk::start_watch_timer(&mut app, app_ptr);
         if args.benchmark_exit {
-            (app.gtk.g_timeout_add)(40, on_benchmark_quit, app_ptr);
+            (app.gtk.g_timeout_add)(40, tab_open_gtk::on_benchmark_quit, app_ptr);
         }
         (app.gtk.gtk_main)();
         settings_io_gtk::persist_settings(&mut app);

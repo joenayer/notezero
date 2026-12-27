@@ -842,6 +842,7 @@ def main() -> int:
     check_v084_win32_print_extract_and_reload_polish_guard(errors)
     check_v084_win32_commands_extract_and_focus_tokens_guard(errors)
     check_v084_linux_print_cups_extract_and_r149_polish_guard(errors)
+    check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -851,7 +852,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (150/150): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (151/151): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7098,8 +7099,16 @@ def check_v084_linux_print_cups_extract_and_r149_polish_guard(errors: list[str])
     ):
         if tok not in cups_c:
             errors.append(f"Rule 150: src/linux/print_cups_gtk.rs must define {tok!r}")
-    if '.arg("--")' in raw["src/linux/print_cups_gtk.rs"]:
-        errors.append("Rule 150: src/linux/print_cups_gtk.rs must not pass '--' to xdg-open (Rule 85)")
+    preview_body = _extract_rust_fn_body(
+        clean["src/linux/print_cups_gtk.rs"],
+        "pub(crate) unsafe fn preview_pdf_bytes(",
+    )
+    if preview_body is None:
+        errors.append("Rule 150: missing preview_pdf_bytes in src/linux/print_cups_gtk.rs")
+    else:
+        preview_c = re.sub(r"\s+", " ", preview_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if '.arg("--")' in preview_c:
+            errors.append("Rule 150: preview_pdf_bytes in src/linux/print_cups_gtk.rs must not pass '--' to xdg-open (Rule 85)")
 
     pg_c = collapsed["src/linux/print_gtk.rs"]
     for tok in (
@@ -7128,9 +7137,84 @@ def check_v084_linux_print_cups_extract_and_r149_polish_guard(errors: list[str])
         errors.append("Rule 150: missing focus_mode_state_toggles_and_theme_colors_are_distinct in src/linux/focus_and_goto_gtk.rs")
     else:
         ft_c = re.sub(r"\s+", " ", focus_test).replace("( ", "(").replace(", )", ")").replace(" )", ")")
-        for tok in ("focus_dim_tag_and_color(ThemeMode::System)", "assert_ne!(cd, cp);"):
+        for tok in (
+            "focus_dim_tag_and_color(ThemeMode::System)",
+            "assert_eq!((tl, cl), (ts, cs));",
+            "assert_ne!(cd, cp);",
+        ):
             if tok not in ft_c:
                 errors.append(f"Rule 150: focus_mode_state_toggles_and_theme_colors_are_distinct must assert {tok!r}")
+
+
+def check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors: list[str]) -> None:
+    """Rule 151: Extract Linux tab-construction, read-only/NUL open classification, and IPC/benchmark callbacks into tab_open_gtk.rs (mod.rs <= 500L) and fold in Rule 150 Axis 2 guard polish."""
+    files = [
+        "src/linux/mod.rs",
+        "src/linux/tab_open_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 151: missing {rel}")
+            return
+        src_raw = path.read_text(encoding="utf-8")
+        raw[rel] = src_raw
+        src = _strip_rust_comments(src_raw)
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    mod_lines = len(raw["src/linux/mod.rs"].splitlines())
+    if mod_lines > 500:
+        errors.append(
+            f"Rule 151: src/linux/mod.rs has {mod_lines} lines (must be <= 500 for healthy LOC headroom)"
+        )
+
+    mod_c = collapsed["src/linux/mod.rs"]
+    if "mod tab_open_gtk;" not in mod_c:
+        errors.append("Rule 151: src/linux/mod.rs must declare 'mod tab_open_gtk;'")
+
+    to_c = collapsed["src/linux/tab_open_gtk.rs"]
+    for tok in (
+        "pub(crate) fn tab_title_from_path(",
+        "pub(crate) fn classify_open_read_only(",
+        "pub(crate) unsafe fn create_tab_views(",
+        "pub(crate) fn build_linux_tab(",
+        "pub(crate) unsafe fn pack_and_append_tab_page(",
+        "pub(crate) unsafe fn finalize_opened_tab(",
+        "pub(crate) unsafe fn build_window_and_header(",
+        "pub(crate) unsafe fn connect_header_and_panel_signals(",
+        'pub(crate) unsafe extern "C" fn on_ipc_tick(',
+        'pub(crate) unsafe extern "C" fn on_benchmark_quit(',
+        "#[test] fn rule_151_tab_title_from_path_handles_normal_and_missing_names(",
+        "#[test] fn rule_151_classify_open_read_only_covers_nul_fs_ro_onenote_and_clean(",
+    ):
+        if tok not in to_c:
+            errors.append(f"Rule 151: src/linux/tab_open_gtk.rs must define {tok!r}")
+
+    for tok in (
+        "tab_open_gtk::tab_title_from_path(",
+        "tab_open_gtk::classify_open_read_only(",
+        "tab_open_gtk::create_tab_views(",
+        "tab_open_gtk::build_linux_tab(",
+        "tab_open_gtk::pack_and_append_tab_page(",
+        "tab_open_gtk::finalize_opened_tab(",
+        "tab_open_gtk::build_window_and_header(",
+        "tab_open_gtk::connect_header_and_panel_signals(",
+        "tab_open_gtk::on_ipc_tick",
+        "tab_open_gtk::on_benchmark_quit",
+    ):
+        if tok not in mod_c:
+            errors.append(f"Rule 151: src/linux/mod.rs must delegate to {tok!r}")
+
+    for bad in (
+        "fn on_ipc_tick(",
+        "fn on_benchmark_quit(",
+    ):
+        if bad in mod_c:
+            errors.append(
+                f"Rule 151: src/linux/mod.rs must not define {bad!r} (extracted to tab_open_gtk.rs)"
+            )
 
 
 if __name__ == "__main__":
