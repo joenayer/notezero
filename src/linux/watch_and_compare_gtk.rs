@@ -1,10 +1,10 @@
 //! Linux GTK 3 External File-Change Watcher and Split-View Two-Document Compare / Clone View.
-
 use std::ffi::c_int;
 
 use notezero::core::diff_engine::DiffSummary;
 use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
 use notezero::core::file_watch::{evaluate_external_change, ExternalChangeAction, FileStamp};
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::detect_format;
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::ReaderMode;
@@ -171,10 +171,7 @@ pub(crate) unsafe fn cancel_watch_timer(app: &mut LinuxApp) {
 
 /// Refreshes the active tab's on-disk `FileStamp` after a local save so self-saves never auto-reload.
 pub(crate) unsafe fn sync_active_watch_stamp(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    if let Some(tab) = app.tabs.get_mut(idx) {
+    if let Some(tab) = app.active_index().and_then(|idx| app.tabs.get_mut(idx)) {
         if let Some(stamp) = tab.path.as_deref().and_then(FileStamp::read_from_path) {
             tab.watch.mark_synced(stamp);
         }
@@ -183,14 +180,15 @@ pub(crate) unsafe fn sync_active_watch_stamp(app: &mut LinuxApp) {
 
 /// Checks tab `idx` for external disk changes and auto-reloads clean files or notifies conflicts.
 pub(crate) unsafe fn check_tab_external_change(app: &mut LinuxApp, idx: usize) {
-    let (path, title, dirty, watch) = match app.tabs.get(idx) {
-        Some(t) => (t.path.clone(), t.title.clone(), t.dirty, t.watch),
-        None => return,
-    };
-    let Some(path_str) = path.as_deref() else {
+    let Some(t) = app.tabs.get(idx) else {
         return;
     };
-    let current = FileStamp::read_from_path(path_str);
+    let Some(path) = t.path.clone() else {
+        return;
+    };
+    let (title, watch) = (t.title.clone(), t.watch);
+    let dirty = is_tab_unsaved(t.dirty, t.meta_dirty, false);
+    let current = FileStamp::read_from_path(&path);
     match watch.poll_stamp(current, dirty) {
         ExternalChangeAction::Unchanged => {
             if current.is_some() {
@@ -200,7 +198,7 @@ pub(crate) unsafe fn check_tab_external_change(app: &mut LinuxApp, idx: usize) {
             }
         }
         ExternalChangeAction::AutoReload(stamp) => {
-            if reload_tab_from_disk_inner(app, idx, path_str, Some(stamp)) {
+            if reload_tab_from_disk_inner(app, idx, &path, Some(stamp)) {
                 crate::linux::window_and_tail_gtk::on_tab_reloaded(app, idx);
                 set_status_notice(app, &format!("Reloaded external changes: {title}"));
             }

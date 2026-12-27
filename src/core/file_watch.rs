@@ -74,3 +74,47 @@ pub fn evaluate_external_change(
     }
     ExternalChangeAction::NotifyConflict(now)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::find_in_files::is_tab_unsaved;
+
+    #[test]
+    fn rule_136_external_change_treats_meta_dirty_as_conflict_not_autoreload() {
+        let old_stamp = FileStamp {
+            mtime_secs: 100,
+            mtime_nanos: 0,
+            size: 100,
+        };
+        let new_stamp = FileStamp {
+            mtime_secs: 200,
+            mtime_nanos: 0,
+            size: 120,
+        };
+
+        // Metadata-only dirty tab (dirty=false, meta_dirty=true) must trigger NotifyConflict, never AutoReload.
+        assert_eq!(
+            evaluate_external_change(
+                Some(old_stamp),
+                Some(new_stamp),
+                is_tab_unsaved(false, true, false),
+                None,
+                false,
+            ),
+            ExternalChangeAction::NotifyConflict(new_stamp)
+        );
+
+        // Clean tab (dirty=false, meta_dirty=false, editor_dirty=false) auto-reloads cleanly.
+        assert_eq!(
+            evaluate_external_change(
+                Some(old_stamp),
+                Some(new_stamp),
+                is_tab_unsaved(false, false, false),
+                None,
+                false,
+            ),
+            ExternalChangeAction::AutoReload(new_stamp)
+        );
+    }
+}
