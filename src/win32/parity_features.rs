@@ -23,7 +23,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
 use notezero::core::encoding::compute_stats;
-use notezero::core::file_watch::{encode_lossless_save_bytes, reset_undo_for_reload, FileStamp};
+use notezero::core::file_watch::{
+    encode_lossless_save_bytes, read_and_decode_for_reload, reset_undo_for_reload, FileStamp,
+};
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::{extract_outline, DocFormat};
 use notezero::core::reader_html::export_print_html;
@@ -297,18 +299,22 @@ pub(crate) fn toggle_auto_save(state: &mut AppState) {
 
 /// Reloads the active tab from disk while preserving scroll position and resetting dirty/conflict state.
 pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_stamp: FileStamp) {
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
+    let decoded = match read_and_decode_for_reload(path, None) {
+        Ok(d) => d,
+        Err(msg) => {
+            state.notify_owned(msg, true);
+            return;
+        }
     };
-    let (text, encoding, line_ending, _stats) = fast_decode_owned(bytes, None);
     let parse_now = state.settings.reader_mode != ReaderMode::Source;
     let saved_scroll_y = state.tab().reader.scroll_y;
     let tab = state.tab_mut();
-    let large = is_large_file(text.len());
-    reset_undo_for_reload(&mut tab.undo, &text, large);
-    tab.text = text;
-    tab.encoding = encoding;
-    tab.line_ending = line_ending;
+    let large = is_large_file(decoded.text.len());
+    reset_undo_for_reload(&mut tab.undo, &decoded.text, large);
+    tab.text = decoded.text;
+    tab.encoding = decoded.encoding;
+    tab.line_ending = decoded.line_ending;
+    tab.read_only = decoded.read_only;
     tab.clear_dirty();
     tab.file_stamp = Some(new_stamp);
     tab.conflict_notified_stamp = None;

@@ -837,6 +837,7 @@ def main() -> int:
     check_v084_cross_platform_mark_meta_dirty_parity_guard(errors)
     check_v084_core_save_reload_parity_guard(errors)
     check_v084_linux_watch_reload_helper_extraction_guard(errors)
+    check_v084_core_reload_decode_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -846,7 +847,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (145/145): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (146/146): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6720,18 +6721,100 @@ def check_v084_linux_watch_reload_helper_extraction_guard(errors: list[str]) -> 
         reload_c = re.sub(r"\s+", " ", reload_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
         if "read_and_decode_for_reload(" not in reload_c:
             errors.append("Rule 145: reload_tab_from_disk_inner must delegate decoding to read_and_decode_for_reload(")
-        for bad in ("std::fs::read(path)", "try_extract_onenote("):
+        for bad in ("fs::read(", "try_extract_onenote("):
             if bad in reload_c:
                 errors.append(f"Rule 145: reload_tab_from_disk_inner must not inline {bad!r} (moved to disk_diff_gtk::read_and_decode_for_reload)")
 
-    core_c = re.sub(r"\s+", " ", _strip_rust_comments(core_raw)).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+    core_clean = _strip_rust_comments(core_raw)
+    r144_body = _extract_rust_fn_body(core_clean, "fn rule_144_core_save_reload_helpers_parity(")
+    if r144_body is None:
+        errors.append("Rule 145: missing fn rule_144_core_save_reload_helpers_parity in src/core/file_watch.rs")
+    else:
+        r144_c = re.sub(r"\s+", " ", r144_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in (
+            'saved_tab_title("")',
+            'Some("日本語 🚀".as_bytes().to_vec())',
+            'assert_eq!(undo.undo(), Some("reloaded"))',
+        ):
+            if tok not in r144_c:
+                errors.append(f"Rule 145: rule_144_core_save_reload_helpers_parity must assert {tok!r}")
+
+
+def check_v084_core_reload_decode_parity_guard(errors: list[str]) -> None:
+    """Rule 146: Shared ReloadDecoded + read_and_decode_for_reload in src/core/file_watch.rs must unify Linux and Win32 disk-reload decoding (OneNote, forced encoding, fs read-only, embedded NUL)."""
+    files = [
+        "src/core/file_watch.rs",
+        "src/linux/disk_diff_gtk.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+        "src/win32/parity_features.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 146: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    core_c = collapsed["src/core/file_watch.rs"]
     for tok in (
-        'saved_tab_title("")',
-        'Some("日本語 🚀".as_bytes().to_vec())',
-        'assert_eq!(undo.undo(), Some("reloaded"))',
+        "pub struct ReloadDecoded",
+        "pub fn read_and_decode_for_reload(",
+        "-> Result<ReloadDecoded, String>",
+        "#[test] fn rule_146_core_reload_decode_parity(",
     ):
         if tok not in core_c:
-            errors.append(f"Rule 145: src/core/file_watch.rs tests must assert {tok!r}")
+            errors.append(f"Rule 146: src/core/file_watch.rs must define {tok!r}")
+
+    r146_body = _extract_rust_fn_body(clean["src/core/file_watch.rs"], "fn rule_146_core_reload_decode_parity(")
+    if r146_body is None:
+        errors.append("Rule 146: missing fn rule_146_core_reload_decode_parity in src/core/file_watch.rs")
+    else:
+        r146_c = re.sub(r"\s+", " ", r146_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in (
+            "Some(Encoding::Ansi)",
+            r"\0",
+            "set_readonly(true)",
+            "broken.one",
+            'starts_with("Reload failed (")',
+            '.contains("does_not_exist.txt")',
+        ):
+            if tok not in r146_c:
+                errors.append(f"Rule 146: rule_146_core_reload_decode_parity must cover {tok!r}")
+
+    disk_body = _extract_rust_fn_body(clean["src/linux/disk_diff_gtk.rs"], "pub(crate) fn read_and_decode_for_reload(")
+    if disk_body is None:
+        errors.append("Rule 146: missing read_and_decode_for_reload in src/linux/disk_diff_gtk.rs")
+    else:
+        disk_c = re.sub(r"\s+", " ", disk_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "notezero::core::file_watch::read_and_decode_for_reload(" not in disk_c:
+            errors.append("Rule 146: src/linux/disk_diff_gtk.rs read_and_decode_for_reload must delegate to notezero::core::file_watch::read_and_decode_for_reload(")
+        for bad in ("fs::read(", "try_extract_onenote("):
+            if bad in disk_c:
+                errors.append(f"Rule 146: src/linux/disk_diff_gtk.rs read_and_decode_for_reload must not inline {bad!r}")
+
+    watch_body = _extract_rust_fn_body(clean["src/linux/watch_and_compare_gtk.rs"], "pub(crate) unsafe fn reload_tab_from_disk_inner(")
+    if watch_body is None:
+        errors.append("Rule 146: missing reload_tab_from_disk_inner in src/linux/watch_and_compare_gtk.rs")
+    else:
+        watch_c = re.sub(r"\s+", " ", watch_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "ReloadDecoded {" not in watch_c and "decoded.read_only" not in watch_c:
+            errors.append("Rule 146: reload_tab_from_disk_inner must consume named ReloadDecoded struct fields")
+
+    win_body = _extract_rust_fn_body(clean["src/win32/parity_features.rs"], "pub(crate) fn reload_active_tab_from_disk(")
+    if win_body is None:
+        errors.append("Rule 146: missing reload_active_tab_from_disk in src/win32/parity_features.rs")
+    else:
+        win_c = re.sub(r"\s+", " ", win_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in ("read_and_decode_for_reload(", "tab.read_only = decoded.read_only"):
+            if tok not in win_c:
+                errors.append(f"Rule 146: src/win32/parity_features.rs reload_active_tab_from_disk must include {tok!r}")
+        for bad in ("fs::read(", "fast_decode_owned("):
+            if bad in win_c:
+                errors.append(f"Rule 146: src/win32/parity_features.rs reload_active_tab_from_disk must not inline {bad!r} (use shared core::file_watch::read_and_decode_for_reload)")
 
 
 if __name__ == "__main__":

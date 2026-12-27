@@ -246,7 +246,7 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     stamp: Option<FileStamp>,
 ) -> bool {
     let pre_read_stamp = stamp.or_else(|| FileStamp::read_from_path(path));
-    let (text, encoding, line_ending, is_ro) =
+    let decoded =
         match crate::linux::disk_diff_gtk::read_and_decode_for_reload(path, app.force_encoding) {
             Ok(decoded) => decoded,
             Err(msg) => {
@@ -257,17 +257,17 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     let Some(tab) = app.tabs.get_mut(idx) else {
         return false;
     };
-    let src_view = tab.src_view;
+    let (src_view, text) = (tab.src_view, decoded.text);
     tab.fold.unfold_all();
     tab.multi_cursor.clear();
     tab.revealed_secrets.clear();
     tab.full_text = crate::linux::large_file_gtk::tab_cached_text(&text);
     tab.stats = notezero::core::encoding::compute_stats(&text);
-    tab.encoding = encoding;
-    tab.line_ending = line_ending;
+    tab.encoding = decoded.encoding;
+    tab.line_ending = decoded.line_ending;
     tab.format = detect_format(Some(path), &text);
     tab.clear_dirty();
-    tab.read_only = is_ro;
+    tab.read_only = decoded.read_only;
     reset_undo_for_reload(&mut tab.undo, &text, is_large_file(text.len()));
     tab.ast_cache = IncrementalReaderCache::new();
     if let Some(st) = pre_read_stamp {
@@ -277,7 +277,7 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
     {
         let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
-        (app.gtk.gtk_text_view_set_editable)(src_view, if is_ro { 0 } else { 1 });
+        (app.gtk.gtk_text_view_set_editable)(src_view, if decoded.read_only { 0 } else { 1 });
         app.gtk.write_buffer(src_buf, &text);
         source_highlight::apply_live_syntax(&app.gtk, src_buf, Some(path), &text, app.theme);
     }

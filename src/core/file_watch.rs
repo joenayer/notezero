@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::core::encoding::{encode_bytes, Encoding, LineEnding};
+use crate::core::encoding::{decode_bytes, decode_bytes_with, encode_bytes, Encoding, LineEnding};
 use crate::core::undo::UndoStack;
 
 /// Lightweight snapshot of a file's on-disk identity (mtime + byte size).
@@ -113,6 +113,48 @@ pub fn reset_undo_for_reload(undo: &mut UndoStack, text: &str, is_large: bool) {
     }
 }
 
+/// Decoded on-disk payload for reloading an open tab across Win32 and Linux GTK3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReloadDecoded {
+    pub text: String,
+    pub encoding: Encoding,
+    pub line_ending: LineEnding,
+    pub read_only: bool,
+}
+
+/// Reads and decodes a file from disk for tab reload, handling OneNote extraction,
+/// optional forced encoding, filesystem read-only metadata, and embedded NUL-byte protection.
+pub fn read_and_decode_for_reload(
+    path: &str,
+    force_encoding: Option<Encoding>,
+) -> Result<ReloadDecoded, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Reload failed ({path}): {e}"))?;
+    let fs_ro = std::fs::metadata(path)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(false);
+    let (text, encoding, line_ending, mut read_only) =
+        match crate::core::onenote::try_extract_onenote(Some(path), &bytes) {
+            Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
+            Some(Err(err)) => return Err(format!("Reload failed ({path}): {err}")),
+            None => {
+                let dec = match force_encoding {
+                    Some(enc) => decode_bytes_with(&bytes, enc),
+                    None => decode_bytes(&bytes),
+                };
+                (dec.text, dec.encoding, dec.line_ending, fs_ro)
+            }
+        };
+    if text.as_bytes().contains(&0) {
+        read_only = true;
+    }
+    Ok(ReloadDecoded {
+        text,
+        encoding,
+        line_ending,
+        read_only,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +241,82 @@ mod tests {
         assert!(undo.is_empty());
         assert!(!undo.can_undo());
         assert!(!undo.can_redo());
+    }
+
+    #[test]
+    fn rule_146_core_reload_decode_parity() {
+        struct TempReloadGuard {
+            dir: std::path::PathBuf,
+            ro_restore: Option<(std::path::PathBuf, std::fs::Permissions)>,
+        }
+        impl Drop for TempReloadGuard {
+            fn drop(&mut self) {
+                if let Some((ref path, ref perms)) = self.ro_restore {
+                    let _ = std::fs::set_permissions(path, perms.clone());
+                }
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        let tmp =
+            std::env::temp_dir().join(format!("nz_core_reload_dec_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut guard = TempReloadGuard {
+            dir: tmp.clone(),
+            ro_restore: None,
+        };
+
+        // 1. UTF-8 CRLF file decodes to normalized LF text with detected CRLF & editable.
+        let utf8_path = tmp.join("note.txt");
+        std::fs::write(&utf8_path, b"line1\r\nline2\r\n").unwrap();
+        let dec = read_and_decode_for_reload(utf8_path.to_str().unwrap(), None).unwrap();
+        assert_eq!(dec.text, "line1\nline2\n");
+        assert_eq!(dec.encoding, Encoding::Utf8);
+        assert_eq!(dec.line_ending, LineEnding::Crlf);
+        assert!(!dec.read_only);
+
+        // 2. Forced ANSI encoding decodes Windows-1252 bytes accurately.
+        let ansi_path = tmp.join("ansi.txt");
+        std::fs::write(&ansi_path, b"caf\xE9\n").unwrap();
+        let ansi =
+            read_and_decode_for_reload(ansi_path.to_str().unwrap(), Some(Encoding::Ansi)).unwrap();
+        assert_eq!(ansi.text, "café\n");
+        assert_eq!(ansi.encoding, Encoding::Ansi);
+        assert_eq!(ansi.line_ending, LineEnding::Lf);
+        assert!(!ansi.read_only);
+
+        // 3. Embedded NUL byte forces read-only mode to prevent silent truncation.
+        let nul_path = tmp.join("bin.txt");
+        std::fs::write(&nul_path, b"abc\0def").unwrap();
+        let nul = read_and_decode_for_reload(nul_path.to_str().unwrap(), None).unwrap();
+        assert!(nul.read_only);
+        assert_eq!(nul.text, "abc\0def");
+        assert_eq!(nul.encoding, Encoding::Utf8);
+
+        // 4. Filesystem read-only permission sets ReloadDecoded.read_only = true (RAII-restored on Drop).
+        let ro_path = tmp.join("readonly.txt");
+        std::fs::write(&ro_path, b"locked\n").unwrap();
+        let orig_perms = std::fs::metadata(&ro_path).unwrap().permissions();
+        guard.ro_restore = Some((ro_path.clone(), orig_perms.clone()));
+        let mut perms = orig_perms;
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ro_path, perms).unwrap();
+        let ro = read_and_decode_for_reload(ro_path.to_str().unwrap(), None).unwrap();
+        assert!(ro.read_only);
+        assert_eq!(ro.text, "locked\n");
+
+        // 5. Corrupt .one OneNote file surfaces formatted Reload failed error with path.
+        let one_path = tmp.join("broken.one");
+        std::fs::write(&one_path, b"not-a-valid-onenote-binary").unwrap();
+        let one_err = read_and_decode_for_reload(one_path.to_str().unwrap(), None).unwrap_err();
+        assert!(one_err.starts_with("Reload failed ("));
+        assert!(one_err.contains("broken.one"));
+
+        // 6. Missing file surfaces formatted Reload failed error including the path.
+        let missing = tmp.join("does_not_exist.txt");
+        let err = read_and_decode_for_reload(missing.to_str().unwrap(), None).unwrap_err();
+        assert!(err.starts_with("Reload failed ("));
+        assert!(err.contains("does_not_exist.txt"));
     }
 }
