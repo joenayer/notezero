@@ -846,6 +846,7 @@ def main() -> int:
     check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors)
     check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors)
     check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors)
+    check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -855,7 +856,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (154/154): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (155/155): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7327,7 +7328,15 @@ def check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors: list[s
         raw[rel] = txt
         cl = _strip_rust_comments(txt)
         clean[rel] = cl
-        collapsed[rel] = re.sub(r"\s+", " ", cl).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
 
     sc_lines = len(raw["src/linux/spellcheck_gtk.rs"].splitlines())
     if sc_lines > 480:
@@ -7400,7 +7409,15 @@ def check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors: list
         raw[rel] = txt
         cl = _strip_rust_comments(txt)
         clean[rel] = cl
-        collapsed[rel] = re.sub(r"\s+", " ", cl).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
 
     fb_lines = len(raw["src/linux/find_bar.rs"].splitlines())
     if fb_lines > 480:
@@ -7424,8 +7441,13 @@ def check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors: list
             errors.append(f"Rule 154: src/linux/find_bar_helpers_gtk.rs must define {tok!r}")
 
     fb_c = collapsed["src/linux/find_bar.rs"]
-    if "find_bar_helpers_gtk::" not in fb_c:
-        errors.append("Rule 154: src/linux/find_bar.rs must re-export/delegate to find_bar_helpers_gtk")
+    if (
+        "pub(crate) use crate::linux::find_bar_helpers_gtk::{connect_signals, read_entry_text, select_match_index};"
+        not in fb_c
+    ):
+        errors.append(
+            "Rule 154: src/linux/find_bar.rs must explicitly pub(crate) re-export {connect_signals, read_entry_text, select_match_index} from find_bar_helpers_gtk"
+        )
     for bad in (
         "fn resolve_search_mode(",
         "fn select_match_index(",
@@ -7461,6 +7483,94 @@ def check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors: list
         if tok not in sc_test_c:
             errors.append(
                 f"Rule 154: src/linux/spellcheck_cli_gtk.rs test must assert {tok!r}"
+            )
+
+
+def check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors: list[str]) -> None:
+    """Rule 155: Extract Linux large-file ASCII fast-decode, prefix slicing, size formatting, and buffer prefix helpers into large_file_decode_gtk.rs (large_file_gtk.rs <= 480L) and fold in Rule 154 find_bar polish."""
+    files = [
+        "src/linux/large_file_decode_gtk.rs",
+        "src/linux/large_file_gtk.rs",
+        "src/linux/find_bar.rs",
+        "src/linux/find_bar_helpers_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 155: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        clean[rel] = cl
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    lf_lines = len(raw["src/linux/large_file_gtk.rs"].splitlines())
+    if lf_lines > 480:
+        errors.append(
+            f"Rule 155: src/linux/large_file_gtk.rs has {lf_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    lf_c = collapsed["src/linux/large_file_gtk.rs"]
+    for tok in (
+        '#[path = "large_file_decode_gtk.rs"] mod decode_bridge;',
+        "pub(crate) use decode_bridge::{read_buffer_prefix, slice_reader_prefix};",
+        "fast_decode_owned_impl(bytes, force_enc)",
+    ):
+        if tok not in lf_c:
+            errors.append(f"Rule 155: src/linux/large_file_gtk.rs must contain {tok!r}")
+
+    for bad in (
+        "fn compact_ascii_to_lf_and_stats(",
+        "fn slice_reader_prefix(",
+        "fn format_file_size(",
+        "fn read_buffer_prefix(",
+    ):
+        if bad in lf_c:
+            errors.append(
+                f"Rule 155: src/linux/large_file_gtk.rs must not define {bad!r} (extracted to large_file_decode_gtk.rs)"
+            )
+
+    dec_c = collapsed["src/linux/large_file_decode_gtk.rs"]
+    for tok in (
+        "pub(crate) fn fast_decode_owned_impl(",
+        "fn compact_ascii_to_lf_and_stats(",
+        "pub(crate) fn slice_reader_prefix(",
+        "pub(crate) fn format_file_size(",
+        "pub(crate) unsafe fn read_buffer_prefix(",
+        "#[test] fn rule_155_large_file_decode_ascii_utf8_prefix_and_size_formatting(",
+    ):
+        if tok not in dec_c:
+            errors.append(f"Rule 155: src/linux/large_file_decode_gtk.rs must define {tok!r}")
+
+    fb_c = collapsed["src/linux/find_bar.rs"]
+    if (
+        "use crate::linux::find_bar_helpers_gtk::{advance_after_replace, resolve_search_mode};"
+        not in fb_c
+    ):
+        errors.append(
+            "Rule 155: src/linux/find_bar.rs must keep internal-only find_bar_helpers_gtk imports private"
+        )
+
+    fbh_c = collapsed["src/linux/find_bar_helpers_gtk.rs"]
+    for tok in (
+        "select_match_index(&[], None, false)",
+        "select_match_index(&[], Some(0), false)",
+    ):
+        if tok not in fbh_c:
+            errors.append(
+                f"Rule 155: src/linux/find_bar_helpers_gtk.rs test must assert {tok!r}"
             )
 
 

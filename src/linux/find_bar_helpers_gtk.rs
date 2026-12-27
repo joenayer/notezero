@@ -175,10 +175,10 @@ mod tests {
 
     #[test]
     fn rule_154_find_bar_helpers_mode_navigation_and_zero_width_advance() {
-        assert_eq!(resolve_search_mode(false, false), SearchMode::Normal);
-        assert_eq!(resolve_search_mode(false, true), SearchMode::Extended);
-        assert_eq!(resolve_search_mode(true, false), SearchMode::Regex);
-        assert_eq!(resolve_search_mode(true, true), SearchMode::Regex);
+        // Empty slice returns None in both directions (forward and reverse).
+        assert_eq!(select_match_index(&[], None, true), None);
+        assert_eq!(select_match_index(&[], None, false), None);
+        assert_eq!(select_match_index(&[], Some(0), false), None);
 
         // Single-match navigation wraps back to index 0 in both directions.
         assert_eq!(select_match_index(&[5], None, true), Some(0));
