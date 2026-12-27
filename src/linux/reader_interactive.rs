@@ -53,15 +53,8 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    app.tabs[idx].fold.unfold_all();
-    app.tabs[idx].multi_cursor.clear();
-    app.tabs[idx].full_text = prev;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
-    if app.tabs[idx].meta_dirty {
-        app.tabs[idx].dirty = true;
-    }
-    app.status_notice = None;
-    crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
+    crate::linux::large_file_gtk::finish_undo_redo_reload(app, idx, prev);
 }
 
 pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
@@ -80,15 +73,8 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    app.tabs[idx].fold.unfold_all();
-    app.tabs[idx].multi_cursor.clear();
-    app.tabs[idx].full_text = next;
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
-    if app.tabs[idx].meta_dirty {
-        app.tabs[idx].dirty = true;
-    }
-    app.status_notice = None;
-    crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
+    crate::linux::large_file_gtk::finish_undo_redo_reload(app, idx, next);
 }
 
 pub(crate) unsafe fn configure_reader_view(gtk: &GtkLib, rdr_view: GtkWidget) {

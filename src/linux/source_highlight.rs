@@ -342,6 +342,7 @@ pub(crate) unsafe fn connect_editor_assist(
         >(on_src_mark_set),
         app_ptr,
     );
+    crate::linux::large_file_gtk::connect_large_undo_signals(gtk, src_buf, app_ptr);
 }
 
 unsafe extern "C" fn on_src_mark_set(

@@ -175,6 +175,13 @@ impl UndoStack {
         self.saved_index = None;
     }
 
+    /// Marks the undo stack as exceeding the single-snapshot byte budget (> 16 MiB)
+    /// without allocating a copy of the oversized text, clearing the saved marker.
+    pub fn mark_budget_exceeded(&mut self) {
+        self.saved_index = None;
+        self.skipped_large = true;
+    }
+
     /// Returns `true` when the active snapshot matches the last saved state on disk.
     pub fn is_at_saved(&self) -> bool {
         self.saved_index
