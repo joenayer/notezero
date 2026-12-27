@@ -517,7 +517,7 @@ impl AppState {
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
         tab.text = text;
-        tab.dirty = !tab.undo.is_at_saved();
+        tab.dirty = tab.undo.is_dirty_with_meta(tab.meta_dirty);
         tab.reparse(parse_now);
         crate::win32::multicursor_ui::clear_multicursor_silent(self);
         crate::win32::fold_ui::reconcile_active_tab_folds(self);
@@ -533,7 +533,9 @@ impl AppState {
     }
 
     fn mark_tab_meta_dirty(&mut self) {
-        self.tab_mut().dirty = true;
+        let tab = self.tab_mut();
+        tab.meta_dirty = true;
+        tab.dirty = true;
         self.refresh_menus();
         self.update_window_title();
         self.invalidate();

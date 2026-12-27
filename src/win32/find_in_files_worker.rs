@@ -346,6 +346,7 @@ pub(crate) fn reload_clean_tabs_after_replace(app: &mut AppState, modified: &[Pa
         tab.undo.reset(tab.text.clone());
         tab.fold.unfold_all();
         tab.dirty = false;
+        tab.meta_dirty = false;
         tab.editor_dirty = false;
         tab.file_stamp = notezero::core::file_watch::FileStamp::read_from_path(p);
         tab.conflict_notified_stamp = None;

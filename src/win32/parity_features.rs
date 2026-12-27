@@ -265,6 +265,8 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
     }
     let tab = state.tab_mut();
     tab.dirty = false;
+    tab.meta_dirty = false;
+    tab.undo.mark_saved();
     tab.file_stamp = FileStamp::read_from_path(&path);
     tab.conflict_notified_stamp = None;
     tab.missing_notified = false;
@@ -310,6 +312,7 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
     tab.encoding = encoding;
     tab.line_ending = line_ending;
     tab.dirty = false;
+    tab.meta_dirty = false;
     tab.file_stamp = Some(new_stamp);
     tab.conflict_notified_stamp = None;
     tab.missing_notified = false;
@@ -377,6 +380,7 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         encoding: state.settings.default_encoding,
         line_ending: state.settings.default_line_ending,
         dirty: false,
+        meta_dirty: false,
         editor_dirty: false,
         editor_hydrated_bytes: 0,
         undo: UndoStack::new_empty(),

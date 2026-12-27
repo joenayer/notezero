@@ -176,6 +176,7 @@ pub(crate) fn restore_session_tabs(state: &mut AppState) {
             encoding,
             line_ending,
             dirty,
+            meta_dirty: false,
             editor_dirty: false,
             editor_hydrated_bytes: 0,
             undo,
