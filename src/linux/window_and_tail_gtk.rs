@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use notezero::core::encoding::encode_bytes;
 use notezero::core::file_watch::FileStamp;
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::onenote::is_onenote_extension;
 
 use crate::linux::gtk_ffi::{cstr, GtkTextIter};
@@ -18,6 +19,14 @@ use crate::linux::{
     fold_gutter_gtk, large_file_gtk, session_io, settings_io_gtk, tab_ops_gtk,
     watch_and_compare_gtk, LinuxApp,
 };
+
+impl crate::linux::LinuxTab {
+    /// Returns `true` when this Linux tab has unsaved text or metadata changes,
+    /// mirroring Win32 `TabState::is_unsaved()` (Rule 138/139 parity).
+    pub(crate) fn is_unsaved(&self) -> bool {
+        is_tab_unsaved(self.dirty, self.meta_dirty, false)
+    }
+}
 
 /// Returns `true` when a tab is eligible for quiet background auto-save.
 ///
@@ -29,7 +38,7 @@ pub(crate) fn should_autosave_tab(
     read_only: bool,
     path: Option<&str>,
 ) -> bool {
-    if (!dirty && !meta_dirty) || read_only {
+    if !is_tab_unsaved(dirty, meta_dirty, false) || read_only {
         return false;
     }
     let Some(p) = path.filter(|s| !s.trim().is_empty()) else {
@@ -232,7 +241,7 @@ pub(crate) unsafe fn move_tab_to_new_window(app: &mut LinuxApp) {
     let Some(idx) = app.active_index() else {
         return;
     };
-    if app.tabs[idx].dirty || app.tabs[idx].meta_dirty {
+    if app.tabs[idx].is_unsaved() {
         set_status_notice(app, "Save the active tab before moving it to a new window.");
         return;
     }

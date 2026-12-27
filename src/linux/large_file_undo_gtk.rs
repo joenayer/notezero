@@ -286,4 +286,29 @@ mod tests {
         assert_eq!(undo.undo(), Some(edited));
         assert!(!compute_tab_dirty(&undo, meta_dirty));
     }
+
+    #[test]
+    fn rule_139_large_file_undo_baseline_preserves_meta_dirty_on_undo() {
+        let initial = "0123456789abcdef\n".repeat(18_000);
+        assert!(is_large_file(initial.len()));
+        let mut undo = new_tab_undo_stack(&initial);
+        assert!(needs_lazy_undo_seed(&undo, initial.len()));
+
+        // A large file with pending Encoding/EOL metadata (meta_dirty=true) and clean text
+        // (dirty=false) seeds a clean text baseline (`was_dirty=false`) so Undo returns
+        // `undo.is_at_saved() == true` while `compute_tab_dirty` keeps the tab dirty via meta_dirty.
+        let mut meta_dirty = true;
+        seed_lazy_undo_baseline(&mut undo, initial.clone(), false);
+        let edited = format!("{initial}extra\n");
+        undo.record_transition(&initial, edited);
+        assert!(!undo.is_at_saved());
+        assert!(compute_tab_dirty(&undo, meta_dirty));
+
+        assert_eq!(undo.undo(), Some(initial.as_str()));
+        assert!(undo.is_at_saved());
+        assert!(compute_tab_dirty(&undo, meta_dirty));
+
+        meta_dirty = false;
+        assert!(!compute_tab_dirty(&undo, meta_dirty));
+    }
 }
