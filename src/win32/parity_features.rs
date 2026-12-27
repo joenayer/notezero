@@ -247,11 +247,18 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
     if !state.tab().dirty {
         return;
     }
-    let (bytes, _lossy) = encode_bytes(
+    let (bytes, lossy) = encode_bytes(
         &state.tab().text,
         state.tab().encoding,
         state.tab().line_ending,
     );
+    if lossy {
+        state.set_notice_str(
+            "Auto-save skipped: switch encoding to UTF-8 to keep Unicode characters.",
+            true,
+        );
+        return;
+    }
     if let Err(err) = atomic_write_file(&path, &bytes) {
         state.notify_owned(format!("Auto-save failed: {err}"), true);
         return;

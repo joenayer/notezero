@@ -178,21 +178,87 @@ fn decode_cp1252(bytes: &[u8]) -> (String, bool) {
     (out, lossy)
 }
 
+fn cp1252_byte(ch: char) -> Option<u8> {
+    let code = ch as u32;
+    if code <= 0x7F || (0xA0..=0xFF).contains(&code) {
+        Some(code as u8)
+    } else {
+        CP1252_80_9F
+            .iter()
+            .position(|&c| c == Some(ch))
+            .map(|idx| 0x80 + idx as u8)
+    }
+}
+
 fn encode_cp1252(text: &str) -> (Vec<u8>, bool) {
     let mut out = Vec::with_capacity(text.len());
     let mut lossy = false;
     for ch in text.chars() {
-        let code = ch as u32;
-        if code <= 0x7F || (0xA0..=0xFF).contains(&code) {
-            out.push(code as u8);
-        } else if let Some(idx) = CP1252_80_9F.iter().position(|&c| c == Some(ch)) {
-            out.push(0x80 + idx as u8);
+        if let Some(b) = cp1252_byte(ch) {
+            out.push(b);
         } else {
             out.push(b'?');
             lossy = true;
         }
     }
     (out, lossy)
+}
+
+/// Counts Unicode scalar values in `text` that cannot be represented in Windows-1252 (ANSI).
+pub fn count_lossy_ansi_chars(text: &str) -> usize {
+    text.chars().filter(|&ch| cp1252_byte(ch).is_none()).count()
+}
+
+/// Explicit user decision when saving a buffer whose characters would be lost under the active encoding (#205).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossySaveChoice {
+    SaveAsUtf8,
+    SaveLossy,
+    Cancel,
+}
+
+/// Resolved bytes and target encoding after confirming a lossy-encoding save (#205).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LossySavePlan {
+    pub bytes: Vec<u8>,
+    pub encoding: Encoding,
+    pub upgraded_to_utf8: bool,
+}
+
+/// Formats the warning message shown before a lossy ANSI save would replace Unicode characters with `?`.
+pub fn format_lossy_save_warning(encoding: Encoding, lossy_count: usize) -> String {
+    let noun = if lossy_count == 1 {
+        "Unicode character"
+    } else {
+        "Unicode characters"
+    };
+    format!(
+        "{lossy_count} {noun} cannot be saved in {} and would be replaced with '?'.\n\nSave as UTF-8 instead?",
+        encoding.display_name()
+    )
+}
+
+/// Resolves the bytes and target encoding for a lossy-encoding save based on the user's explicit choice (#205).
+pub fn resolve_lossy_save(
+    text: &str,
+    encoding: Encoding,
+    line_ending: LineEnding,
+    choice: LossySaveChoice,
+    already_encoded: Option<Vec<u8>>,
+) -> Option<LossySavePlan> {
+    match choice {
+        LossySaveChoice::Cancel => None,
+        LossySaveChoice::SaveAsUtf8 => Some(LossySavePlan {
+            bytes: encode_bytes(text, Encoding::Utf8, line_ending).0,
+            encoding: Encoding::Utf8,
+            upgraded_to_utf8: true,
+        }),
+        LossySaveChoice::SaveLossy => Some(LossySavePlan {
+            bytes: already_encoded.unwrap_or_else(|| encode_bytes(text, encoding, line_ending).0),
+            encoding,
+            upgraded_to_utf8: false,
+        }),
+    }
 }
 
 fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
@@ -497,3 +563,7 @@ pub fn cursor_line_col(text: &str, byte_offset: usize) -> (usize, usize) {
     }
     (line, col)
 }
+
+#[cfg(test)]
+#[path = "encoding_tests.rs"]
+mod tests;

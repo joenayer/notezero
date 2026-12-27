@@ -4,9 +4,14 @@
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use notezero::core::encoding::{Encoding, LineEnding};
+use notezero::core::encoding::{
+    count_lossy_ansi_chars, format_lossy_save_warning, resolve_lossy_save, Encoding, LineEnding,
+    LossySaveChoice, LossySavePlan,
+};
 
-use crate::linux::gtk_ffi::{cstr, GPointer, GtkLib};
+use crate::linux::gtk_ffi::{
+    cstr, GPointer, GtkLib, GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES,
+};
 use crate::linux::reader_interactive::{self, set_status_notice};
 use crate::linux::{session_io, tab_ops_gtk, LinuxApp};
 
@@ -173,9 +178,77 @@ pub(crate) unsafe fn show_about_dialog(app: &mut LinuxApp) {
     set_status_notice(app, &format!("NoteZero {version}"));
 }
 
+/// Allow-lists `GTK_RESPONSE_YES` (Save as UTF-8) and `GTK_RESPONSE_NO` (Save Lossy);
+/// Cancel, Escape, and window-close (`-4`) always map to `LossySaveChoice::Cancel` (#205).
+pub(crate) fn decide_lossy_save_response(resp: c_int) -> LossySaveChoice {
+    match resp {
+        GTK_RESPONSE_YES => LossySaveChoice::SaveAsUtf8,
+        GTK_RESPONSE_NO => LossySaveChoice::SaveLossy,
+        _ => LossySaveChoice::Cancel,
+    }
+}
+
+/// Shows a confirmation dialog before overwriting a file with `?` replacement bytes under ANSI (#205).
+pub(crate) unsafe fn prompt_lossy_ansi_save(
+    app: &LinuxApp,
+    encoding: Encoding,
+    lossy_count: usize,
+) -> LossySaveChoice {
+    let dlg = (app.gtk.gtk_dialog_new)();
+    if dlg.is_null() {
+        return LossySaveChoice::Cancel;
+    }
+    (app.gtk.gtk_window_set_title)(dlg, cstr("Lossy Encoding Warning — NoteZero").as_ptr());
+    if !app.window.is_null() {
+        (app.gtk.gtk_window_set_transient_for)(dlg, app.window);
+    }
+    let area = (app.gtk.gtk_dialog_get_content_area)(dlg);
+    let msg = format_lossy_save_warning(encoding, lossy_count);
+    let lbl = (app.gtk.gtk_label_new)(cstr(&msg).as_ptr());
+    if !area.is_null() && !lbl.is_null() {
+        (app.gtk.gtk_box_pack_start)(area, lbl, 1, 1, 14);
+    }
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Cancel").as_ptr(), GTK_RESPONSE_CANCEL);
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Save Lossy (?)").as_ptr(), GTK_RESPONSE_NO);
+    (app.gtk.gtk_dialog_add_button)(dlg, cstr("Save as UTF-8").as_ptr(), GTK_RESPONSE_YES);
+    (app.gtk.gtk_widget_show_all)(dlg);
+    let resp = (app.gtk.gtk_dialog_run)(dlg);
+    if resp != RESP_NONE {
+        (app.gtk.gtk_widget_destroy)(dlg);
+    }
+    decide_lossy_save_response(resp)
+}
+
+/// Prompts and resolves a lossy ANSI save for the active Linux tab, returning `None` on cancel (#205).
+pub(crate) unsafe fn resolve_linux_lossy_save(
+    app: &mut LinuxApp,
+    text: &str,
+    orig_encoding: Encoding,
+    line_ending: LineEnding,
+    initial_bytes: Vec<u8>,
+) -> Option<LossySavePlan> {
+    let count = count_lossy_ansi_chars(text);
+    let choice = prompt_lossy_ansi_save(app, orig_encoding, count);
+    let plan = resolve_lossy_save(
+        text,
+        orig_encoding,
+        line_ending,
+        choice,
+        Some(initial_bytes),
+    );
+    if plan.is_none() {
+        set_status_notice(
+            app,
+            "Save canceled — switch encoding to UTF-8 to keep Unicode characters.",
+        );
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linux::gtk_ffi::GTK_RESPONSE_DELETE_EVENT;
 
     #[test]
     fn linux_encoding_eol_about_parity() {
@@ -229,5 +302,85 @@ mod tests {
 
         let port_about = format_about_body("0.8.4", true);
         assert!(port_about.contains("Mode: Portable (--portable)"));
+    }
+
+    #[test]
+    fn issue_205_lossy_ansi_save_guard_prevents_silent_data_loss() {
+        use notezero::core::encoding::{
+            count_lossy_ansi_chars, format_lossy_save_warning, resolve_lossy_save, LossySaveChoice,
+        };
+        let text = "café €100\n日本語 🚀\nend";
+        // '日', '本', '語', '🚀' = 4 non-Windows-1252 chars ('é' and '€' ARE valid CP1252)
+        assert_eq!(count_lossy_ansi_chars(text), 4);
+        assert_eq!(count_lossy_ansi_chars("café €100\r\nend"), 0);
+        let warn = format_lossy_save_warning(Encoding::Ansi, 4);
+        assert!(warn.contains("4 Unicode characters"));
+        assert!(warn.contains(Encoding::Ansi.display_name()));
+        let singular = format_lossy_save_warning(Encoding::Ansi, 1);
+        assert!(singular.contains("1 Unicode character "));
+
+        // Cancel preserves original file untouched (returns None)
+        assert!(resolve_lossy_save(
+            text,
+            Encoding::Ansi,
+            LineEnding::Crlf,
+            LossySaveChoice::Cancel,
+            None,
+        )
+        .is_none());
+
+        // SaveAsUtf8 upgrades encoding and preserves all Unicode characters losslessly
+        let Some(utf8_plan) = resolve_lossy_save(
+            text,
+            Encoding::Ansi,
+            LineEnding::Crlf,
+            LossySaveChoice::SaveAsUtf8,
+            None,
+        ) else {
+            panic!("SaveAsUtf8 must return a plan");
+        };
+        assert_eq!(utf8_plan.encoding, Encoding::Utf8);
+        assert!(utf8_plan.upgraded_to_utf8);
+        assert_eq!(
+            String::from_utf8(utf8_plan.bytes).ok().as_deref(),
+            Some("café €100\r\n日本語 🚀\r\nend")
+        );
+
+        // SaveLossy writes CP1252 explicitly only when user confirms
+        let Some(lossy_plan) = resolve_lossy_save(
+            text,
+            Encoding::Ansi,
+            LineEnding::Crlf,
+            LossySaveChoice::SaveLossy,
+            None,
+        ) else {
+            panic!("SaveLossy must return a plan");
+        };
+        assert_eq!(lossy_plan.encoding, Encoding::Ansi);
+        assert!(!lossy_plan.upgraded_to_utf8);
+        assert_eq!(lossy_plan.bytes, b"caf\xe9 \x80100\r\n??? ?\r\nend");
+
+        // GTK response allow-list: only YES/NO proceed; Cancel/Escape/delete-event/NONE cancel
+        assert_eq!(
+            decide_lossy_save_response(GTK_RESPONSE_YES),
+            LossySaveChoice::SaveAsUtf8
+        );
+        assert_eq!(
+            decide_lossy_save_response(GTK_RESPONSE_NO),
+            LossySaveChoice::SaveLossy
+        );
+        assert_eq!(
+            decide_lossy_save_response(GTK_RESPONSE_CANCEL),
+            LossySaveChoice::Cancel
+        );
+        assert_eq!(
+            decide_lossy_save_response(GTK_RESPONSE_DELETE_EVENT),
+            LossySaveChoice::Cancel
+        );
+        assert_eq!(
+            decide_lossy_save_response(RESP_NONE),
+            LossySaveChoice::Cancel
+        );
+        assert_eq!(decide_lossy_save_response(0), LossySaveChoice::Cancel);
     }
 }
