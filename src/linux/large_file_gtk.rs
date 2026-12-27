@@ -1,19 +1,22 @@
 //! Linux GTK 3 large-file fast path (#150) and tab-close memory release (#151).
 
-use std::ffi::{c_int, CStr};
+use std::ffi::c_int;
 
-use notezero::core::encoding::{
-    compute_stats, decode_bytes, decode_bytes_with, Encoding, LineEnding, TextStats,
-};
+use notezero::core::encoding::{compute_stats, Encoding, LineEnding, TextStats};
 use notezero::core::reader::{DocBlock, Document};
 use notezero::core::reader_cache::IncrementalReaderCache;
 use notezero::core::settings::ReaderMode;
 use notezero::core::undo::{UndoStack, MAX_SINGLE_UNDO_BYTES};
 
 use crate::linux::gtk_ffi::{
-    GtkLib, GtkTextBuffer, GtkTextIter, SuppressChangeGuard, GTK_WRAP_NONE, GTK_WRAP_WORD,
+    GtkLib, GtkTextBuffer, SuppressChangeGuard, GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::LinuxApp;
+
+#[path = "large_file_decode_gtk.rs"]
+mod decode_bridge;
+use decode_bridge::{fast_decode_owned_impl, format_file_size};
+pub(crate) use decode_bridge::{read_buffer_prefix, slice_reader_prefix};
 
 #[path = "large_file_undo_gtk.rs"]
 mod undo_bridge;
@@ -92,145 +95,10 @@ pub(crate) fn record_tab_undo_transition(undo: &mut UndoStack, before: &str, aft
 /// Decodes raw file bytes into LF-normalized text, `Encoding`, `LineEnding`, and `TextStats`.
 /// Uses an in-place single-pass fast path for ASCII UTF-8/UTF-8-BOM files (zero redundant copy).
 pub(crate) fn fast_decode_owned(
-    mut bytes: Vec<u8>,
+    bytes: Vec<u8>,
     force_enc: Option<Encoding>,
 ) -> (String, Encoding, LineEnding, TextStats) {
-    let can_ascii_fast = match force_enc {
-        None => !bytes.starts_with(&[0xFF, 0xFE]) && !bytes.starts_with(&[0xFE, 0xFF]),
-        Some(Encoding::Utf8 | Encoding::Utf8Bom) => true,
-        Some(_) => false,
-    };
-
-    if can_ascii_fast {
-        let (has_bom, start) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            (true, 3usize)
-        } else {
-            (false, 0usize)
-        };
-        if bytes[start..].is_ascii() {
-            let encoding = match force_enc {
-                Some(enc) => enc,
-                None if has_bom => Encoding::Utf8Bom,
-                None => Encoding::Utf8,
-            };
-            let (line_ending, stats) = compact_ascii_to_lf_and_stats(&mut bytes, start);
-            let text = String::from_utf8(bytes)
-                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-            return (text, encoding, line_ending, stats);
-        }
-    }
-
-    let decoded = match force_enc {
-        Some(enc) => decode_bytes_with(&bytes, enc),
-        None => decode_bytes(&bytes),
-    };
-    drop(bytes);
-    let stats = compute_stats(&decoded.text);
-    (decoded.text, decoded.encoding, decoded.line_ending, stats)
-}
-
-fn compact_ascii_to_lf_and_stats(bytes: &mut Vec<u8>, start: usize) -> (LineEnding, TextStats) {
-    let len = bytes.len();
-    if start >= len {
-        bytes.clear();
-        let stats = TextStats {
-            chars: 0,
-            words: 0,
-            lines: 1,
-            bytes: 0,
-            reading_minutes: 0,
-        };
-        return (LineEnding::Crlf, stats);
-    }
-
-    let mut read = start;
-    let mut write = 0usize;
-    let mut crlf = 0usize;
-    let mut lf = 0usize;
-    let mut cr = 0usize;
-    let mut words = 0usize;
-    let mut newlines = 0usize;
-    let mut in_word = false;
-
-    while read < len {
-        let b = bytes[read];
-        let out_b = if b == b'\r' {
-            if read + 1 < len && bytes[read + 1] == b'\n' {
-                crlf += 1;
-                read += 2;
-            } else {
-                cr += 1;
-                read += 1;
-            }
-            newlines += 1;
-            in_word = false;
-            b'\n'
-        } else if b == b'\n' {
-            lf += 1;
-            read += 1;
-            newlines += 1;
-            in_word = false;
-            b'\n'
-        } else {
-            read += 1;
-            if b.is_ascii_whitespace() {
-                in_word = false;
-            } else if !in_word {
-                in_word = true;
-                words += 1;
-            }
-            b
-        };
-        bytes[write] = out_b;
-        write += 1;
-    }
-    bytes.truncate(write);
-
-    let line_ending = if crlf >= lf && crlf >= cr {
-        LineEnding::Crlf
-    } else if lf >= cr {
-        LineEnding::Lf
-    } else {
-        LineEnding::Cr
-    };
-    let reading_minutes = if words == 0 { 0 } else { words.div_ceil(200) };
-    let stats = TextStats {
-        chars: write,
-        words,
-        lines: newlines + 1,
-        bytes: write,
-        reading_minutes,
-    };
-    (line_ending, stats)
-}
-
-/// Slices a UTF-8 char-boundary-safe prefix up to `max_bytes`, preferring a newline boundary.
-pub(crate) fn slice_reader_prefix(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let slice = &text[..end];
-    if let Some(nl) = slice.rfind('\n') {
-        if nl >= max_bytes / 2 {
-            return &slice[..=nl];
-        }
-    }
-    slice
-}
-
-/// Formats a byte count cleanly for the large-file Reader preview banner (e.g., `"20.0 MB"`).
-pub(crate) fn format_file_size(bytes: usize) -> String {
-    if bytes >= 1024 * 1024 {
-        let mib = 1024u64 * 1024u64;
-        let tenths = (bytes as u64).saturating_mul(10).saturating_add(mib / 2) / mib;
-        format!("{}.{} MB", tenths / 10, tenths % 10)
-    } else {
-        format!("{} KB", bytes.div_ceil(1024))
-    }
+    fast_decode_owned_impl(bytes, force_enc)
 }
 
 /// Parses a `Document` for Reader/Outline, capping multi-MB files to `READER_PREVIEW_MAX_BYTES`
@@ -259,29 +127,6 @@ pub(crate) fn parse_reader_document_capped(
         },
     );
     doc
-}
-
-/// Reads at most `max_chars` characters from a `GtkTextBuffer` in O(prefix) time.
-pub(crate) unsafe fn read_buffer_prefix(
-    gtk: &GtkLib,
-    buf: GtkTextBuffer,
-    max_chars: c_int,
-) -> String {
-    let total = (gtk.gtk_text_buffer_get_char_count)(buf);
-    if total <= max_chars {
-        return gtk.read_buffer(buf);
-    }
-    let mut start = GtkTextIter::zeroed();
-    let mut end = GtkTextIter::zeroed();
-    (gtk.gtk_text_buffer_get_start_iter)(buf, &mut start);
-    (gtk.gtk_text_buffer_get_iter_at_offset)(buf, &mut end, max_chars);
-    let raw = (gtk.gtk_text_buffer_get_text)(buf, &start, &end, 1);
-    if raw.is_null() {
-        return String::new();
-    }
-    let s = CStr::from_ptr(raw).to_string_lossy().into_owned();
-    (gtk.g_free)(raw.cast());
-    s
 }
 
 /// Advises glibc `ptmalloc2` to release freed heap arenas back to the Linux kernel immediately.
@@ -527,18 +372,6 @@ mod tests {
         let large_undo = new_tab_undo_stack(&big);
         assert!(large_undo.is_empty() && large_undo.total_bytes() == 0);
         assert!(tab_cached_text(&big).is_empty() && tab_cached_text("ok") == "ok");
-    }
-
-    #[test]
-    fn issue_150_fast_decode_owned_compacts_ascii_in_place_and_computes_stats() {
-        let raw = b"\xEF\xBB\xBF{\"a\":1}\r\n{\"b\":2}\r{\"c\":3}".to_vec();
-        let (text, enc, eol, stats) = fast_decode_owned(raw, None);
-        assert_eq!(text, "{\"a\":1}\n{\"b\":2}\n{\"c\":3}");
-        assert_eq!(enc, Encoding::Utf8Bom);
-        assert_eq!(eol, LineEnding::Crlf);
-        assert_eq!(stats.lines, 3);
-        assert_eq!(stats.words, 3);
-        assert_eq!(stats.bytes, text.len());
     }
 
     #[test]

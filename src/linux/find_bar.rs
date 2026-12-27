@@ -8,9 +8,9 @@ use notezero::core::search::{find_all_mode, MatchSpan, SearchMode, SearchOptions
 use notezero::core::settings::ReaderMode;
 
 use crate::linux::actions::{byte_to_char, char_to_byte};
+use crate::linux::find_bar_helpers_gtk::{advance_after_replace, resolve_search_mode};
 pub(crate) use crate::linux::find_bar_helpers_gtk::{
-    advance_after_replace, connect_signals, read_entry_text, resolve_search_mode,
-    select_match_index,
+    connect_signals, read_entry_text, select_match_index,
 };
 use crate::linux::gtk_ffi::{
     cstr, GPointer, GtkLib, GtkTextIter, GtkWidget, GTK_ORIENTATION_HORIZONTAL,
