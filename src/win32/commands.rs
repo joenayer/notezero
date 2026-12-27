@@ -7,6 +7,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::encoding::{convert_line_ending, Encoding, LineEnding};
+use notezero::core::mcp_jail::atomic_write_export_file;
 use notezero::core::reader::{
     clean_llm_paste, export_html_with_palette, export_pdf_with_base, Document,
 };
@@ -50,7 +51,6 @@ use crate::win32::text_actions::{
     toggle_read_only, TextAction,
 };
 use crate::win32::*;
-use notezero::core::mcp_jail::atomic_write_export_file;
 
 impl TabState {
     pub(crate) fn parse_doc(&mut self) -> Document {
