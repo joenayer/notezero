@@ -199,6 +199,20 @@ pub(crate) fn apply_bookmark_bulk_op(
     }
 }
 
+/// Maps recordable Linux bookmark bulk operations to their Win32-parity `MacroStep` (#210).
+pub(crate) fn macro_step_for_bookmark_op(
+    op: BookmarkBulkOp,
+) -> Option<notezero::core::macros::MacroStep> {
+    use notezero::core::macros::MacroStep;
+    match op {
+        BookmarkBulkOp::DeleteBookmarked => Some(MacroStep::DeleteBookmarkedLines),
+        BookmarkBulkOp::DeleteUnbookmarked => Some(MacroStep::DeleteUnbookmarkedLines),
+        BookmarkBulkOp::Invert | BookmarkBulkOp::CopyBookmarked | BookmarkBulkOp::CutBookmarked => {
+            None
+        }
+    }
+}
+
 /// Runs a Notepad++ bookmark bulk operation on the active Linux GTK 3 tab.
 ///
 /// Note on undo semantics: `core::undo::UndoStack` snapshots document text only (matching
@@ -233,6 +247,9 @@ pub(crate) unsafe fn run_bookmark_op_active(app: &mut LinuxApp, op: BookmarkBulk
         fold_gutter_gtk::reload_projected_buffer(app, idx);
         source_highlight::refresh_tab_syntax(app, idx);
         record_undo_transition(&mut app.tabs[idx], &old_text, &new_text);
+        if let Some(step) = macro_step_for_bookmark_op(op) {
+            crate::linux::macros_gtk::record_macro_step(app, step);
+        }
         app.last_find_char_offset = None;
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
         app.refresh_reader_and_status(idx);

@@ -473,4 +473,107 @@ mod tests {
         // 1st Ctrl+Y must restore `sorted` directly, never phantom "".
         assert_eq!(undo.redo(), Some(sorted));
     }
+
+    #[test]
+    fn issue_210_linux_macro_recorder_captures_case_and_bookmark_delete_steps() {
+        use crate::linux::bookmark_ops_gtk::{macro_step_for_bookmark_op, BookmarkBulkOp};
+        use crate::linux::text_ops_gtk::{macro_step_for_text_op, LinuxTextOp};
+        use notezero::core::text_ops::TextCase;
+
+        assert_eq!(
+            macro_step_for_text_op(LinuxTextOp::ConvertUppercase),
+            Some(MacroStep::CaseConvert(TextCase::Upper))
+        );
+        assert_eq!(
+            macro_step_for_text_op(LinuxTextOp::ConvertLowercase),
+            Some(MacroStep::CaseConvert(TextCase::Lower))
+        );
+        assert_eq!(
+            macro_step_for_text_op(LinuxTextOp::ConvertTitleCase),
+            Some(MacroStep::CaseConvert(TextCase::Title))
+        );
+        assert_eq!(macro_step_for_text_op(LinuxTextOp::MoveLinesUp), None);
+        assert_eq!(macro_step_for_text_op(LinuxTextOp::MoveLinesDown), None);
+
+        assert_eq!(
+            macro_step_for_bookmark_op(BookmarkBulkOp::DeleteBookmarked),
+            Some(MacroStep::DeleteBookmarkedLines)
+        );
+        assert_eq!(
+            macro_step_for_bookmark_op(BookmarkBulkOp::DeleteUnbookmarked),
+            Some(MacroStep::DeleteUnbookmarkedLines)
+        );
+        assert_eq!(macro_step_for_bookmark_op(BookmarkBulkOp::Invert), None);
+        assert_eq!(
+            macro_step_for_bookmark_op(BookmarkBulkOp::CopyBookmarked),
+            None
+        );
+        assert_eq!(
+            macro_step_for_bookmark_op(BookmarkBulkOp::CutBookmarked),
+            None
+        );
+
+        // Issue #210 exact repro: record UPPERCASE + SortAsc, replay on "delta\nalpha" -> "ALPHA\nDELTA"
+        let mut rec = MacroRecorder::default();
+        assert_eq!(
+            toggle_macro_recording(&mut rec),
+            MacroToggleOutcome::Started
+        );
+        if let Some(step) = macro_step_for_text_op(LinuxTextOp::ConvertUppercase) {
+            rec.record(step);
+        }
+        rec.record(MacroStep::LineOp(MacroLineOp::SortAsc));
+        assert_eq!(
+            toggle_macro_recording(&mut rec),
+            MacroToggleOutcome::StoppedWithSteps(2)
+        );
+        let mut bm = BookmarkSet::default();
+        let (replayed, steps) = match apply_macro_replay("delta\nalpha", &rec, 1, &mut bm) {
+            Ok(v) => v,
+            Err(e) => panic!("replay failed: {e}"),
+        };
+        assert_eq!(steps, 2);
+        assert_eq!(replayed, "ALPHA\nDELTA");
+
+        // Bookmark delete steps replay faithfully via MacroRecorder
+        let mut bm_rec = MacroRecorder::default();
+        assert_eq!(
+            toggle_macro_recording(&mut bm_rec),
+            MacroToggleOutcome::Started
+        );
+        if let Some(step) = macro_step_for_bookmark_op(BookmarkBulkOp::DeleteBookmarked) {
+            bm_rec.record(step);
+        }
+        assert_eq!(
+            toggle_macro_recording(&mut bm_rec),
+            MacroToggleOutcome::StoppedWithSteps(1)
+        );
+        bm.toggle(1);
+        let (after_del, _) = match apply_macro_replay("keep0\ndrop1\nkeep2", &bm_rec, 1, &mut bm) {
+            Ok(v) => v,
+            Err(e) => panic!("bookmark delete replay failed: {e}"),
+        };
+        assert_eq!(after_del, "keep0\nkeep2");
+
+        let mut unm_rec = MacroRecorder::default();
+        assert_eq!(
+            toggle_macro_recording(&mut unm_rec),
+            MacroToggleOutcome::Started
+        );
+        if let Some(step) = macro_step_for_bookmark_op(BookmarkBulkOp::DeleteUnbookmarked) {
+            unm_rec.record(step);
+        }
+        assert_eq!(
+            toggle_macro_recording(&mut unm_rec),
+            MacroToggleOutcome::StoppedWithSteps(1)
+        );
+        let mut bm2 = BookmarkSet::default();
+        bm2.toggle(1);
+        let (after_unm, _) = match apply_macro_replay("drop0\nkeep1\ndrop2", &unm_rec, 1, &mut bm2)
+        {
+            Ok(v) => v,
+            Err(e) => panic!("unbookmarked delete replay failed: {e}"),
+        };
+        assert_eq!(after_unm, "keep1");
+    }
 }
