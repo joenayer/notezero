@@ -247,6 +247,18 @@ pub fn validate_search_root(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates that `opts.query` compiles when `opts.mode == SearchMode::Regex`.
+/// Fails loudly instead of silently reporting 0 matches on malformed patterns.
+pub fn validate_search_query(opts: &FindInFilesOptions) -> Result<(), &'static str> {
+    if opts.mode == SearchMode::Regex
+        && crate::core::regex::CompiledRegex::compile(&opts.query, opts.search_opts.case_sensitive)
+            .is_none()
+    {
+        return Err("Invalid regular expression");
+    }
+    Ok(())
+}
+
 /// Recursively searches `opts.root` for `opts.query`, preferring `open_buffers` for any
 /// file currently open in memory.
 pub fn search_directory(

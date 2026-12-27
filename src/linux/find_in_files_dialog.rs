@@ -9,7 +9,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use notezero::core::find_in_files::{
-    search_directory_cancellable, FileMatch, FindInFilesOptions, FindInFilesSummary,
+    search_directory_cancellable, validate_search_query, FileMatch, FindInFilesOptions,
+    FindInFilesSummary,
 };
 use notezero::core::search::{SearchMode, SearchOptions};
 
@@ -300,6 +301,10 @@ unsafe fn start_search(state: &mut FindFilesState, state_ptr: GPointer) {
     } else {
         SearchMode::Normal
     };
+    if let Err(err) = validate_search_query(&opts) {
+        (app.gtk.gtk_label_set_text)(state.status_lbl, cstr(err).as_ptr());
+        return;
+    }
 
     let open_buffers: Vec<(PathBuf, String)> = app
         .tabs

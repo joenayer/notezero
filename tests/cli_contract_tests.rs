@@ -304,3 +304,73 @@ fn issue_80_cli_find_in_files_and_sibling_path_flags_fail_loudly_on_invalid_root
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn issue_199_cli_and_mcp_find_in_files_reject_invalid_regex() {
+    use std::process::Command;
+    let bin = env!("CARGO_BIN_EXE_notezero");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "notezero_issue_199_regex_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("sample.txt"), "hello [unclosed world\n").unwrap();
+
+    // 1. CLI --find-in-files with --regex and an invalid regex must exit non-zero and report error.
+    let out = Command::new(bin)
+        .args([
+            "--find-in-files",
+            base.to_str().unwrap(),
+            "[unclosed",
+            "--regex",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit for invalid regex, stdout={}, stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Invalid regular expression"),
+        "expected 'Invalid regular expression' on stderr, got: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("0 matches"),
+        "must not report '0 matches' for invalid regex, got: {stderr:?}"
+    );
+
+    // 2. CLI --find-in-files without --regex treats '[unclosed' literally and succeeds.
+    let literal = Command::new(bin)
+        .args(["--find-in-files", base.to_str().unwrap(), "[unclosed"])
+        .output()
+        .unwrap();
+    assert!(
+        literal.status.success(),
+        "literal search must exit 0, stderr: {}",
+        String::from_utf8_lossy(&literal.stderr)
+    );
+    assert!(String::from_utf8_lossy(&literal.stdout).contains("sample.txt:1:7:"));
+
+    // 3. MCP tool notezero_search_files with regex=true and invalid pattern must return isError.
+    let jail = notezero::core::mcp_jail::McpPathJail::unrestricted();
+    let req = format!(
+        r#"{{"jsonrpc":"2.0","id":199,"method":"tools/call","params":{{"name":"notezero_search_files","arguments":{{"root":"{}","query":"[unclosed","regex":true}}}}}}"#,
+        base.to_string_lossy().replace('\\', "\\\\")
+    );
+    let resp = notezero::core::mcp_server::handle_jsonrpc_line_with_jail(&req, &jail).unwrap();
+    assert!(
+        resp.contains("\"isError\":true") && resp.contains("Invalid regular expression"),
+        "expected MCP isError with 'Invalid regular expression', got: {resp}"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
