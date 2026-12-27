@@ -3,28 +3,26 @@
 use windows_sys::Win32::UI::Controls::{EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SendMessageW, SetTimer, EN_CHANGE, EN_VSCROLL, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT,
+    SendMessageW, WM_CLEAR, WM_CLOSE, WM_COPY, WM_CUT,
 };
 
 use notezero::core::encoding::{convert_line_ending, Encoding, LineEnding};
 use notezero::core::reader::{
     clean_llm_paste, export_html_with_palette, export_pdf_with_base, Document,
 };
-use notezero::core::search::{find_next_mode, find_prev_mode};
 use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::win32::agent_ui::{
-    clean_active_tab_ai_output, pretty_print_active_json, reopen_closed_tab,
-    scroll_reader_to_find_match, toggle_follow_tail,
+    clean_active_tab_ai_output, pretty_print_active_json, reopen_closed_tab, toggle_follow_tail,
 };
-use crate::win32::app::{AppState, TabState, LARGE_FILE_THRESHOLD, TIMER_LARGE_EDIT_SYNC};
-use crate::win32::app_events::{ensure_editor_hydrated, ensure_editor_hydrated_to};
+use crate::win32::app::{AppState, TabState, LARGE_FILE_THRESHOLD};
+use crate::win32::app_events::ensure_editor_hydrated;
 use crate::win32::bookmarks_ui::{
     clear_bookmarks, copy_bookmarks, cut_bookmarks, delete_bookmarks, invert_bookmarks,
     jump_bookmark, toggle_bookmark_current_line,
 };
+pub(crate) use crate::win32::commands_file::read_edit_text_lf;
 use crate::win32::commands_file::{copy_text_to_clipboard, read_text_from_clipboard};
-pub(crate) use crate::win32::commands_file::{read_edit_text_lf, utf8_lf_to_utf16_crlf};
 use crate::win32::compare_ui::{
     exit_compare_or_clone, jump_diff_hunk, start_clone_other_view, start_compare_tabs,
 };
@@ -32,20 +30,17 @@ use crate::win32::dialogs::{
     choose_font_dialog, format_local_timestamp, open_file_dialog, save_file_dialog, show_info,
 };
 use crate::win32::find_in_files_dialog::show_find_in_files_dialog;
-use crate::win32::focus_ui::{
-    center_editor_typewriter, toggle_focus_mode, toggle_typewriter_mode, update_focus_overlays,
-};
+use crate::win32::focus_ui::{toggle_focus_mode, toggle_typewriter_mode};
 use crate::win32::goto_dialog::show_goto_line_dialog;
-use crate::win32::large_file::{is_large_file, parse_reader_document_cached_opts};
+use crate::win32::large_file::parse_reader_document_cached_opts;
 use crate::win32::macro_ui::{
     load_macro_dialog, playback_macro, record_macro_step, save_macro_dialog, toggle_macro_recording,
 };
-use crate::win32::modal_util::{editor_replace_sel_utf8, editor_set_sel_scroll};
+use crate::win32::modal_util::editor_replace_sel_utf8;
 use crate::win32::multicursor_ui::handle_multicursor_cmd;
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
-    compare_active_tab_with_disk, mark_content_edited, sync_editor_to_reader, toggle_auto_save,
-    toggle_sync_scroll,
+    compare_active_tab_with_disk, toggle_auto_save, toggle_sync_scroll,
 };
 use crate::win32::print_win32::print_active_tab;
 use crate::win32::settings_dialog::show_settings_dialog;
@@ -70,62 +65,6 @@ impl TabState {
 }
 
 impl AppState {
-    #[inline(never)]
-    pub(crate) fn set_editor_selection(&mut self, start_lf: usize, end_lf: usize) {
-        ensure_editor_hydrated_to(self, end_lf);
-        let text = &self.tab().text;
-        let (s, e) = if self.is_richedit {
-            (
-                notezero::core::code_assist::utf8_lf_to_utf16_single_nl(text, start_lf),
-                notezero::core::code_assist::utf8_lf_to_utf16_single_nl(text, end_lf),
-            )
-        } else {
-            (
-                utf8_lf_to_utf16_crlf(text, start_lf),
-                utf8_lf_to_utf16_crlf(text, end_lf),
-            )
-        };
-        editor_set_sel_scroll(self.editor, s, e as isize);
-    }
-
-    pub(crate) fn run_find(&mut self, forward: bool) {
-        self.sync_from_editor();
-        let query = self.find_bar.query();
-        let opts = self.find_bar.options();
-        let mode = self.find_bar.mode();
-        if query.is_empty() {
-            self.find_bar.set_match_badge(0, 0, false, false);
-            self.invalidate();
-            return;
-        }
-        if self.settings.reader_mode == ReaderMode::Reader {
-            if let Some((cur, total)) =
-                scroll_reader_to_find_match(self, &query, opts.case_sensitive, forward)
-            {
-                self.find_bar.set_match_badge(cur, total, false, true);
-                self.invalidate();
-                return;
-            }
-        }
-        let text = self.tab().text.clone();
-        let from = if forward {
-            (self.tab().cursor_byte + 1).min(text.len())
-        } else {
-            self.tab().cursor_byte
-        };
-        let hit = if forward {
-            find_next_mode(&text, &query, from, opts, mode)
-        } else {
-            find_prev_mode(&text, &query, from, opts, mode)
-        };
-        if let Some(m) = hit {
-            self.tab_mut().cursor_byte = m.start;
-            self.set_editor_selection(m.start, m.end);
-        }
-        crate::win32::find_bar::refresh_badge(self);
-        self.invalidate();
-    }
-
     pub(crate) fn run_replace_next(&mut self) {
         run_replace_next_guarded(self);
     }
@@ -135,57 +74,7 @@ impl AppState {
     }
 
     pub(crate) fn handle_command(&mut self, cmd_id: usize, notify: u16) {
-        if cmd_id == IDC_EDITOR && notify == EN_VSCROLL as u16 {
-            sync_editor_to_reader(self);
-            update_focus_overlays(self);
-            if self.settings.show_line_numbers || !self.tab().bookmarks.is_empty() {
-                self.invalidate();
-            }
-            return;
-        }
-        if cmd_id == IDC_EDITOR && notify == EN_CHANGE as u16 && !self.suppress_change {
-            if is_large_file(self.tab().text.len())
-                && self.settings.reader_mode == ReaderMode::Source
-            {
-                let modified = unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
-                        self.editor,
-                        windows_sys::Win32::UI::Controls::EM_GETMODIFY,
-                        0,
-                        0,
-                    )
-                } != 0;
-                if !modified {
-                    return;
-                }
-                let became_dirty = !self.tab().dirty;
-                {
-                    let tab = self.tab_mut();
-                    tab.dirty = true;
-                    tab.editor_dirty = true;
-                }
-                mark_content_edited(self);
-                unsafe {
-                    SetTimer(self.hwnd, TIMER_LARGE_EDIT_SYNC, 400, None);
-                }
-                if became_dirty {
-                    self.update_window_title();
-                    self.invalidate();
-                }
-                return;
-            }
-            self.sync_from_editor();
-            crate::win32::source_highlight::apply_win32_live_syntax(self);
-            center_editor_typewriter(self);
-            update_focus_overlays(self);
-            crate::win32::find_bar::refresh_badge(self);
-            self.update_window_title();
-            self.invalidate();
-            return;
-        }
-        if cmd_id == IDC_FIND_INPUT && notify == EN_CHANGE as u16 {
-            crate::win32::find_bar::refresh_badge(self);
-            self.invalidate();
+        if self.handle_editor_notification(cmd_id, notify) {
             return;
         }
 

@@ -501,3 +501,34 @@ impl Default for TypeScale {
         Self::canonical()
     }
 }
+
+/// Returns the muted foreground CSS hex token used to dim inactive paragraphs in Focus Mode.
+pub const fn focus_dim_hex(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Dark => "#5c6370",
+        ThemeMode::Light | ThemeMode::System => "#9aa0a6",
+        ThemeMode::Paper => "#a39b8b",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_149_focus_dim_hex_tokens() {
+        let dark = focus_dim_hex(ThemeMode::Dark);
+        let light = focus_dim_hex(ThemeMode::Light);
+        let system = focus_dim_hex(ThemeMode::System);
+        let paper = focus_dim_hex(ThemeMode::Paper);
+        assert_eq!(light, system);
+        assert_ne!(dark, light);
+        assert_ne!(light, paper);
+        assert_ne!(dark, paper);
+        for hex in [dark, light, paper] {
+            assert_eq!(hex.len(), 7);
+            assert!(hex.starts_with('#'));
+            assert!(hex[1..].bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+    }
+}
