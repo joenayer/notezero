@@ -533,9 +533,7 @@ impl AppState {
     }
 
     fn mark_tab_meta_dirty(&mut self) {
-        let tab = self.tab_mut();
-        tab.meta_dirty = true;
-        tab.dirty = true;
+        self.tab_mut().mark_meta_dirty();
         self.refresh_menus();
         self.update_window_title();
         self.invalidate();
@@ -556,6 +554,13 @@ impl crate::win32::app::TabState {
         self.dirty = false;
         self.meta_dirty = false;
         self.editor_dirty = false;
+    }
+
+    /// Marks the tab dirty due to an Encoding/EOL metadata change (`meta_dirty = true`, `dirty = true`),
+    /// mirroring Linux `LinuxTab::mark_meta_dirty()` (Rule 143 4x2 lifecycle symmetry).
+    pub(crate) fn mark_meta_dirty(&mut self) {
+        self.meta_dirty = true;
+        self.dirty = true;
     }
 }
 
