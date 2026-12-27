@@ -517,7 +517,7 @@ impl AppState {
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = self.tab_mut();
         tab.text = text;
-        tab.dirty = tab.undo.is_dirty_with_meta(tab.meta_dirty);
+        tab.sync_dirty();
         tab.reparse(parse_now);
         crate::win32::multicursor_ui::clear_multicursor_silent(self);
         crate::win32::fold_ui::reconcile_active_tab_folds(self);
@@ -539,6 +539,23 @@ impl AppState {
         self.refresh_menus();
         self.update_window_title();
         self.invalidate();
+    }
+}
+
+impl crate::win32::app::TabState {
+    /// Synchronizes `self.dirty` from the undo stack and `self.meta_dirty` via
+    /// `UndoStack::is_dirty_with_meta`, mirroring Linux `LinuxTab::sync_dirty()` (Rule 140/141 parity).
+    pub(crate) fn sync_dirty(&mut self) {
+        self.dirty = self.undo.is_dirty_with_meta(self.meta_dirty);
+    }
+
+    /// Clears all three dirty flags (`dirty`, `meta_dirty`, `editor_dirty`) atomically
+    /// on Save, Auto-Save, Reload, Replace-in-Files reload, and DontSave discard (Rule 141).
+    #[inline(never)]
+    pub(crate) fn clear_dirty(&mut self) {
+        self.dirty = false;
+        self.meta_dirty = false;
+        self.editor_dirty = false;
     }
 }
 

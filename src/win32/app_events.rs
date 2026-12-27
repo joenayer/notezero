@@ -471,9 +471,7 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
                 }
                 SaveChoice::Cancel => return,
                 SaveChoice::DontSave => {
-                    state.tabs[i].dirty = false;
-                    state.tabs[i].meta_dirty = false;
-                    state.tabs[i].editor_dirty = false;
+                    state.tabs[i].clear_dirty();
                     if state.tabs[i].path.is_none() {
                         state.tabs[i].text.clear();
                     }

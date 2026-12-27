@@ -832,6 +832,7 @@ def main() -> int:
     check_v084_win32_remaining_meta_dirty_parity_guard(errors)
     check_v084_linux_is_unsaved_parity_guard(errors)
     check_v084_linux_sync_dirty_parity_guard(errors)
+    check_v084_win32_sync_and_clear_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -841,7 +842,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (140/140): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (141/141): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1385,7 +1386,7 @@ def check_v084_round6_qa_fixes(errors: list[str]) -> None:
         ("src/linux/reader_interactive.rs", "app.tabs[idx].undo.mark_saved();"),
         (
             "src/win32/commands.rs",
-            "tab.dirty = tab.undo.is_dirty_with_meta(tab.meta_dirty);",
+            "tab.sync_dirty();",
         ),
         ("src/win32/commands_file.rs", "tab.undo.mark_saved();"),
     ]
@@ -5823,12 +5824,12 @@ def check_v084_win32_dirty_preserves_meta_dirty_guard(errors: list[str]) -> None
     required_tokens = [
         ("src/win32/app.rs", "pub(crate) meta_dirty: bool,"),
         ("src/win32/commands.rs", "tab.meta_dirty = true;"),
-        ("src/win32/commands.rs", "tab.dirty = tab.undo.is_dirty_with_meta(tab.meta_dirty);"),
-        ("src/win32/commands_file.rs", "tab.meta_dirty = false;"),
-        ("src/win32/parity_features.rs", "tab.meta_dirty = false;"),
+        ("src/win32/commands.rs", "tab.sync_dirty();"),
+        ("src/win32/commands_file.rs", "tab.clear_dirty();"),
+        ("src/win32/parity_features.rs", "tab.clear_dirty();"),
         ("src/win32/parity_features.rs", "tab.undo.mark_saved();"),
-        ("src/win32/find_in_files_worker.rs", "tab.meta_dirty = false;"),
-        ("src/win32/app_events.rs", "state.tabs[i].meta_dirty = false;"),
+        ("src/win32/find_in_files_worker.rs", "tab.clear_dirty();"),
+        ("src/win32/app_events.rs", "state.tabs[i].clear_dirty();"),
         ("src/core/undo.rs", "pub fn is_dirty_with_meta(&self, meta_dirty: bool) -> bool"),
         (
             "src/core/undo.rs",
@@ -6057,7 +6058,7 @@ def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
         ("src/win32/commands.rs", "self.tabs[i].is_unsaved()"),
         ("src/win32/commands_file.rs", "!self.tabs[0].is_unsaved()"),
         ("src/win32/app_events.rs", "state.tabs[i].is_unsaved()"),
-        ("src/win32/app_events.rs", "state.tabs[i].editor_dirty = false;"),
+        ("src/win32/app_events.rs", "state.tabs[i].clear_dirty();"),
         ("src/win32/session_io.rs", "t.is_unsaved()"),
         ("src/win32/text_actions.rs", "!tab.is_unsaved()"),
         (
@@ -6081,7 +6082,7 @@ def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
         (
             "src/win32/commands_file.rs",
             "pub(crate) fn save_tab(",
-            ("tab.editor_dirty = false;",),
+            ("tab.clear_dirty();",),
             (),
         ),
         (
@@ -6093,7 +6094,7 @@ def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
         (
             "src/win32/app_events.rs",
             "fn handle_close(",
-            ("state.tabs[i].is_unsaved()", "state.tabs[i].editor_dirty = false;"),
+            ("state.tabs[i].is_unsaved()", "state.tabs[i].clear_dirty();"),
             ("if state.tabs[i].dirty",),
         ),
         (
@@ -6111,13 +6112,13 @@ def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
         (
             "src/win32/parity_features.rs",
             "pub(crate) fn on_auto_save_timer(",
-            ("tab.editor_dirty = false;",),
+            ("tab.clear_dirty();",),
             (),
         ),
         (
             "src/win32/parity_features.rs",
             "pub(crate) fn reload_active_tab_from_disk(",
-            ("tab.editor_dirty = false;",),
+            ("tab.clear_dirty();",),
             (),
         ),
     ]
@@ -6288,6 +6289,111 @@ def check_v084_linux_sync_dirty_parity_guard(errors: list[str]) -> None:
                 errors.append(
                     f"Rule 140: {rel} expected at least {expected} .sync_dirty() call(s), found {actual}"
                 )
+
+
+def check_v084_win32_sync_and_clear_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 141: Win32 TabState must unify undo-derived dirty writes via sync_dirty() and 3-flag resets via clear_dirty() (closing the 2x2 Linux/Win32 parity matrix)."""
+    win32_dir = ROOT / "src/win32"
+    undo_path = ROOT / "src/core/undo.rs"
+    if not win32_dir.is_dir() or not undo_path.is_file():
+        errors.append("Rule 141: missing src/win32 or src/core/undo.rs")
+        return
+
+    files = [
+        "src/win32/commands.rs",
+        "src/win32/commands_file.rs",
+        "src/win32/parity_features.rs",
+        "src/win32/find_in_files_worker.rs",
+        "src/win32/app_events.rs",
+        "src/core/undo.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 141: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    required_tokens = [
+        (
+            "src/win32/commands.rs",
+            "pub(crate) fn sync_dirty(&mut self) { self.dirty = self.undo.is_dirty_with_meta(self.meta_dirty); }",
+        ),
+        (
+            "src/win32/commands.rs",
+            "pub(crate) fn clear_dirty(&mut self) { self.dirty = false; self.meta_dirty = false; self.editor_dirty = false; }",
+        ),
+        (
+            "src/core/undo.rs",
+            "fn rule_141_win32_sync_and_clear_dirty_parity_transitions(",
+        ),
+    ]
+    for rel, token in required_tokens:
+        if token not in collapsed[rel]:
+            errors.append(f"Rule 141: {rel} must contain {token!r}")
+
+    fn_checks = [
+        (
+            "src/win32/commands.rs",
+            "fn apply_undo_snapshot(",
+            ("tab.sync_dirty();",),
+            ("is_dirty_with_meta(",),
+        ),
+        (
+            "src/win32/commands_file.rs",
+            "pub(crate) fn save_tab(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;",),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn on_auto_save_timer(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;",),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn reload_active_tab_from_disk(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;",),
+        ),
+        (
+            "src/win32/find_in_files_worker.rs",
+            "pub(crate) fn reload_clean_tabs_after_replace(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;",),
+        ),
+        (
+            "src/win32/app_events.rs",
+            "fn handle_close(",
+            ("state.tabs[i].clear_dirty();",),
+            ("state.tabs[i].dirty = false;",),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 141: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 141: {rel} {sig!r} must contain {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 141: {rel} {sig!r} must not use raw {bad!r} (use sync_dirty/clear_dirty)")
+
+    for rs_path in sorted(win32_dir.glob("*.rs")):
+        rel = rs_path.relative_to(ROOT).as_posix()
+        prod = _strip_rust_comments(rs_path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])
+        if ".undo.is_at_saved()" in prod:
+            errors.append(
+                f"Rule 141: {rel} must not manually compute tab.dirty from .undo.is_at_saved() (use TabState::sync_dirty())"
+            )
 
 
 if __name__ == "__main__":
