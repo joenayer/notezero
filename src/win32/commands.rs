@@ -44,9 +44,10 @@ use crate::win32::modal_util::{editor_replace_sel_utf8, editor_set_sel_scroll};
 use crate::win32::multicursor_ui::handle_multicursor_cmd;
 use crate::win32::palette_dialog::show_command_palette;
 use crate::win32::parity_features::{
-    compare_active_tab_with_disk, mark_content_edited, print_active_tab, sync_editor_to_reader,
-    toggle_auto_save, toggle_sync_scroll,
+    compare_active_tab_with_disk, mark_content_edited, sync_editor_to_reader, toggle_auto_save,
+    toggle_sync_scroll,
 };
+use crate::win32::print_win32::print_active_tab;
 use crate::win32::settings_dialog::show_settings_dialog;
 use crate::win32::text_actions::{
     close_other_tabs, close_tabs_to_right, copy_tab_path, open_tab_folder, open_tab_in_new_window,

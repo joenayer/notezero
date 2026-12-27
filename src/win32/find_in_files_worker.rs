@@ -354,7 +354,9 @@ pub(crate) fn reload_clean_tabs_after_replace(app: &mut AppState, modified: &[Pa
         tab.line_ending = decoded.line_ending;
         tab.read_only = decoded.read_only;
         tab.fold.unfold_all();
-        tab.file_stamp = pre_read_stamp;
+        if let Some(st) = pre_read_stamp {
+            tab.file_stamp = Some(st);
+        }
         tab.clear_dirty();
         tab.conflict_notified_stamp = None;
         tab.missing_notified = false;

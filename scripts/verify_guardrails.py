@@ -839,6 +839,7 @@ def main() -> int:
     check_v084_linux_watch_reload_helper_extraction_guard(errors)
     check_v084_core_reload_decode_parity_guard(errors)
     check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors)
+    check_v084_win32_print_extract_and_reload_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -848,7 +849,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (147/147): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (148/148): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6885,6 +6886,90 @@ def check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors: list[st
             errors.append("Rule 147: reload_active_tab_from_disk must clamp cursor via clamp_cursor_to_char_boundary(&tab.text, tab.cursor_byte)")
         if "tab.cursor_byte.min(tab.text.len())" in win_c:
             errors.append("Rule 147: reload_active_tab_from_disk must not use raw byte-only tab.cursor_byte.min(tab.text.len())")
+
+
+def check_v084_win32_print_extract_and_reload_polish_guard(errors: list[str]) -> None:
+    """Rule 148: Extract Win32 print export into print_win32.rs (parity_features.rs <= 500L), deduplicate clamp_cursor_to_char_boundary via code_assist::clamp_char_boundary, guard pre_read_stamp on tab.file_stamp, and add fold.unfold_all() parity in reload_active_tab_from_disk."""
+    files = [
+        "src/core/file_watch.rs",
+        "src/win32/mod.rs",
+        "src/win32/parity_features.rs",
+        "src/win32/print_win32.rs",
+        "src/win32/find_in_files_worker.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 148: missing {rel}")
+            return
+        src_raw = path.read_text(encoding="utf-8")
+        raw[rel] = src_raw
+        src = _strip_rust_comments(src_raw)
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    pf_lines = len(raw["src/win32/parity_features.rs"].splitlines())
+    if pf_lines > 500:
+        errors.append(
+            f"Rule 148: src/win32/parity_features.rs has {pf_lines} lines (must be <= 500 for healthy LOC headroom)"
+        )
+
+    if "pub mod print_win32;" not in collapsed["src/win32/mod.rs"]:
+        errors.append("Rule 148: src/win32/mod.rs must declare 'pub mod print_win32;'")
+
+    print_c = collapsed["src/win32/print_win32.rs"]
+    for tok in (
+        "pub(crate) fn print_active_tab(",
+        "fn cleanup_stale_print_files(dir: &Path)",
+        ".create_new(true)",
+    ):
+        if tok not in print_c:
+            errors.append(f"Rule 148: src/win32/print_win32.rs must contain {tok!r}")
+
+    pf_c = collapsed["src/win32/parity_features.rs"]
+    for bad in ("fn print_active_tab(", "fn private_print_dir("):
+        if bad in pf_c:
+            errors.append(f"Rule 148: src/win32/parity_features.rs must not define {bad!r} (extracted to print_win32.rs)")
+
+    reload_body = _extract_rust_fn_body(clean["src/win32/parity_features.rs"], "pub(crate) fn reload_active_tab_from_disk(")
+    if reload_body is None:
+        errors.append("Rule 148: missing reload_active_tab_from_disk in src/win32/parity_features.rs")
+    else:
+        reload_c = re.sub(r"\s+", " ", reload_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "tab.fold.unfold_all();" not in reload_c:
+            errors.append("Rule 148: reload_active_tab_from_disk must call tab.fold.unfold_all(); for Linux/RIF fold parity")
+
+    clamp_body = _extract_rust_fn_body(clean["src/core/file_watch.rs"], "pub fn clamp_cursor_to_char_boundary(")
+    if clamp_body is None:
+        errors.append("Rule 148: missing clamp_cursor_to_char_boundary in src/core/file_watch.rs")
+    else:
+        clamp_c = re.sub(r"\s+", " ", clamp_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "crate::core::code_assist::clamp_char_boundary(text, cursor_byte)" not in clamp_c:
+            errors.append("Rule 148: clamp_cursor_to_char_boundary must delegate to crate::core::code_assist::clamp_char_boundary(text, cursor_byte)")
+        if "is_char_boundary(" in clamp_c:
+            errors.append("Rule 148: clamp_cursor_to_char_boundary must not duplicate the is_char_boundary loop")
+
+    r147_body = _extract_rust_fn_body(clean["src/core/file_watch.rs"], "fn rule_147_clamp_cursor_to_char_boundary_parity(")
+    if r147_body is None:
+        errors.append("Rule 148: missing rule_147_clamp_cursor_to_char_boundary_parity in src/core/file_watch.rs")
+    else:
+        r147_c = re.sub(r"\s+", " ", r147_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in ("usize::MAX", "is_char_boundary("):
+            if tok not in r147_c:
+                errors.append(f"Rule 148: rule_147_clamp_cursor_to_char_boundary_parity must assert {tok!r}")
+
+    rif_body = _extract_rust_fn_body(clean["src/win32/find_in_files_worker.rs"], "pub(crate) fn reload_clean_tabs_after_replace(")
+    if rif_body is None:
+        errors.append("Rule 148: missing reload_clean_tabs_after_replace in src/win32/find_in_files_worker.rs")
+    else:
+        rif_c = re.sub(r"\s+", " ", rif_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "if let Some(st) = pre_read_stamp { tab.file_stamp = Some(st); }" not in rif_c:
+            errors.append("Rule 148: reload_clean_tabs_after_replace must guard pre_read_stamp with 'if let Some(st) = pre_read_stamp { tab.file_stamp = Some(st); }'")
+        if "tab.file_stamp = pre_read_stamp;" in rif_c:
+            errors.append("Rule 148: reload_clean_tabs_after_replace must not unconditionally overwrite tab.file_stamp = pre_read_stamp;")
 
 
 if __name__ == "__main__":

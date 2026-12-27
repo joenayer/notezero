@@ -157,12 +157,9 @@ pub fn read_and_decode_for_reload(
 
 /// Clamps `cursor_byte` to `text.len()` and walks back to the nearest valid UTF-8
 /// character boundary so subsequent `&text[..cursor_byte]` slices can never panic.
+#[inline]
 pub fn clamp_cursor_to_char_boundary(text: &str, cursor_byte: usize) -> usize {
-    let mut pos = cursor_byte.min(text.len());
-    while pos > 0 && !text.is_char_boundary(pos) {
-        pos -= 1;
-    }
-    pos
+    crate::core::code_assist::clamp_char_boundary(text, cursor_byte)
 }
 
 #[cfg(test)]
@@ -351,11 +348,20 @@ mod tests {
         assert_eq!(clamp_cursor_to_char_boundary("日本語", 8), 6);
         assert_eq!(clamp_cursor_to_char_boundary("日本語", 9), 9);
 
-        // 5. 4-byte emoji ("a🚀b": 'a'=0, '🚀'=1..5, 'b'=5..6).
+        // 5. 4-byte emoji ("a🚀b": 'a'=0, '🚀'=1..5, 'b'=5..6) & extreme usize::MAX offset.
         assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 2), 1);
         assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 3), 1);
         assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 4), 1);
         assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 5), 5);
         assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 100), 6);
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", usize::MAX), 6);
+
+        // 6. Every clamped offset across all samples must be a valid UTF-8 char boundary.
+        for sample in ["", "hello", "café", "日本語", "a🚀b"] {
+            for off in [0, 1, 2, 3, 4, 5, 8, 9, 100, usize::MAX] {
+                let pos = clamp_cursor_to_char_boundary(sample, off);
+                assert!(pos <= sample.len() && sample.is_char_boundary(pos));
+            }
+        }
     }
 }
