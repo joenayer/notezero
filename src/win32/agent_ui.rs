@@ -16,7 +16,7 @@ use notezero::core::settings::ReaderMode;
 use notezero::core::undo::UndoStack;
 
 use crate::win32::app::{AppState, TabState};
-use crate::win32::large_file::{is_large_file, parse_reader_document};
+use crate::win32::large_file::{is_large_file, parse_reader_document_with_options};
 use crate::win32::parity_features::mark_content_edited;
 use crate::win32::reader_view::ReaderViewState;
 
@@ -65,7 +65,11 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     let format = detect_format(snap.path.as_deref(), &snap.text);
     let stats = compute_stats(&snap.text);
     let (doc, outline) = if parse_now {
-        let d = parse_reader_document(&snap.text, snap.path.as_deref());
+        let d = parse_reader_document_with_options(
+            &snap.text,
+            snap.path.as_deref(),
+            state.settings.mask_secrets,
+        );
         let o = extract_outline(&d);
         (Some(d), o)
     } else {
@@ -78,6 +82,7 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
     };
     let reader = ReaderViewState {
         scroll_y: snap.reader_scroll_y.max(0),
+        unmask_secrets: !state.settings.mask_secrets,
         ..ReaderViewState::default()
     };
     let restored_cursor = snap.cursor_byte.min(snap.text.len());

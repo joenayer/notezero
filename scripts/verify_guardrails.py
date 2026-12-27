@@ -825,6 +825,7 @@ def main() -> int:
     check_v084_linux_replace_in_files_watch_sync_guard(errors)
     check_v084_linux_dirty_preserves_meta_dirty_guard(errors)
     check_v084_win32_dirty_preserves_meta_dirty_guard(errors)
+    check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -834,7 +835,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (133/133): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (134/134): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5832,6 +5833,56 @@ def check_v084_win32_dirty_preserves_meta_dirty_guard(errors: list[str]) -> None
         p = ROOT / rel
         if not p.is_file() or token not in p.read_text(encoding="utf-8"):
             errors.append(f"Rule 133: {rel} must contain {token!r}")
+
+
+def check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors: list[str]) -> None:
+    """Rule 134: Win32 Replace-in-Files & Auto-Save check meta_dirty via shared core is_tab_unsaved, and reopen_closed_tab honors settings.mask_secrets."""
+    required_tokens = [
+        (
+            "src/core/find_in_files.rs",
+            "pub fn is_tab_unsaved(dirty: bool, meta_dirty: bool, editor_dirty: bool) -> bool",
+        ),
+        (
+            "src/core/find_in_files.rs",
+            "fn rule_134_is_tab_unsaved_covers_dirty_meta_dirty_and_editor_dirty(",
+        ),
+        (
+            "src/win32/find_in_files_worker.rs",
+            "is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty)",
+        ),
+        (
+            "src/win32/find_in_files_worker.rs",
+            "is_tab_unsaved(t.dirty, t.meta_dirty, t.editor_dirty)",
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty)",
+        ),
+        (
+            "src/linux/replace_in_files_gtk.rs",
+            "notezero::core::find_in_files::is_tab_unsaved(dirty, meta_dirty, false)",
+        ),
+        (
+            "src/win32/agent_ui.rs",
+            "parse_reader_document_with_options(&snap.text, snap.path.as_deref(), state.settings.mask_secrets)",
+        ),
+        (
+            "src/win32/agent_ui.rs",
+            "unmask_secrets: !state.settings.mask_secrets,",
+        ),
+        (
+            "tests/large_file_perf_tests.rs",
+            "fn rule_134_parse_reader_document_with_options_honors_mask_secrets_flag(",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 134: missing {rel}")
+            continue
+        collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if token not in collapsed:
+            errors.append(f"Rule 134: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

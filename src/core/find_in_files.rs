@@ -502,3 +502,35 @@ fn truncate_preview(line: &str, max_chars: usize) -> String {
     }
     out
 }
+
+/// Returns `true` when an open tab has any unsaved content or metadata changes
+/// (`dirty`, `meta_dirty`, or pending `editor_dirty` buffer sync) and must not be
+/// overwritten or reloaded silently by Replace in Files (and should arm Auto-Save).
+#[inline]
+pub fn is_tab_unsaved(dirty: bool, meta_dirty: bool, editor_dirty: bool) -> bool {
+    dirty || meta_dirty || editor_dirty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_134_is_tab_unsaved_covers_dirty_meta_dirty_and_editor_dirty() {
+        assert!(!is_tab_unsaved(false, false, false));
+        for &(dirty, meta_dirty, editor_dirty) in &[
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
+            assert!(
+                is_tab_unsaved(dirty, meta_dirty, editor_dirty),
+                "expected unsaved for ({dirty}, {meta_dirty}, {editor_dirty})"
+            );
+        }
+    }
+}
