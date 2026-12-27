@@ -2,7 +2,6 @@
 use std::ffi::c_int;
 
 use notezero::core::diff_engine::DiffSummary;
-use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
 use notezero::core::file_watch::{
     evaluate_external_change, reset_undo_for_reload, ExternalChangeAction, FileStamp,
 };
@@ -247,34 +246,14 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     stamp: Option<FileStamp>,
 ) -> bool {
     let pre_read_stamp = stamp.or_else(|| FileStamp::read_from_path(path));
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => {
-            set_status_notice(app, &format!("Reload failed ({path}): {e}"));
-            return false;
-        }
-    };
-    let fs_ro = std::fs::metadata(path)
-        .map(|m| m.permissions().readonly())
-        .unwrap_or(false);
-    let (text, encoding, line_ending, mut is_ro) =
-        match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
-            Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
-            Some(Err(err)) => {
-                set_status_notice(app, &format!("Reload failed ({path}): {err}"));
+    let (text, encoding, line_ending, is_ro) =
+        match crate::linux::disk_diff_gtk::read_and_decode_for_reload(path, app.force_encoding) {
+            Ok(decoded) => decoded,
+            Err(msg) => {
+                set_status_notice(app, &msg);
                 return false;
             }
-            None => {
-                let dec = match app.force_encoding {
-                    Some(enc) => decode_bytes_with(&bytes, enc),
-                    None => decode_bytes(&bytes),
-                };
-                (dec.text, dec.encoding, dec.line_ending, fs_ro)
-            }
         };
-    if text.as_bytes().contains(&0) {
-        is_ro = true;
-    }
     let Some(tab) = app.tabs.get_mut(idx) else {
         return false;
     };

@@ -160,8 +160,10 @@ mod tests {
     fn rule_144_core_save_reload_helpers_parity() {
         // 1. saved_tab_title derives filename cleanly and falls back on root/empty paths.
         assert_eq!(saved_tab_title("/tmp/notes/readme.md"), "readme.md");
+        assert_eq!(saved_tab_title("/tmp/notes/readme.md/"), "readme.md");
         assert_eq!(saved_tab_title("plain.txt"), "plain.txt");
         assert_eq!(saved_tab_title("/"), "/");
+        assert_eq!(saved_tab_title(""), "");
 
         // 2. encode_lossless_save_bytes preserves lossless UTF-8/ANSI + EOL and rejects lossy ANSI.
         assert_eq!(
@@ -176,7 +178,10 @@ mod tests {
             encode_lossless_save_bytes("日本語 🚀", Encoding::Ansi, LineEnding::Lf),
             None
         );
-        assert!(encode_lossless_save_bytes("日本語 🚀", Encoding::Utf8, LineEnding::Lf).is_some());
+        assert_eq!(
+            encode_lossless_save_bytes("日本語 🚀", Encoding::Utf8, LineEnding::Lf),
+            Some("日本語 🚀".as_bytes().to_vec())
+        );
 
         // 3. reset_undo_for_reload resets small buffers to clean saved state and empties large buffers.
         let mut undo = UndoStack::new("initial".to_owned());
@@ -185,10 +190,14 @@ mod tests {
         reset_undo_for_reload(&mut undo, "reloaded", false);
         assert!(undo.is_at_saved());
         assert!(!undo.can_undo());
+        assert!(!undo.can_redo());
         assert!(!undo.is_empty());
+        let _ = undo.push("after_reload".to_owned());
+        assert_eq!(undo.undo(), Some("reloaded"));
 
         reset_undo_for_reload(&mut undo, "large_reloaded", true);
         assert!(undo.is_empty());
         assert!(!undo.can_undo());
+        assert!(!undo.can_redo());
     }
 }

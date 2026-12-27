@@ -836,6 +836,7 @@ def main() -> int:
     check_v084_linux_clear_dirty_parity_guard(errors)
     check_v084_cross_platform_mark_meta_dirty_parity_guard(errors)
     check_v084_core_save_reload_parity_guard(errors)
+    check_v084_linux_watch_reload_helper_extraction_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -845,7 +846,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (144/144): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (145/145): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6622,7 +6623,7 @@ def check_v084_core_save_reload_parity_guard(errors: list[str]) -> None:
         "pub fn saved_tab_title(path: &str) -> String",
         "pub fn encode_lossless_save_bytes(",
         "pub fn reset_undo_for_reload(",
-        "fn rule_144_core_save_reload_helpers_parity(",
+        "#[test] fn rule_144_core_save_reload_helpers_parity(",
     ):
         if tok not in core_src:
             errors.append(f"Rule 144: src/core/file_watch.rs must define {tok!r}")
@@ -6632,13 +6633,13 @@ def check_v084_core_save_reload_parity_guard(errors: list[str]) -> None:
             "src/linux/reader_interactive.rs",
             "pub(crate) unsafe fn save_active_tab(",
             ("saved_tab_title(&path)",),
-            ("Path::new(&path).file_name()",),
+            (".file_name()",),
         ),
         (
             "src/win32/commands_file.rs",
             "pub(crate) fn save_tab(",
             ("saved_tab_title(&path)",),
-            ("Path::new(&path).file_name()",),
+            (".file_name()",),
         ),
         (
             "src/linux/window_and_tail_gtk.rs",
@@ -6656,13 +6657,13 @@ def check_v084_core_save_reload_parity_guard(errors: list[str]) -> None:
             "src/linux/watch_and_compare_gtk.rs",
             "pub(crate) unsafe fn reload_tab_from_disk_inner(",
             ("reset_undo_for_reload(",),
-            ("reader_interactive::new_undo_stack(",),
+            ("new_undo_stack(",),
         ),
         (
             "src/win32/parity_features.rs",
             "pub(crate) fn reload_active_tab_from_disk(",
             ("reset_undo_for_reload(",),
-            ("tab.undo.reset(",),
+            (".undo.reset(",),
         ),
     ]
     for rel, sig, must_have, must_not in fn_checks:
@@ -6677,6 +6678,60 @@ def check_v084_core_save_reload_parity_guard(errors: list[str]) -> None:
         for bad in must_not:
             if bad in body_c:
                 errors.append(f"Rule 144: {rel} {sig!r} must not duplicate {bad!r} (use shared src/core/file_watch.rs helper)")
+
+
+def check_v084_linux_watch_reload_helper_extraction_guard(errors: list[str]) -> None:
+    """Rule 145: Extract Linux disk-reload decode helper into disk_diff_gtk.rs for watch_and_compare_gtk.rs LOC headroom (<= 580L) and tighten Rule 144 core save/reload test assertions."""
+    disk_diff_path = ROOT / "src/linux/disk_diff_gtk.rs"
+    watch_path = ROOT / "src/linux/watch_and_compare_gtk.rs"
+    core_path = ROOT / "src/core/file_watch.rs"
+    for rel, p in (
+        ("src/linux/disk_diff_gtk.rs", disk_diff_path),
+        ("src/linux/watch_and_compare_gtk.rs", watch_path),
+        ("src/core/file_watch.rs", core_path),
+    ):
+        if not p.is_file():
+            errors.append(f"Rule 145: missing {rel}")
+            return
+
+    disk_raw = disk_diff_path.read_text(encoding="utf-8")
+    watch_raw = watch_path.read_text(encoding="utf-8")
+    core_raw = core_path.read_text(encoding="utf-8")
+
+    watch_lines = len(watch_raw.splitlines())
+    if watch_lines > 580:
+        errors.append(
+            f"Rule 145: src/linux/watch_and_compare_gtk.rs has {watch_lines} lines (must be <= 580 for healthy LOC headroom)"
+        )
+
+    disk_c = re.sub(r"\s+", " ", _strip_rust_comments(disk_raw)).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+    for tok in (
+        "pub(crate) fn read_and_decode_for_reload(",
+        "#[test] fn rule_145_read_and_decode_for_reload_parity(",
+    ):
+        if tok not in disk_c:
+            errors.append(f"Rule 145: src/linux/disk_diff_gtk.rs must define {tok!r}")
+
+    watch_clean = _strip_rust_comments(watch_raw)
+    reload_body = _extract_rust_fn_body(watch_clean, "pub(crate) unsafe fn reload_tab_from_disk_inner(")
+    if reload_body is None:
+        errors.append("Rule 145: missing reload_tab_from_disk_inner in src/linux/watch_and_compare_gtk.rs")
+    else:
+        reload_c = re.sub(r"\s+", " ", reload_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "read_and_decode_for_reload(" not in reload_c:
+            errors.append("Rule 145: reload_tab_from_disk_inner must delegate decoding to read_and_decode_for_reload(")
+        for bad in ("std::fs::read(path)", "try_extract_onenote("):
+            if bad in reload_c:
+                errors.append(f"Rule 145: reload_tab_from_disk_inner must not inline {bad!r} (moved to disk_diff_gtk::read_and_decode_for_reload)")
+
+    core_c = re.sub(r"\s+", " ", _strip_rust_comments(core_raw)).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+    for tok in (
+        'saved_tab_title("")',
+        'Some("日本語 🚀".as_bytes().to_vec())',
+        'assert_eq!(undo.undo(), Some("reloaded"))',
+    ):
+        if tok not in core_c:
+            errors.append(f"Rule 145: src/core/file_watch.rs tests must assert {tok!r}")
 
 
 if __name__ == "__main__":
