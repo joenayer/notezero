@@ -155,6 +155,16 @@ pub fn read_and_decode_for_reload(
     })
 }
 
+/// Clamps `cursor_byte` to `text.len()` and walks back to the nearest valid UTF-8
+/// character boundary so subsequent `&text[..cursor_byte]` slices can never panic.
+pub fn clamp_cursor_to_char_boundary(text: &str, cursor_byte: usize) -> usize {
+    let mut pos = cursor_byte.min(text.len());
+    while pos > 0 && !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    pos
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,5 +328,34 @@ mod tests {
         let err = read_and_decode_for_reload(missing.to_str().unwrap(), None).unwrap_err();
         assert!(err.starts_with("Reload failed ("));
         assert!(err.contains("does_not_exist.txt"));
+    }
+
+    #[test]
+    fn rule_147_clamp_cursor_to_char_boundary_parity() {
+        // 1. Empty string always clamps to 0.
+        assert_eq!(clamp_cursor_to_char_boundary("", 0), 0);
+        assert_eq!(clamp_cursor_to_char_boundary("", 10), 0);
+
+        // 2. ASCII in-bounds and past-EOF.
+        assert_eq!(clamp_cursor_to_char_boundary("hello", 3), 3);
+        assert_eq!(clamp_cursor_to_char_boundary("hello", 99), 5);
+
+        // 3. 2-byte UTF-8 ("café": 'é' occupies bytes 3..5).
+        assert_eq!(clamp_cursor_to_char_boundary("café", 4), 3);
+        assert_eq!(clamp_cursor_to_char_boundary("café", 5), 5);
+
+        // 4. 3-byte CJK ("日本語": 0..3, 3..6, 6..9).
+        assert_eq!(clamp_cursor_to_char_boundary("日本語", 1), 0);
+        assert_eq!(clamp_cursor_to_char_boundary("日本語", 2), 0);
+        assert_eq!(clamp_cursor_to_char_boundary("日本語", 4), 3);
+        assert_eq!(clamp_cursor_to_char_boundary("日本語", 8), 6);
+        assert_eq!(clamp_cursor_to_char_boundary("日本語", 9), 9);
+
+        // 5. 4-byte emoji ("a🚀b": 'a'=0, '🚀'=1..5, 'b'=5..6).
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 2), 1);
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 3), 1);
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 4), 1);
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 5), 5);
+        assert_eq!(clamp_cursor_to_char_boundary("a🚀b", 100), 6);
     }
 }

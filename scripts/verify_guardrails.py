@@ -838,6 +838,7 @@ def main() -> int:
     check_v084_core_save_reload_parity_guard(errors)
     check_v084_linux_watch_reload_helper_extraction_guard(errors)
     check_v084_core_reload_decode_parity_guard(errors)
+    check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -847,7 +848,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (146/146): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (147/147): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6815,6 +6816,75 @@ def check_v084_core_reload_decode_parity_guard(errors: list[str]) -> None:
         for bad in ("fs::read(", "fast_decode_owned("):
             if bad in win_c:
                 errors.append(f"Rule 146: src/win32/parity_features.rs reload_active_tab_from_disk must not inline {bad!r} (use shared core::file_watch::read_and_decode_for_reload)")
+
+
+def check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors: list[str]) -> None:
+    """Rule 147: Win32 Replace-in-Files reload must match Linux pre-read FileStamp + shared read_and_decode_for_reload + large-file undo reset + read_only parity, and both Win32 reload paths must clamp cursors via shared clamp_cursor_to_char_boundary."""
+    files = [
+        "src/core/file_watch.rs",
+        "src/win32/find_in_files_worker.rs",
+        "src/win32/parity_features.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 147: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    core_c = collapsed["src/core/file_watch.rs"]
+    for tok in (
+        "pub fn clamp_cursor_to_char_boundary(text: &str, cursor_byte: usize) -> usize",
+        "#[test] fn rule_147_clamp_cursor_to_char_boundary_parity(",
+    ):
+        if tok not in core_c:
+            errors.append(f"Rule 147: src/core/file_watch.rs must define {tok!r}")
+
+    r147_body = _extract_rust_fn_body(clean["src/core/file_watch.rs"], "fn rule_147_clamp_cursor_to_char_boundary_parity(")
+    if r147_body is None:
+        errors.append("Rule 147: missing fn rule_147_clamp_cursor_to_char_boundary_parity in src/core/file_watch.rs")
+    else:
+        r147_c = re.sub(r"\s+", " ", r147_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in ('clamp_cursor_to_char_boundary("",', '"café"', '"日本語"', '"a🚀b"'):
+            if tok not in r147_c:
+                errors.append(f"Rule 147: rule_147_clamp_cursor_to_char_boundary_parity must cover {tok!r}")
+
+    rif_body = _extract_rust_fn_body(clean["src/win32/find_in_files_worker.rs"], "pub(crate) fn reload_clean_tabs_after_replace(")
+    if rif_body is None:
+        errors.append("Rule 147: missing reload_clean_tabs_after_replace in src/win32/find_in_files_worker.rs")
+    else:
+        rif_c = re.sub(r"\s+", " ", rif_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in (
+            "FileStamp::read_from_path(p)",
+            "read_and_decode_for_reload(p, None)",
+            "tab.read_only = decoded.read_only",
+            "is_large_file(decoded.text.len())",
+            "reset_undo_for_reload(&mut tab.undo, &decoded.text,",
+            "clamp_cursor_to_char_boundary(&tab.text, tab.cursor_byte)",
+        ):
+            if tok not in rif_c:
+                errors.append(f"Rule 147: reload_clean_tabs_after_replace must include {tok!r}")
+        stamp_idx = rif_c.find("FileStamp::read_from_path(p)")
+        decode_idx = rif_c.find("read_and_decode_for_reload(p, None)")
+        if stamp_idx != -1 and decode_idx != -1 and stamp_idx > decode_idx:
+            errors.append("Rule 147: reload_clean_tabs_after_replace must capture FileStamp::read_from_path(p) BEFORE read_and_decode_for_reload(p, None) to avoid TOCTOU races")
+        for bad in ("fs::read(", "decode_bytes(", ".undo.reset("):
+            if bad in rif_c:
+                errors.append(f"Rule 147: reload_clean_tabs_after_replace must not inline {bad!r}")
+
+    win_body = _extract_rust_fn_body(clean["src/win32/parity_features.rs"], "pub(crate) fn reload_active_tab_from_disk(")
+    if win_body is None:
+        errors.append("Rule 147: missing reload_active_tab_from_disk in src/win32/parity_features.rs")
+    else:
+        win_c = re.sub(r"\s+", " ", win_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "clamp_cursor_to_char_boundary(&tab.text, tab.cursor_byte)" not in win_c:
+            errors.append("Rule 147: reload_active_tab_from_disk must clamp cursor via clamp_cursor_to_char_boundary(&tab.text, tab.cursor_byte)")
+        if "tab.cursor_byte.min(tab.text.len())" in win_c:
+            errors.append("Rule 147: reload_active_tab_from_disk must not use raw byte-only tab.cursor_byte.min(tab.text.len())")
 
 
 if __name__ == "__main__":
