@@ -131,7 +131,7 @@ unsafe fn apply_mc_text(
         } else {
             app.tabs[idx].undo.record_transition(&before, updated);
         }
-        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
         reload_projected_buffer(app, idx);
     }
     position_primary_caret(app, idx);

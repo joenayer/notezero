@@ -823,6 +823,7 @@ def main() -> int:
     check_v084_cli_positional_flag_guard(errors)
     check_v084_linux_export_secret_shield_guard(errors)
     check_v084_linux_replace_in_files_watch_sync_guard(errors)
+    check_v084_linux_dirty_preserves_meta_dirty_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -832,7 +833,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (131/131): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (132/132): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1369,7 +1370,10 @@ def check_v084_round6_qa_fixes(errors: list[str]) -> None:
         ("src/core/search_badge.rs", "opts.whole_word && !satisfies_whole_word(haystack, m.start, m.end)"),
         ("src/core/undo.rs", "pub fn mark_saved"),
         ("src/core/undo.rs", "pub fn is_at_saved"),
-        ("src/linux/reader_interactive.rs", "app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();"),
+        (
+            "src/linux/reader_interactive.rs",
+            "app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;",
+        ),
         ("src/linux/reader_interactive.rs", "app.tabs[idx].undo.mark_saved();"),
         ("src/win32/commands.rs", "tab.dirty = !tab.undo.is_at_saved();"),
         ("src/win32/commands_file.rs", "tab.undo.mark_saved();"),
@@ -5725,6 +5729,52 @@ def check_v084_linux_replace_in_files_watch_sync_guard(errors: list[str]) -> Non
     ]:
         if token not in watch_src:
             errors.append(f"Rule 131: src/linux/watch_and_compare_gtk.rs must contain {token!r}")
+
+
+def check_v084_linux_dirty_preserves_meta_dirty_guard(errors: list[str]) -> None:
+    """Rule 132: Every Linux GTK 3 tab.dirty = !...undo.is_at_saved() assignment must preserve meta_dirty (#204)."""
+    linux_dir = ROOT / "src/linux"
+    if not linux_dir.is_dir():
+        errors.append("Rule 132: missing src/linux directory")
+        return
+
+    for rs_path in sorted(linux_dir.glob("*.rs")):
+        raw = rs_path.read_text(encoding="utf-8")
+        prod = raw.split("#[cfg(test)]", 1)[0]
+        prod = re.sub(r"/\*.*?\*/", "", prod, flags=re.DOTALL)
+        lines = prod.splitlines()
+        rel = rs_path.relative_to(ROOT).as_posix()
+        for idx, line in enumerate(lines):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            if ".undo.is_at_saved()" not in line:
+                continue
+            # Inspect only this statement (optionally 1 preceding wrapped `.dirty =` line up to `;`).
+            stmt_parts: list[str] = []
+            if idx > 0 and ";" not in lines[idx - 1] and ".dirty" in lines[idx - 1]:
+                stmt_parts.append(lines[idx - 1])
+            for tail_line in lines[idx : min(idx + 3, len(lines))]:
+                stmt_parts.append(tail_line)
+                if ";" in tail_line:
+                    break
+            stmt = " ".join(stmt_parts).split(";", 1)[0]
+            if ".dirty" in stmt and "meta_dirty" not in stmt:
+                errors.append(
+                    f"Rule 132: {rel}:{idx + 1} assigns tab.dirty from undo.is_at_saved() without preserving meta_dirty"
+                )
+
+    test_file = ROOT / "src/linux/large_file_undo_gtk.rs"
+    if not test_file.exists():
+        errors.append("Rule 132: missing src/linux/large_file_undo_gtk.rs")
+        return
+    test_src = test_file.read_text(encoding="utf-8")
+    for token in [
+        "fn compute_tab_dirty(",
+        "fn issue_204_edit_undo_redo_and_replace_preserve_meta_dirty(",
+    ]:
+        if token not in test_src:
+            errors.append(f"Rule 132: src/linux/large_file_undo_gtk.rs must contain {token!r}")
 
 
 if __name__ == "__main__":
