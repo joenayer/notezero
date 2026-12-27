@@ -815,6 +815,7 @@ def main() -> int:
     check_v084_linux_mc_palette_shortcut_preserve_guard(errors)
     check_v084_linux_font_accent_parity_guard(errors)
     check_v084_linux_fold_auto_unfold_reproject_guard(errors)
+    check_v084_linux_font_chooser_pango_gtypes_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -824,7 +825,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (123/123): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (124/124): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5341,6 +5342,40 @@ def check_v084_linux_fold_auto_unfold_reproject_guard(errors: list[str]) -> None
             errors.append(
                 f"Rule 123: {rel} must call fold_gutter_gtk::sync_reprojected_if_needed() after reconcile_linux_edit()"
             )
+
+
+def check_v084_linux_font_chooser_pango_gtypes_guard(errors: list[str]) -> None:
+    """Rule 124: Linux GTK 3 GtkFontChooserDialog must register PangoFontFamily & PangoFontFace GTypes under RTLD_LOCAL (#207)."""
+    rel = "src/linux/font_accent_gtk.rs"
+    path = ROOT / rel
+    if not path.exists():
+        errors.append(f"Rule 124: missing required file {rel}")
+        return
+    src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+    for token in [
+        'c"libpango-1.0.so.0"',
+        'Option<unsafe extern "C" fn() -> usize>',
+        "pango_font_family_get_type",
+        "pango_font_face_get_type",
+        "pub(crate) fn ensure_pango_font_chooser_gtypes(",
+        "family_ty != 0 && face_ty != 0",
+        "g_type_from_name",
+        "#[test]\n    fn issue_207_pango_font_chooser_gtypes_register_under_rtld_local(",
+    ]:
+        if token not in src:
+            errors.append(f"Rule 124: {rel} must define/use {token!r}")
+
+    fn_start = src.find("pub(crate) unsafe fn choose_font_active(")
+    if fn_start == -1:
+        errors.append(f"Rule 124: {rel} missing choose_font_active()")
+        return
+    fn_body = src[fn_start:]
+    ensure_pos = fn_body.find("if !ensure_pango_font_chooser_gtypes()")
+    dlg_pos = fn_body.find("(ffi.gtk_font_chooser_dialog_new)(")
+    if ensure_pos == -1 or dlg_pos == -1 or ensure_pos > dlg_pos:
+        errors.append(
+            f"Rule 124: {rel} choose_font_active() must call ensure_pango_font_chooser_gtypes() before gtk_font_chooser_dialog_new()"
+        )
 
 
 if __name__ == "__main__":
