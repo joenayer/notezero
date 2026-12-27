@@ -333,7 +333,7 @@ pub(crate) unsafe fn configure_source_view(
 
 /// Applies theme CSS, button label, and live syntax highlighting (skipping buffers > 64 KiB).
 pub(crate) unsafe fn apply_theme_all_tabs(app: &mut LinuxApp) {
-    let css = crate::linux::reader_tags::build_css(app.theme, app.zoom_pct);
+    let css = crate::linux::font_accent_gtk::build_css_for_app(app);
     (app.gtk.gtk_css_provider_load_from_data)(
         app.css_provider,
         css.as_ptr().cast(),

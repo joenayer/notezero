@@ -154,6 +154,9 @@ pub(crate) enum LinuxCommandId {
     EditPaste,
     EditDelete,
     OpenSettings,
+    EditFont,
+    AccentSystem,
+    AccentPreset,
     ClearRecentFiles,
 }
 #[derive(Debug, Clone, Copy)]
@@ -218,6 +221,9 @@ pub(crate) const LINUX_PALETTE_COMMANDS: &[LinuxPaletteCommand] = palette_cmds! 
     C::ToggleAutoSave => ("File: Toggle Auto-Save", "");
     C::OpenContainingFolder => ("File: Open Containing Folder", "");
     C::OpenSettings => ("File: Open Settings File (settings.ini)", "");
+    C::EditFont => ("Edit: Font…", "");
+    C::AccentSystem => ("View: Accent — System (OS Theme)", "");
+    C::AccentPreset => ("View: Accent — Preset (NoteZero)", "");
     C::ToggleFollowTail => ("View: Toggle Follow Tail (Live Log Monitoring)", "");
     C::SelectAll => ("Edit: Select All", "Ctrl+A");
     C::EditCut => ("Edit: Cut Selection", "Ctrl+X");

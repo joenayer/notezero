@@ -8,34 +8,6 @@ use notezero::core::reader::{footnote_anchor_id, DocBlock, DocSpan, Document};
 use notezero::core::reader_math_visual::{layout_math_scene, MathScene};
 use notezero::core::settings::ThemeMode;
 
-/// Builds the GTK 3 CSS stylesheet for the active `ThemeMode` and zoom percentage.
-pub(crate) fn build_css(theme: ThemeMode, zoom_pct: i32) -> String {
-    let p = match theme {
-        ThemeMode::Dark => SemanticPalette::dark_mica(),
-        ThemeMode::Paper => SemanticPalette::warm_paper(),
-        ThemeMode::Light | ThemeMode::System => SemanticPalette::light_mica(),
-    };
-    let font_px = ((14 * zoom_pct.clamp(50, 300)) / 100).max(8);
-    format!(
-        "window, box, notebook, headerbar {{ background-color: {mica}; color: {fg}; }}\n\
-         textview, textview text {{ background-color: {canvas}; color: {fg}; font-size: {font_px}px; }}\n\
-         headerbar button, box button {{ background: {surface}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 10px; }}\n\
-         headerbar button:hover, box button:hover {{ background: {hover}; }}\n\
-         notebook header {{ background-color: {mica}; border-bottom: 1px solid {border}; }}\n\
-         notebook tab {{ padding: 6px 12px; color: {muted}; }}\n\
-         notebook tab:checked {{ background-color: {canvas}; color: {fg}; border-bottom: 2px solid {accent}; }}\n\
-         entry {{ background-color: {canvas}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 8px; }}\n",
-        mica = p.mica_base.to_css_hex(),
-        canvas = p.canvas_bg.to_css_hex(),
-        surface = p.pane_bg.to_css_hex(),
-        hover = p.hover_bg.to_css_hex(),
-        border = p.control_stroke.to_css_hex(),
-        fg = p.text_primary.to_css_hex(),
-        muted = p.text_secondary.to_css_hex(),
-        accent = p.accent.to_css_hex(),
-    )
-}
-
 use crate::linux::gtk_ffi::{cstr, GtkLib, GtkTextBuffer};
 
 const PANGO_WEIGHT_BOLD: c_int = 700;
