@@ -819,6 +819,7 @@ def main() -> int:
     check_v084_lossy_ansi_save_guard(errors)
     check_v084_linux_macro_record_case_bookmarks_guard(errors)
     check_v084_find_in_files_invalid_regex_guard(errors)
+    check_v084_linux_large_file_undo_redo_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -828,7 +829,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (127/127): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (128/128): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5539,6 +5540,64 @@ def check_v084_find_in_files_invalid_regex_guard(errors: list[str]) -> None:
         errors.append(
             "Rule 127: tests/cli_contract_tests.rs must define "
             "'fn issue_199_cli_and_mcp_find_in_files_reject_invalid_regex('"
+        )
+
+
+def check_v084_linux_large_file_undo_redo_guard(errors: list[str]) -> None:
+    """Rule 128: Linux GTK 3 large files (> 256 KiB, <= 16 MiB) must support lazy Undo/Redo and mark > 16 MiB budget exceeded (#200)."""
+    required_files = [
+        "src/core/undo.rs",
+        "src/linux/large_file_gtk.rs",
+        "src/linux/large_file_undo_gtk.rs",
+        "src/linux/source_highlight.rs",
+        "src/linux/reader_interactive.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 128: missing required file {rel}")
+            return
+        lines = [
+            ln for ln in path.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("//")
+        ]
+        sources[rel] = "\n".join(lines)
+
+    if "pub fn mark_budget_exceeded(" not in sources["src/core/undo.rs"]:
+        errors.append("Rule 128: src/core/undo.rs must define 'pub fn mark_budget_exceeded('")
+
+    for token in [
+        "pub(crate) fn needs_lazy_undo_seed(",
+        "pub(crate) fn seed_lazy_undo_baseline(",
+        "pub(crate) fn record_large_typing_edit(",
+        "pub(crate) unsafe fn connect_large_undo_signals(",
+        '"insert-text"',
+        '"delete-range"',
+        "pub(crate) unsafe fn finish_undo_redo_reload(",
+    ]:
+        if token not in sources["src/linux/large_file_undo_gtk.rs"]:
+            errors.append(f"Rule 128: src/linux/large_file_undo_gtk.rs must contain {token!r}")
+
+    for token in ["record_large_typing_edit(", "mark_budget_exceeded()"]:
+        if token not in sources["src/linux/large_file_gtk.rs"]:
+            errors.append(f"Rule 128: src/linux/large_file_gtk.rs must contain {token!r}")
+
+    if "connect_large_undo_signals(" not in sources["src/linux/source_highlight.rs"]:
+        errors.append(
+            "Rule 128: src/linux/source_highlight.rs connect_editor_assist() must call 'connect_large_undo_signals('"
+        )
+    if "finish_undo_redo_reload(" not in sources["src/linux/reader_interactive.rs"]:
+        errors.append(
+            "Rule 128: src/linux/reader_interactive.rs undo/redo must call 'finish_undo_redo_reload('"
+        )
+    if (
+        "fn issue_200_large_file_typing_supports_undo_redo_and_budget_notice("
+        not in sources["src/linux/large_file_undo_gtk.rs"]
+    ):
+        errors.append(
+            "Rule 128: src/linux/large_file_undo_gtk.rs must define "
+            "'fn issue_200_large_file_typing_supports_undo_redo_and_budget_notice('"
         )
 
 

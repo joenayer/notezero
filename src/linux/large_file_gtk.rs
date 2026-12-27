@@ -15,6 +15,12 @@ use crate::linux::gtk_ffi::{
 };
 use crate::linux::LinuxApp;
 
+#[path = "large_file_undo_gtk.rs"]
+mod undo_bridge;
+pub(crate) use undo_bridge::{
+    connect_large_undo_signals, finish_undo_redo_reload, record_large_typing_edit,
+};
+
 /// Files larger than 256 KiB trigger the large-file fast path (Source mode, no word wrap, lazy undo).
 pub(crate) const LARGE_FILE_THRESHOLD: usize = 256 * 1024;
 
@@ -65,7 +71,7 @@ pub(crate) fn new_tab_undo_stack(text: &str) -> UndoStack {
 /// Records an edit snapshot into `undo`, avoiding multi-MB clones above `MAX_SINGLE_UNDO_BYTES`.
 pub(crate) fn record_tab_undo_snapshot(undo: &mut UndoStack, text: &str) {
     if text.len() > MAX_SINGLE_UNDO_BYTES {
-        undo.clear_saved();
+        undo.mark_budget_exceeded();
         return;
     }
     if undo.is_empty() {
@@ -77,7 +83,7 @@ pub(crate) fn record_tab_undo_snapshot(undo: &mut UndoStack, text: &str) {
 /// Records a `before -> after` transition into `undo`, avoiding multi-MB clones above 16 MiB.
 pub(crate) fn record_tab_undo_transition(undo: &mut UndoStack, before: &str, after: &str) {
     if before.len() > MAX_SINGLE_UNDO_BYTES || after.len() > MAX_SINGLE_UNDO_BYTES {
-        undo.clear_saved();
+        undo.mark_budget_exceeded();
         return;
     }
     let _ = undo.record_transition(before, after.to_owned());
@@ -439,8 +445,8 @@ pub(crate) unsafe fn sync_reader_pane(app: &mut LinuxApp, idx: usize) {
     tab.reader_rendered = true;
 }
 
-/// Fast path for `on_buffer_changed` on large unfolded buffers (> 256 KiB): avoids copying the
-/// entire buffer out of GTK on every keystroke. Returns `true` if handled.
+/// Fast path for `on_buffer_changed` on large unfolded buffers (> 256 KiB): records bounded
+/// undo snapshots up to `MAX_SINGLE_UNDO_BYTES` (16 MiB) and skips copies above 16 MiB (#200).
 pub(crate) unsafe fn try_handle_large_buffer_change(
     app: &mut LinuxApp,
     idx: usize,
@@ -455,17 +461,20 @@ pub(crate) unsafe fn try_handle_large_buffer_change(
     }
     let prev_chars = app.tabs[idx].stats.chars;
     let prev_bytes = app.tabs[idx].stats.bytes;
-    app.tabs[idx].undo.clear_saved();
-    app.tabs[idx].dirty = true;
-    app.tabs[idx].full_text.clear();
-    app.tabs[idx].stats.chars = char_count;
-    app.tabs[idx].stats.bytes = if char_count >= prev_chars {
+    let est_bytes = if char_count >= prev_chars {
         prev_bytes.saturating_add(char_count - prev_chars)
     } else {
         prev_bytes
             .saturating_sub(prev_chars - char_count)
             .max(char_count)
     };
+    let gtk = &app.gtk;
+    let actual_bytes =
+        record_large_typing_edit(&mut app.tabs[idx].undo, est_bytes, || gtk.read_buffer(buf));
+    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].full_text.clear();
+    app.tabs[idx].stats.chars = char_count;
+    app.tabs[idx].stats.bytes = actual_bytes.unwrap_or(est_bytes);
     app.status_notice = None;
     crate::linux::session_io::mark_session_dirty(app);
     if app.active_index() == Some(idx) {
@@ -536,7 +545,7 @@ mod tests {
     fn issue_150_parse_reader_document_capped_truncates_large_json_with_badge() {
         let mut cache = IncrementalReaderCache::new();
         let line = "{\"hospital\":\"NYP\",\"code\":\"99213\",\"rate\":123.45}\n";
-        let big = line.repeat(8000); // ~384 KiB > 256 KiB
+        let big = line.repeat(8000);
         let doc = parse_reader_document_capped(&mut cache, &big, 20 << 20, Some("mrf.json"), true);
         match doc.blocks.first() {
             Some(DocBlock::Badge { label, ok, detail }) => {
@@ -568,9 +577,7 @@ mod tests {
         let (utf8, _, _, ustats) = fast_decode_owned("café\r\n日本語".as_bytes().to_vec(), None);
         assert_eq!(utf8, "café\n日本語");
         assert_eq!(ustats.lines, 2);
-
-        let prefix = slice_reader_prefix("ab\n€€€€", 5);
-        assert_eq!(prefix, "ab\n");
+        assert_eq!(slice_reader_prefix("ab\n€€€€", 5), "ab\n");
         let mut cache = IncrementalReaderCache::new();
         let small = parse_reader_document_capped(&mut cache, "# Hi\n", 5, Some("a.md"), true);
         assert!(!matches!(
@@ -579,13 +586,12 @@ mod tests {
         ));
         assert_eq!(format_file_size(1536), "2 KB");
         assert_eq!(format_file_size(20 * 1024 * 1024), "20.0 MB");
-
         let mut undo = UndoStack::new("init".to_owned());
         let huge = "x".repeat(MAX_SINGLE_UNDO_BYTES + 1);
         record_tab_undo_snapshot(&mut undo, &huge);
-        assert!(!undo.is_at_saved());
+        assert!(!undo.is_at_saved() && undo.is_budget_exceeded());
         let mut undo2 = UndoStack::new("init".to_owned());
         record_tab_undo_transition(&mut undo2, "init", &huge);
-        assert!(!undo2.is_at_saved());
+        assert!(!undo2.is_at_saved() && undo2.is_budget_exceeded());
     }
 }
