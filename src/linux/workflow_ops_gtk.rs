@@ -172,7 +172,9 @@ pub(crate) unsafe fn insert_time_date_active(app: &mut LinuxApp) {
     }
 
     let edited_visible = app.gtk.read_buffer(src_buf);
-    let new_text = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &edited_visible);
+    let reconciled = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &edited_visible);
+    fold_gutter_gtk::sync_reprojected_if_needed(app, idx, &edited_visible, &reconciled);
+    let new_text = reconciled.full_text;
     source_highlight::refresh_tab_syntax(app, idx);
     record_undo_transition(&mut app.tabs[idx], &old_text, &new_text);
     app.last_find_char_offset = None;

@@ -134,25 +134,125 @@ pub(crate) unsafe fn tab_full_text(gtk: &crate::linux::gtk_ffi::GtkLib, tab: &Li
     }
 }
 
-/// Returns the authoritative full document text for `tab`, reconciling edits if folded.
-pub(crate) fn reconcile_linux_edit(tab: &mut LinuxTab, edited_visible: &str) -> String {
-    if tab.fold.collapsed_lines().is_empty() {
+/// Outcome of reconciling an edit from the projected GTK buffer against `tab.full_text` and
+/// `tab.fold`. When `reprojected_visible` is `Some(text)`, one or more collapsed regions
+/// auto-unfolded (or changed projection) so the caller must reload `GtkTextBuffer` with `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReconciledLinuxEdit {
+    pub(crate) full_text: String,
+    pub(crate) reprojected_visible: Option<String>,
+}
+
+/// Pure reconciliation helper: merges `edited_visible` into `full_text` / `fold` and returns
+/// `reprojected_visible = Some(...)` whenever the post-edit visible projection diverges from
+/// `edited_visible` (for example, when editing a folded header line auto-unfolds its body).
+pub(crate) fn reconcile_fold_projection(
+    full_text: &mut String,
+    fold: &mut notezero::core::code_fold::FoldState,
+    path: Option<&str>,
+    edited_visible: &str,
+) -> ReconciledLinuxEdit {
+    if fold.collapsed_lines().is_empty() {
         if crate::linux::large_file_gtk::is_large_file(edited_visible.len()) {
-            tab.full_text.clear();
-            return edited_visible.to_owned();
+            full_text.clear();
+            return ReconciledLinuxEdit {
+                full_text: edited_visible.to_owned(),
+                reprojected_visible: None,
+            };
         }
-        tab.full_text = edited_visible.to_owned();
-        return tab.full_text.clone();
+        *full_text = edited_visible.to_owned();
+        return ReconciledLinuxEdit {
+            full_text: full_text.clone(),
+            reprojected_visible: None,
+        };
     }
-    let path = tab.path.clone();
-    let merged = reconcile_projected_edit(
-        &tab.full_text,
-        edited_visible,
+    let merged = reconcile_projected_edit(full_text, edited_visible, fold, path);
+    *full_text = merged.clone();
+    let expected_visible = if !fold.collapsed_lines().is_empty() {
+        let regions = tab_fold_regions(&merged, path);
+        project_editable_view(&merged, &regions, fold).text
+    } else {
+        merged.clone()
+    };
+    let reprojected_visible = (expected_visible != edited_visible).then_some(expected_visible);
+    ReconciledLinuxEdit {
+        full_text: merged,
+        reprojected_visible,
+    }
+}
+
+/// Maps a UTF-8 char offset in `edited_visible` to its corresponding char offset in
+/// `new_projected` after one or more folded regions auto-unfolded.
+pub(crate) fn map_caret_offset_after_reproject(
+    edited_visible: &str,
+    new_projected: &str,
+    old_char_offset: usize,
+) -> usize {
+    let mut common_prefix = 0usize;
+    for (a, b) in edited_visible.chars().zip(new_projected.chars()) {
+        if a != b {
+            break;
+        }
+        common_prefix += 1;
+    }
+    let new_len = new_projected.chars().count();
+    if old_char_offset <= common_prefix {
+        return old_char_offset.min(new_len);
+    }
+    let old_len = edited_visible.chars().count();
+    let tail = old_len.saturating_sub(old_char_offset.min(old_len));
+    new_len.saturating_sub(tail)
+}
+
+/// Returns the authoritative full document text for `tab`, reconciling edits if folded.
+pub(crate) fn reconcile_linux_edit(
+    tab: &mut LinuxTab,
+    edited_visible: &str,
+) -> ReconciledLinuxEdit {
+    reconcile_fold_projection(
+        &mut tab.full_text,
         &mut tab.fold,
-        path.as_deref(),
-    );
-    tab.full_text = merged.clone();
-    merged
+        tab.path.as_deref(),
+        edited_visible,
+    )
+}
+
+/// Reloads `GtkTextBuffer` with `reconciled.reprojected_visible` (preserving caret offset under
+/// `SuppressChangeGuard`) whenever an edit auto-unfolded a collapsed region.
+pub(crate) unsafe fn sync_reprojected_if_needed(
+    app: &mut LinuxApp,
+    idx: usize,
+    edited_visible: &str,
+    reconciled: &ReconciledLinuxEdit,
+) {
+    let Some(projected) = reconciled.reprojected_visible.as_deref() else {
+        return;
+    };
+    let Some(tab) = app.tabs.get(idx) else {
+        return;
+    };
+    if tab.src_view.is_null() {
+        return;
+    }
+    let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
+    if src_buf.is_null() {
+        return;
+    }
+    let mark = (app.gtk.gtk_text_buffer_get_insert)(src_buf);
+    let old_off = if !mark.is_null() {
+        let mut old_iter = GtkTextIter::zeroed();
+        (app.gtk.gtk_text_buffer_get_iter_at_mark)(src_buf, &mut old_iter, mark);
+        (app.gtk.gtk_text_iter_get_offset)(&old_iter).max(0) as usize
+    } else {
+        0
+    };
+    let new_off = map_caret_offset_after_reproject(edited_visible, projected, old_off);
+    let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+    app.gtk.write_buffer(src_buf, projected);
+    let mut new_iter = GtkTextIter::zeroed();
+    let off_i32 = i32::try_from(new_off).unwrap_or(i32::MAX);
+    (app.gtk.gtk_text_buffer_get_iter_at_offset)(src_buf, &mut new_iter, off_i32);
+    (app.gtk.gtk_text_buffer_select_range)(src_buf, &new_iter, &new_iter);
 }
 
 /// Re-projects `tab.full_text` into `tab.src_view` according to `tab.fold` without triggering
@@ -456,36 +556,5 @@ pub(crate) unsafe fn read_gtk_clipboard(app: &LinuxApp) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use notezero::core::code_fold::FoldState;
-    use notezero::core::settings::ThemeMode;
-
-    #[test]
-    fn linux_fold_gutter_lossless_projection_and_reconcile() {
-        let src = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nfn b() {\n    let z = 3;\n}\n";
-        let regions = tab_fold_regions(src, Some("demo.rs"));
-        assert_eq!(regions.len(), 2);
-        let mut fold = FoldState::default();
-        assert_eq!(fold.toggle_at(&regions, regions[0].start_line), Some(true));
-        let proj = project_editable_view(src, &regions, &fold);
-        assert!(proj.text.contains("fn a() {"));
-        assert!(!proj.text.contains("let x = 1;"));
-        let edited = proj.text.replace("let z = 3;", "let z = 99;");
-        let merged = reconcile_projected_edit(src, &edited, &mut fold, Some("demo.rs"));
-        assert!(merged.contains("let x = 1;"));
-        assert!(merged.contains("let y = 2;"));
-        assert!(merged.contains("let z = 99;"));
-    }
-
-    #[test]
-    fn linux_gutter_palette_rgb_stays_in_unit_range() {
-        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Paper] {
-            let pal = SemanticPalette::for_theme(mode, true);
-            let (r, g, b) = rgb_to_cairo(pal.accent);
-            assert!((0.0..=1.0).contains(&r));
-            assert!((0.0..=1.0).contains(&g));
-            assert!((0.0..=1.0).contains(&b));
-        }
-    }
-}
+#[path = "fold_gutter_gtk_tests.rs"]
+mod tests;
