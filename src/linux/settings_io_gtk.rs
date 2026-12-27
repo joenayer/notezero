@@ -8,6 +8,7 @@
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::session::MAX_DRAFT_BYTES;
 use notezero::core::settings::{ReaderMode, Settings, ThemeMode};
 
@@ -243,7 +244,7 @@ pub(crate) unsafe fn collect_exit_prompt_indices(app: &LinuxApp) -> Vec<usize> {
         .tabs
         .iter()
         .map(|t| {
-            if !t.dirty {
+            if !is_tab_unsaved(t.dirty, t.meta_dirty, false) {
                 return (false, 0);
             }
             if !zero_prompt {

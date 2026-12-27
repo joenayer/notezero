@@ -393,11 +393,13 @@ mod tests {
 
     #[test]
     fn rule_135_diff_document_applies_secret_shield_when_enabled() {
-        let token = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].concat();
-        let disk = "API_URL=https://example.com\nTOKEN=old_placeholder\n";
-        let local = format!("API_URL=https://example.com\nTOKEN={token}\n");
+        let local_tok = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].concat();
+        let disk_tok = ["ghp", "_", "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"].concat();
+        let ctx_tok = ["ghp", "_", "M1n2O3p4Q5r6S7t8U9v0W1x2Y3z4A5b6C7d8"].concat();
+        let disk = format!("CTX_KEY={ctx_tok}\nDISK_KEY={disk_tok}\n");
+        let local = format!("CTX_KEY={ctx_tok}\nTOKEN={local_tok}\n");
 
-        let mut masked_doc = diff_document("env.txt", &local, disk);
+        let mut masked_doc = diff_document("env.txt", &local, &disk);
         apply_secret_shield(&mut masked_doc, true);
         let masked_lines: Vec<&str> = masked_doc
             .blocks
@@ -410,15 +412,29 @@ mod tests {
         assert!(
             masked_lines
                 .iter()
-                .any(|l| l.starts_with("-TOKEN=") && !l.contains(&token) && l.contains("••")),
+                .any(|l| l.starts_with("-TOKEN=") && !l.contains(&local_tok) && l.contains("••")),
             "Expected -TOKEN= diff line with masked secret, got: {masked_lines:?}"
         );
         assert!(
-            masked_lines.iter().all(|l| !l.contains(&token)),
-            "Raw secret token must not appear in masked diff lines: {masked_lines:?}"
+            masked_lines
+                .iter()
+                .any(|l| l.starts_with("+DISK_KEY=") && !l.contains(&disk_tok) && l.contains("••")),
+            "Expected +DISK_KEY= diff line with masked secret, got: {masked_lines:?}"
+        );
+        assert!(
+            masked_lines
+                .iter()
+                .any(|l| l.starts_with(" CTX_KEY=") && !l.contains(&ctx_tok) && l.contains("••")),
+            "Expected context CTX_KEY= diff line with masked secret, got: {masked_lines:?}"
+        );
+        assert!(
+            masked_lines.iter().all(|l| !l.contains(&local_tok)
+                && !l.contains(&disk_tok)
+                && !l.contains(&ctx_tok)),
+            "Raw secret tokens must not appear in masked diff lines: {masked_lines:?}"
         );
 
-        let mut unmasked_doc = diff_document("env.txt", &local, disk);
+        let mut unmasked_doc = diff_document("env.txt", &local, &disk);
         apply_secret_shield(&mut unmasked_doc, false);
         let unmasked_lines: Vec<&str> = unmasked_doc
             .blocks
@@ -429,8 +445,10 @@ mod tests {
             })
             .collect();
         assert!(
-            unmasked_lines.iter().any(|l| l.contains(&token)),
-            "Expected raw secret token when mask_secrets=false, got: {unmasked_lines:?}"
+            unmasked_lines.iter().any(|l| l.contains(&local_tok))
+                && unmasked_lines.iter().any(|l| l.contains(&disk_tok))
+                && unmasked_lines.iter().any(|l| l.contains(&ctx_tok)),
+            "Expected raw secret tokens when mask_secrets=false, got: {unmasked_lines:?}"
         );
     }
 }

@@ -1,8 +1,8 @@
 //! Linux GTK 3 keyboard shortcuts, unsaved-changes close prompt, and tab closing.
-
 use std::ffi::{c_int, c_uint};
 
 use notezero::core::encoding::{Encoding, LineEnding};
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::settings::{step_zoom, ReaderMode, ThemeMode};
 
 use crate::linux::find_bar::find_in_active;
@@ -11,7 +11,7 @@ use crate::linux::gtk_ffi::{
     GTK_RESPONSE_CANCEL, GTK_RESPONSE_NO, GTK_RESPONSE_YES, GTK_WRAP_NONE, GTK_WRAP_WORD,
 };
 use crate::linux::reader_interactive::{redo_active_tab, undo_active_tab};
-use crate::linux::{session_io, tab_ops_gtk, LinuxApp};
+use crate::linux::{json_fmt_gtk, session_io, tab_ops_gtk, LinuxApp};
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;
 const GDK_KEY_TAB: c_uint = 0xff09;
@@ -117,7 +117,7 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
         return;
     };
     let target_view = app.tabs[idx].src_view;
-    if app.tabs[idx].dirty {
+    if is_tab_unsaved(app.tabs[idx].dirty, app.tabs[idx].meta_dirty, false) {
         let title = app.tabs[idx].title.clone();
         let resp =
             prompt_unsaved_changes(app, &format!("Save changes to \"{title}\" before closing?"));
@@ -135,7 +135,11 @@ pub(crate) unsafe fn close_active_tab(app: &mut LinuxApp) {
                 let Some(post_idx) = app.tabs.iter().position(|t| t.src_view == target_view) else {
                     return;
                 };
-                if app.tabs[post_idx].dirty {
+                if is_tab_unsaved(
+                    app.tabs[post_idx].dirty,
+                    app.tabs[post_idx].meta_dirty,
+                    false,
+                ) {
                     return;
                 }
                 idx = post_idx;
@@ -173,28 +177,25 @@ pub(crate) unsafe extern "C" fn on_delete_event(
         session_io::save_session_journal(app);
         return 0;
     }
-    // Snapshot stable widget handles BEFORE the modal dialog runs so reentrant tab list
-    // mutations during prompt_unsaved_changes can never cause out-of-bounds indexing.
     let prompt_views: Vec<GPointer> = prompt_indices
         .iter()
         .map(|&i| app.tabs[i].src_view)
         .collect();
-    let prompt_count = prompt_views.len();
-    let resp = prompt_unsaved_changes(
-        app,
-        &format!("You have {prompt_count} unsaved tab(s). Save before exiting?"),
+    let msg = format!(
+        "You have {} unsaved tab(s). Save before exiting?",
+        prompt_views.len()
     );
+    let resp = prompt_unsaved_changes(app, &msg);
     match decide_unsaved_close(resp) {
         UnsavedCloseDecision::DiscardAndClose => {
             for view in prompt_views {
                 if let Some(tab) = app.tabs.iter_mut().find(|t| t.src_view == view) {
                     tab.dirty = false;
+                    tab.meta_dirty = false;
                     if tab.path.is_none() {
                         let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
-                        {
-                            let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
-                            app.gtk.write_buffer(src_buf, "");
-                        }
+                        let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
+                        app.gtk.write_buffer(src_buf, "");
                     }
                 }
             }
@@ -203,12 +204,18 @@ pub(crate) unsafe extern "C" fn on_delete_event(
         }
         UnsavedCloseDecision::SaveAndClose => {
             for view in prompt_views {
-                let Some(i) = app.tabs.iter().position(|t| t.src_view == view && t.dirty) else {
+                let Some(i) = app.tabs.iter().position(|t| {
+                    t.src_view == view && is_tab_unsaved(t.dirty, t.meta_dirty, false)
+                }) else {
                     continue;
                 };
                 (app.gtk.gtk_notebook_set_current_page)(app.notebook, i as c_int);
                 app.save_active(false);
-                if app.tabs.iter().any(|t| t.src_view == view && t.dirty) {
+                if app
+                    .tabs
+                    .iter()
+                    .any(|t| t.src_view == view && is_tab_unsaved(t.dirty, t.meta_dirty, false))
+                {
                     return 1;
                 }
             }
@@ -429,10 +436,7 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             1
         }
         Some('j') if shift && !alt => {
-            crate::linux::json_fmt_gtk::run_json_action_active(
-                app,
-                crate::linux::json_fmt_gtk::JsonTransformKind::Pretty,
-            );
+            json_fmt_gtk::run_json_action_active(app, json_fmt_gtk::JsonTransformKind::Pretty);
             1
         }
         Some('b') if !shift && !alt => {
@@ -511,22 +515,18 @@ pub(crate) unsafe fn open_find_bar(app: &mut LinuxApp, show_replace: bool) {
 pub(crate) unsafe extern "C" fn on_new_tab(_w: GPointer, data: GPointer) {
     (&mut *(data as *mut LinuxApp)).add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
 }
-
 pub(crate) unsafe extern "C" fn on_close_tab(_w: GPointer, data: GPointer) {
     close_active_tab(&mut *(data as *mut LinuxApp));
 }
-
 pub(crate) unsafe extern "C" fn on_open(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     if let Some(p) = app.choose_file(GTK_FILE_CHOOSER_ACTION_OPEN, "Open File") {
         app.open_path(&p);
     }
 }
-
 pub(crate) unsafe extern "C" fn on_save(_w: GPointer, data: GPointer) {
     (&mut *(data as *mut LinuxApp)).save_active(false);
 }
-
 pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
     let app = &mut *(data as *mut LinuxApp);
     let next = match app.mode {
@@ -536,7 +536,6 @@ pub(crate) unsafe extern "C" fn on_toggle_mode(_w: GPointer, data: GPointer) {
     };
     crate::linux::settings_io_gtk::apply_user_mode(app, next);
 }
-
 pub(crate) unsafe extern "C" fn on_toggle_theme(_w: GPointer, data: GPointer) {
     cycle_theme(&mut *(data as *mut LinuxApp));
 }
@@ -576,14 +575,9 @@ mod tests {
     #[test]
     fn issue_159_unsaved_dialog_escape_and_delete_event_cancel() {
         use crate::linux::gtk_ffi::GTK_RESPONSE_DELETE_EVENT;
-        assert_eq!(
-            decide_unsaved_close(GTK_RESPONSE_YES),
-            UnsavedCloseDecision::SaveAndClose
-        );
-        assert_eq!(
-            decide_unsaved_close(GTK_RESPONSE_NO),
-            UnsavedCloseDecision::DiscardAndClose
-        );
+        use UnsavedCloseDecision as D;
+        assert_eq!(decide_unsaved_close(GTK_RESPONSE_YES), D::SaveAndClose);
+        assert_eq!(decide_unsaved_close(GTK_RESPONSE_NO), D::DiscardAndClose);
         for cancel in [
             GTK_RESPONSE_DELETE_EVENT,
             GTK_RESPONSE_CANCEL,

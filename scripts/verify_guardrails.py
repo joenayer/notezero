@@ -827,6 +827,7 @@ def main() -> int:
     check_v084_win32_dirty_preserves_meta_dirty_guard(errors)
     check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors)
     check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors)
+    check_v084_linux_watcher_and_exit_meta_dirty_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -836,7 +837,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (135/135): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (136/136): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5925,6 +5926,56 @@ def check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors: list[str
         if collapsed_pf.count("is_tab_unsaved(") < 3:
             errors.append(
                 "Rule 135: src/win32/parity_features.rs must call is_tab_unsaved(...) in on_auto_save_timer (pre- and post-sync) and toggle_auto_save"
+            )
+
+
+def check_v084_linux_watcher_and_exit_meta_dirty_guard(errors: list[str]) -> None:
+    """Rule 136: Linux file watcher, close/exit prompts, and DiscardAndClose honor meta_dirty via shared is_tab_unsaved (Win32 parity), and DiffLine tests cover Removed/Added/Context."""
+    required_tokens = [
+        (
+            "src/linux/watch_and_compare_gtk.rs",
+            "is_tab_unsaved(t.dirty, t.meta_dirty, false)",
+        ),
+        (
+            "src/linux/settings_io_gtk.rs",
+            "!is_tab_unsaved(t.dirty, t.meta_dirty, false)",
+        ),
+        (
+            "src/linux/actions.rs",
+            "is_tab_unsaved(app.tabs[idx].dirty, app.tabs[idx].meta_dirty, false)",
+        ),
+        (
+            "src/linux/actions.rs",
+            "is_tab_unsaved(app.tabs[post_idx].dirty, app.tabs[post_idx].meta_dirty, false)",
+        ),
+        (
+            "src/linux/actions.rs",
+            "tab.meta_dirty = false;",
+        ),
+        (
+            "src/core/file_watch.rs",
+            "fn rule_136_external_change_treats_meta_dirty_as_conflict_not_autoreload(",
+        ),
+        (
+            "src/core/diff_engine.rs",
+            "l.starts_with(\"+DISK_KEY=\")",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 136: missing {rel}")
+            continue
+        collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if token not in collapsed:
+            errors.append(f"Rule 136: {rel} must contain {token!r}")
+
+    actions = ROOT / "src/linux/actions.rs"
+    if actions.is_file():
+        collapsed_actions = re.sub(r"\s+", " ", actions.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if collapsed_actions.count("is_tab_unsaved(t.dirty, t.meta_dirty, false)") < 2:
+            errors.append(
+                "Rule 136: src/linux/actions.rs SaveAndClose must check is_tab_unsaved(t.dirty, t.meta_dirty, false) in both position and post-save checks"
             )
 
 
