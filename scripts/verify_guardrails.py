@@ -835,6 +835,7 @@ def main() -> int:
     check_v084_win32_sync_and_clear_dirty_parity_guard(errors)
     check_v084_linux_clear_dirty_parity_guard(errors)
     check_v084_cross_platform_mark_meta_dirty_parity_guard(errors)
+    check_v084_core_save_reload_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -844,7 +845,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (143/143): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (144/144): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6593,6 +6594,89 @@ def check_v084_cross_platform_mark_meta_dirty_parity_guard(errors: list[str]) ->
                 errors.append(
                     f"Rule 143: {rel} must not manually set .meta_dirty = true outside mark_meta_dirty(&mut self)"
                 )
+
+
+def check_v084_core_save_reload_parity_guard(errors: list[str]) -> None:
+    """Rule 144: Shared src/core/file_watch.rs helpers must unify Linux/Win32 save title derivation, lossless auto-save encoding, and reload undo reset."""
+    files = [
+        "src/core/file_watch.rs",
+        "src/linux/reader_interactive.rs",
+        "src/linux/window_and_tail_gtk.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+        "src/win32/commands_file.rs",
+        "src/win32/parity_features.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 144: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    core_src = collapsed["src/core/file_watch.rs"]
+    for tok in (
+        "pub fn saved_tab_title(path: &str) -> String",
+        "pub fn encode_lossless_save_bytes(",
+        "pub fn reset_undo_for_reload(",
+        "fn rule_144_core_save_reload_helpers_parity(",
+    ):
+        if tok not in core_src:
+            errors.append(f"Rule 144: src/core/file_watch.rs must define {tok!r}")
+
+    fn_checks = [
+        (
+            "src/linux/reader_interactive.rs",
+            "pub(crate) unsafe fn save_active_tab(",
+            ("saved_tab_title(&path)",),
+            ("Path::new(&path).file_name()",),
+        ),
+        (
+            "src/win32/commands_file.rs",
+            "pub(crate) fn save_tab(",
+            ("saved_tab_title(&path)",),
+            ("Path::new(&path).file_name()",),
+        ),
+        (
+            "src/linux/window_and_tail_gtk.rs",
+            "unsafe fn autosave_dirty_tabs(",
+            ("encode_lossless_save_bytes(",),
+            ("encode_bytes(",),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn on_auto_save_timer(",
+            ("encode_lossless_save_bytes(",),
+            ("encode_bytes(",),
+        ),
+        (
+            "src/linux/watch_and_compare_gtk.rs",
+            "pub(crate) unsafe fn reload_tab_from_disk_inner(",
+            ("reset_undo_for_reload(",),
+            ("reader_interactive::new_undo_stack(",),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn reload_active_tab_from_disk(",
+            ("reset_undo_for_reload(",),
+            ("tab.undo.reset(",),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 144: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 144: {rel} {sig!r} must call {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 144: {rel} {sig!r} must not duplicate {bad!r} (use shared src/core/file_watch.rs helper)")
 
 
 if __name__ == "__main__":

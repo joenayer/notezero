@@ -3,7 +3,11 @@
 //! Tracks both modification timestamp (seconds + subsec nanos) and byte size so rapid
 //! edits by external AI agents within the same filesystem timestamp tick are still caught.
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::core::encoding::{encode_bytes, Encoding, LineEnding};
+use crate::core::undo::UndoStack;
 
 /// Lightweight snapshot of a file's on-disk identity (mtime + byte size).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +79,40 @@ pub fn evaluate_external_change(
     ExternalChangeAction::NotifyConflict(now)
 }
 
+/// Derives the display tab title from a saved file path, falling back to `path` when no filename component exists.
+pub fn saved_tab_title(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// Encodes `text` with `encoding` and `line_ending`, returning `None` if ANSI encoding would
+/// replace any Unicode character with `?`. Used by background Auto-Save paths so Unicode text
+/// is never silently corrupted.
+pub fn encode_lossless_save_bytes(
+    text: &str,
+    encoding: Encoding,
+    line_ending: LineEnding,
+) -> Option<Vec<u8>> {
+    let (bytes, lossy) = encode_bytes(text, encoding, line_ending);
+    if lossy {
+        None
+    } else {
+        Some(bytes)
+    }
+}
+
+/// Resets a tab's undo stack after reloading text from disk, avoiding multi-MB clones for large files.
+pub fn reset_undo_for_reload(undo: &mut UndoStack, text: &str, is_large: bool) {
+    if is_large {
+        *undo = UndoStack::new_empty();
+    } else {
+        undo.reset(text.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +154,41 @@ mod tests {
             ),
             ExternalChangeAction::AutoReload(new_stamp)
         );
+    }
+
+    #[test]
+    fn rule_144_core_save_reload_helpers_parity() {
+        // 1. saved_tab_title derives filename cleanly and falls back on root/empty paths.
+        assert_eq!(saved_tab_title("/tmp/notes/readme.md"), "readme.md");
+        assert_eq!(saved_tab_title("plain.txt"), "plain.txt");
+        assert_eq!(saved_tab_title("/"), "/");
+
+        // 2. encode_lossless_save_bytes preserves lossless UTF-8/ANSI + EOL and rejects lossy ANSI.
+        assert_eq!(
+            encode_lossless_save_bytes("a\nb", Encoding::Utf8, LineEnding::Crlf),
+            Some(b"a\r\nb".to_vec())
+        );
+        assert_eq!(
+            encode_lossless_save_bytes("café\n", Encoding::Ansi, LineEnding::Lf),
+            Some(vec![b'c', b'a', b'f', 0xE9, b'\n'])
+        );
+        assert_eq!(
+            encode_lossless_save_bytes("日本語 🚀", Encoding::Ansi, LineEnding::Lf),
+            None
+        );
+        assert!(encode_lossless_save_bytes("日本語 🚀", Encoding::Utf8, LineEnding::Lf).is_some());
+
+        // 3. reset_undo_for_reload resets small buffers to clean saved state and empties large buffers.
+        let mut undo = UndoStack::new("initial".to_owned());
+        let _ = undo.push("edited".to_owned());
+        assert!(!undo.is_at_saved());
+        reset_undo_for_reload(&mut undo, "reloaded", false);
+        assert!(undo.is_at_saved());
+        assert!(!undo.can_undo());
+        assert!(!undo.is_empty());
+
+        reset_undo_for_reload(&mut undo, "large_reloaded", true);
+        assert!(undo.is_empty());
+        assert!(!undo.can_undo());
     }
 }

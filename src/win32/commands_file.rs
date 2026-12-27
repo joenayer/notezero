@@ -1,7 +1,5 @@
 //! File open/save/close, drag-and-drop, Win32 clipboard, and UTF-16 offset helpers for `AppState`.
 
-use std::path::Path;
-
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
@@ -14,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindo
 use notezero::core::encoding::{
     compute_stats, convert_line_ending, encode_bytes, Encoding, LineEnding,
 };
-use notezero::core::file_watch::FileStamp;
+use notezero::core::file_watch::{saved_tab_title, FileStamp};
 use notezero::core::reader::{detect_format, extract_outline, Document};
 use notezero::core::settings::ReaderMode;
 
@@ -214,11 +212,7 @@ impl AppState {
             show_info(self.hwnd, "Save Failed", &err);
             return false;
         }
-        let title = Path::new(&path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&path)
-            .to_owned();
+        let title = saved_tab_title(&path);
         let parse_now = self.settings.reader_mode != ReaderMode::Source;
         let tab = &mut self.tabs[idx];
         tab.path = Some(path.clone());
