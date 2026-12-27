@@ -5,7 +5,7 @@ mod large_file;
 
 use large_file::{
     fast_decode_owned, fast_utf16_crlf_nul, format_file_size, initial_view_mode, is_large_file,
-    merge_hydrated_prefix, next_chunk_end, parse_reader_document, slice_reader_prefix,
+    merge_hydrated_prefix, next_chunk_end, parse_reader_document_with_options, slice_reader_prefix,
     utf16_crlf_offset_in_lf, visible_block_range, HYDRATE_CHUNK_BYTES, INITIAL_EDIT_CHUNK_BYTES,
     LARGE_FILE_THRESHOLD, READER_PREVIEW_MAX_BYTES, VIEWPORT_CULL_MARGIN_DP,
 };
@@ -111,7 +111,7 @@ fn parse_reader_document_caps_large_file_with_banner() {
     let large = section.repeat((READER_PREVIEW_MAX_BYTES / section.len()) + 5);
     assert!(large.len() > READER_PREVIEW_MAX_BYTES);
 
-    let doc = parse_reader_document(&large, Some("huge.md"));
+    let doc = parse_reader_document_with_options(&large, Some("huge.md"), true);
     assert!(!doc.blocks.is_empty());
     match &doc.blocks[0] {
         DocBlock::Badge { label, ok, detail } => {
@@ -313,5 +313,29 @@ fn large_file_caret_byte_tracks_utf8_and_exceeds_256kib() {
     assert_eq!(
         large_file::resolve_caret_byte_mode(&big, 0, 10_001, 11, false, 42, true),
         42
+    );
+}
+
+#[test]
+fn rule_134_parse_reader_document_with_options_honors_mask_secrets_flag() {
+    let sample = "key = AKIAIOSFODNN7EXAMPLE\n";
+    let masked = parse_reader_document_with_options(sample, Some("notes.md"), true);
+    let has_masked = masked.blocks.iter().any(|b| match b {
+        DocBlock::Paragraph { spans, .. } => spans.iter().any(|s| s.style.secret_raw.is_some()),
+        _ => false,
+    });
+    assert!(
+        has_masked,
+        "mask_secrets=true must mask detected secrets in Reader View"
+    );
+
+    let unmasked = parse_reader_document_with_options(sample, Some("notes.md"), false);
+    let has_unmasked_secret_pill = unmasked.blocks.iter().any(|b| match b {
+        DocBlock::Paragraph { spans, .. } => spans.iter().any(|s| s.style.secret_raw.is_some()),
+        _ => false,
+    });
+    assert!(
+        !has_unmasked_secret_pill,
+        "mask_secrets=false must leave secrets unmasked (reopen_closed_tab parity)"
     );
 }

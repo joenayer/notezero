@@ -15,7 +15,7 @@ use crate::linux::watch_and_compare_gtk::reload_tab_from_disk_inner;
 
 /// Returns true when an open tab has unsaved text or metadata (Encoding/EOL) edits.
 pub(crate) fn is_tab_unsaved_for_replace(dirty: bool, meta_dirty: bool) -> bool {
-    dirty || meta_dirty
+    notezero::core::find_in_files::is_tab_unsaved(dirty, meta_dirty, false)
 }
 
 /// Returns true when an open tab is clean and its canonical path was written by Replace in Files.

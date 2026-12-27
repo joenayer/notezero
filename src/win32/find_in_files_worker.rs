@@ -325,7 +325,11 @@ pub(crate) fn reload_clean_tabs_after_replace(app: &mut AppState, modified: &[Pa
     let mod_keys: Vec<String> = modified.iter().map(|p| canonical_key(p)).collect();
     let mut active_reloaded = false;
     for (idx, tab) in app.tabs.iter_mut().enumerate() {
-        if tab.dirty || tab.editor_dirty {
+        if notezero::core::find_in_files::is_tab_unsaved(
+            tab.dirty,
+            tab.meta_dirty,
+            tab.editor_dirty,
+        ) {
             continue;
         }
         let Some(ref p) = tab.path else {
@@ -391,7 +395,9 @@ pub(crate) fn collect_fif_launch_context(app: &AppState) -> (String, OpenBufferL
     let dirty_open_paths: Vec<PathBuf> = app
         .tabs
         .iter()
-        .filter(|t| t.dirty || t.editor_dirty)
+        .filter(|t| {
+            notezero::core::find_in_files::is_tab_unsaved(t.dirty, t.meta_dirty, t.editor_dirty)
+        })
         .filter_map(|t| t.path.as_ref().map(PathBuf::from))
         .collect();
     (default_dir, Arc::from(open_buffers), dirty_open_paths)

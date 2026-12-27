@@ -281,7 +281,14 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
 pub(crate) fn toggle_auto_save(state: &mut AppState) {
     state.settings.auto_save = !state.settings.auto_save;
     if state.settings.auto_save {
-        if state.tab().path.is_some() && (state.tab().dirty || state.tab().editor_dirty) {
+        let tab = state.tab();
+        if tab.path.is_some()
+            && notezero::core::find_in_files::is_tab_unsaved(
+                tab.dirty,
+                tab.meta_dirty,
+                tab.editor_dirty,
+            )
+        {
             arm_auto_save_timer(state);
         }
     } else {

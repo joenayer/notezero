@@ -238,12 +238,8 @@ pub(crate) fn parse_reader_document_cached_opts(
     doc
 }
 
-/// Parses a `Document` for Reader View, capping multi-MB files to `READER_PREVIEW_MAX_BYTES`
-/// and prepending a subtle notice banner directing the user to Source view for the full file.
-pub(crate) fn parse_reader_document(text: &str, path: Option<&str>) -> Document {
-    parse_reader_document_with_options(text, path, true)
-}
-
+/// Parses a `Document` for Reader View with explicit Secret Shield control (`mask_secrets`),
+/// capping multi-MB files to `READER_PREVIEW_MAX_BYTES` and prepending a subtle notice banner.
 pub(crate) fn parse_reader_document_with_options(
     text: &str,
     path: Option<&str>,
