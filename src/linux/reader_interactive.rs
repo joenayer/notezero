@@ -10,6 +10,7 @@ use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::encode_bytes;
+use notezero::core::file_watch::saved_tab_title;
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
 use notezero::core::search::{
@@ -154,11 +155,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool 
     }
     match std::fs::write(&path, bytes) {
         Ok(()) => {
-            let title = Path::new(&path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&path)
-                .to_owned();
+            let title = saved_tab_title(&path);
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
             app.tabs[idx].encoding = saved_encoding;

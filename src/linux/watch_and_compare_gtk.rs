@@ -3,7 +3,9 @@ use std::ffi::c_int;
 
 use notezero::core::diff_engine::DiffSummary;
 use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
-use notezero::core::file_watch::{evaluate_external_change, ExternalChangeAction, FileStamp};
+use notezero::core::file_watch::{
+    evaluate_external_change, reset_undo_for_reload, ExternalChangeAction, FileStamp,
+};
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::detect_format;
 use notezero::core::reader_cache::IncrementalReaderCache;
@@ -13,11 +15,12 @@ use notezero::core::split_compare::{
 };
 
 use crate::linux::gtk_ffi::{cstr, GPointer};
+use crate::linux::large_file_gtk::is_large_file;
 use crate::linux::outline_and_bookmarks_gtk::{
     current_cursor_line_0based, jump_active_tab_to_line, outline_entry_target_line_0based,
 };
 use crate::linux::reader_interactive::set_status_notice;
-use crate::linux::{fold_gutter_gtk, reader_interactive, reader_tags, source_highlight, LinuxApp};
+use crate::linux::{fold_gutter_gtk, reader_tags, source_highlight, LinuxApp};
 
 const FILE_WATCH_POLL_MS: u32 = 1500;
 
@@ -286,7 +289,7 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     tab.format = detect_format(Some(path), &text);
     tab.clear_dirty();
     tab.read_only = is_ro;
-    tab.undo = reader_interactive::new_undo_stack(&text);
+    reset_undo_for_reload(&mut tab.undo, &text, is_large_file(text.len()));
     tab.ast_cache = IncrementalReaderCache::new();
     if let Some(st) = pre_read_stamp {
         tab.watch.mark_synced(st);

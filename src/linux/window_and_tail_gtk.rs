@@ -7,8 +7,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use notezero::core::encoding::encode_bytes;
-use notezero::core::file_watch::FileStamp;
+use notezero::core::file_watch::{encode_lossless_save_bytes, FileStamp};
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::onenote::is_onenote_extension;
 
@@ -101,10 +100,11 @@ unsafe fn autosave_dirty_tabs(app: &mut LinuxApp) -> usize {
             }
         }
         let text = fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[i]);
-        let (bytes, lossy) = encode_bytes(&text, app.tabs[i].encoding, app.tabs[i].line_ending);
-        if lossy {
+        let Some(bytes) =
+            encode_lossless_save_bytes(&text, app.tabs[i].encoding, app.tabs[i].line_ending)
+        else {
             continue;
-        }
+        };
         if session_io::atomic_write_file(Path::new(&path), &bytes).is_ok() {
             app.tabs[i].clear_dirty();
             app.tabs[i].undo.mark_saved();

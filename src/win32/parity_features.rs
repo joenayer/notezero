@@ -22,8 +22,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
-use notezero::core::encoding::{compute_stats, encode_bytes};
-use notezero::core::file_watch::FileStamp;
+use notezero::core::encoding::compute_stats;
+use notezero::core::file_watch::{encode_lossless_save_bytes, reset_undo_for_reload, FileStamp};
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::{extract_outline, DocFormat};
 use notezero::core::reader_html::export_print_html;
@@ -250,18 +250,17 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
     if !is_tab_unsaved(t.dirty, t.meta_dirty, t.editor_dirty) {
         return;
     }
-    let (bytes, lossy) = encode_bytes(
+    let Some(bytes) = encode_lossless_save_bytes(
         &state.tab().text,
         state.tab().encoding,
         state.tab().line_ending,
-    );
-    if lossy {
+    ) else {
         state.set_notice_str(
             "Auto-save skipped: switch encoding to UTF-8 to keep Unicode characters.",
             true,
         );
         return;
-    }
+    };
     if let Err(err) = atomic_write_file(&path, &bytes) {
         state.notify_owned(format!("Auto-save failed: {err}"), true);
         return;
@@ -305,13 +304,9 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
     let parse_now = state.settings.reader_mode != ReaderMode::Source;
     let saved_scroll_y = state.tab().reader.scroll_y;
     let tab = state.tab_mut();
-    if is_large_file(text.len()) {
-        tab.text = text;
-        tab.undo = UndoStack::new_empty();
-    } else {
-        tab.text = text.clone();
-        tab.undo.reset(text);
-    }
+    let large = is_large_file(text.len());
+    reset_undo_for_reload(&mut tab.undo, &text, large);
+    tab.text = text;
     tab.encoding = encoding;
     tab.line_ending = line_ending;
     tab.clear_dirty();
