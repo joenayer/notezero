@@ -132,3 +132,30 @@ fn search_directory_cancellable_stops_immediately_when_cancelled() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn issue_199_validate_search_query_rejects_invalid_regex() {
+    let root = temp_test_dir("invalid_regex");
+    for bad in ["[unclosed", "(abc", r"\"] {
+        let mut opts = FindInFilesOptions::new(root.clone(), bad);
+        opts.mode = SearchMode::Regex;
+        let err = notezero::core::find_in_files::validate_search_query(&opts)
+            .expect_err("invalid regex must be rejected");
+        assert!(
+            err.contains("Invalid regular expression"),
+            "expected invalid regex diagnostic for {bad:?}, got: {err:?}"
+        );
+
+        // Literal Normal and Extended modes treat metacharacters as plain text.
+        opts.mode = SearchMode::Normal;
+        assert!(notezero::core::find_in_files::validate_search_query(&opts).is_ok());
+        opts.mode = SearchMode::Extended;
+        assert!(notezero::core::find_in_files::validate_search_query(&opts).is_ok());
+    }
+
+    let mut valid = FindInFilesOptions::new(root.clone(), r"err_\d+");
+    valid.mode = SearchMode::Regex;
+    assert!(notezero::core::find_in_files::validate_search_query(&valid).is_ok());
+
+    let _ = fs::remove_dir_all(&root);
+}

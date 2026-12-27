@@ -818,6 +818,7 @@ def main() -> int:
     check_v084_linux_font_chooser_pango_gtypes_guard(errors)
     check_v084_lossy_ansi_save_guard(errors)
     check_v084_linux_macro_record_case_bookmarks_guard(errors)
+    check_v084_find_in_files_invalid_regex_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -827,7 +828,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (126/126): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (127/127): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5486,6 +5487,58 @@ def check_v084_linux_macro_record_case_bookmarks_guard(errors: list[str]) -> Non
         errors.append(
             "Rule 126: src/linux/macros_gtk.rs must define "
             "'fn issue_210_linux_macro_recorder_captures_case_and_bookmark_delete_steps('"
+        )
+
+
+def check_v084_find_in_files_invalid_regex_guard(errors: list[str]) -> None:
+    """Rule 127: Find in Files must reject invalid regular expressions loudly across core, CLI, MCP, Linux, and Win32 (#199)."""
+    required_files = [
+        "src/core/find_in_files.rs",
+        "src/main.rs",
+        "src/core/mcp_server.rs",
+        "src/linux/find_in_files_dialog.rs",
+        "src/win32/find_in_files_dialog.rs",
+        "tests/find_in_files_tests.rs",
+        "tests/cli_contract_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 127: missing required file {rel}")
+            return
+        lines = [
+            ln for ln in path.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("//")
+        ]
+        sources[rel] = "\n".join(lines)
+
+    for token in [
+        "pub fn validate_search_query(",
+        "CompiledRegex::compile(",
+        '"Invalid regular expression"',
+    ]:
+        if token not in sources["src/core/find_in_files.rs"]:
+            errors.append(f"Rule 127: src/core/find_in_files.rs must contain {token!r}")
+
+    for rel in [
+        "src/main.rs",
+        "src/core/mcp_server.rs",
+        "src/linux/find_in_files_dialog.rs",
+        "src/win32/find_in_files_dialog.rs",
+    ]:
+        if "validate_search_query(" not in sources[rel]:
+            errors.append(f"Rule 127: {rel} must call 'validate_search_query('")
+
+    if "fn issue_199_validate_search_query_rejects_invalid_regex(" not in sources["tests/find_in_files_tests.rs"]:
+        errors.append(
+            "Rule 127: tests/find_in_files_tests.rs must define "
+            "'fn issue_199_validate_search_query_rejects_invalid_regex('"
+        )
+    if "fn issue_199_cli_and_mcp_find_in_files_reject_invalid_regex(" not in sources["tests/cli_contract_tests.rs"]:
+        errors.append(
+            "Rule 127: tests/cli_contract_tests.rs must define "
+            "'fn issue_199_cli_and_mcp_find_in_files_reject_invalid_regex('"
         )
 
 

@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use notezero::core::design_tokens::scale_dp;
-use notezero::core::find_in_files::{FileMatch, FindInFilesOptions};
+use notezero::core::find_in_files::{validate_search_query, FileMatch, FindInFilesOptions};
 use notezero::core::replace_in_files::ReplaceInFilesOptions;
 
 use crate::win32::app::AppState;
@@ -123,6 +123,12 @@ impl FifDlgState {
             return;
         }
         let opts = self.build_search_opts(&query);
+        if let Err(err) = validate_search_query(&opts) {
+            self.results.clear();
+            unsafe { SendMessageW(self.list_hwnd, LB_RESETCONTENT, 0, 0) };
+            set_ctrl_text(self.summary_hwnd, err);
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Some(Arc::clone(&cancel));
         set_ctrl_text(self.search_btn_hwnd, "Cancel");

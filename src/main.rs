@@ -194,6 +194,10 @@ fn run_find_in_files(opts: &notezero::core::find_in_files::FindInFilesOptions) -
         eprintln!("error: {err}");
         return ExitCode::FAILURE;
     }
+    if let Err(err) = notezero::core::find_in_files::validate_search_query(opts) {
+        eprintln!("error: {err}");
+        return ExitCode::FAILURE;
+    }
     let summary = notezero::core::find_in_files::search_directory(opts, &[]);
     for m in &summary.matches {
         println!(
