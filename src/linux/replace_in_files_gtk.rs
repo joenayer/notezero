@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use notezero::core::file_watch::FileStamp;
 use notezero::core::find_in_files::{canonical_key, FindInFilesOptions};
 use notezero::core::replace_in_files::{replace_in_directory, ReplaceInFilesOptions};
 use notezero::core::search::{SearchMode, SearchOptions};
@@ -10,6 +11,28 @@ use crate::linux::find_in_files_dialog::{
     cancel_active_search, clear_list_box, read_entry, FindFilesState, MAX_DISPLAY_RESULTS,
 };
 use crate::linux::gtk_ffi::{cstr, GPointer};
+use crate::linux::watch_and_compare_gtk::reload_tab_from_disk_inner;
+
+/// Returns true when an open tab has unsaved text or metadata (Encoding/EOL) edits.
+pub(crate) fn is_tab_unsaved_for_replace(dirty: bool, meta_dirty: bool) -> bool {
+    dirty || meta_dirty
+}
+
+/// Returns true when an open tab is clean and its canonical path was written by Replace in Files.
+pub(crate) fn should_reload_tab_after_replace(
+    dirty: bool,
+    meta_dirty: bool,
+    path: Option<&str>,
+    written_keys: &[String],
+) -> bool {
+    if is_tab_unsaved_for_replace(dirty, meta_dirty) {
+        return false;
+    }
+    let Some(p) = path else {
+        return false;
+    };
+    written_keys.contains(&canonical_key(Path::new(p)))
+}
 
 pub(crate) unsafe extern "C" fn on_replace_in_files(_w: GPointer, data: GPointer) {
     let state = &mut *(data as *mut FindFilesState);
@@ -59,7 +82,7 @@ pub(crate) unsafe extern "C" fn on_replace_in_files(_w: GPointer, data: GPointer
     let dirty_paths: Vec<PathBuf> = app
         .tabs
         .iter()
-        .filter(|t| t.dirty)
+        .filter(|t| t.dirty || t.meta_dirty)
         .filter_map(|t| t.path.as_ref().map(PathBuf::from))
         .collect();
 
@@ -129,27 +152,19 @@ pub(crate) unsafe extern "C" fn on_replace_in_files(_w: GPointer, data: GPointer
                     .map(|o| canonical_key(&o.path))
                     .collect();
                 for i in 0..app.tabs.len() {
-                    if app.tabs[i].dirty {
+                    if !should_reload_tab_after_replace(
+                        app.tabs[i].dirty,
+                        app.tabs[i].meta_dirty,
+                        app.tabs[i].path.as_deref(),
+                        &written_keys,
+                    ) {
                         continue;
                     }
-                    let Some(ref p) = app.tabs[i].path else {
+                    let Some(path) = app.tabs[i].path.clone() else {
                         continue;
                     };
-                    let tp = Path::new(p);
-                    let tk = canonical_key(tp);
-                    if !written_keys.contains(&tk) {
-                        continue;
-                    }
-                    if let Ok(bytes) = std::fs::read(tp) {
-                        let dec = notezero::core::encoding::decode_bytes(&bytes);
-                        app.tabs[i].encoding = dec.encoding;
-                        app.tabs[i].line_ending = dec.line_ending;
-                        app.tabs[i].full_text = dec.text.clone();
-                        app.tabs[i].undo.reset(dec.text);
-                        app.tabs[i].dirty = false;
-                        app.tabs[i].fold.unfold_all();
-                        crate::linux::fold_gutter_gtk::reload_projected_buffer(app, i);
-                    }
+                    let pre_read_stamp = FileStamp::read_from_path(&path);
+                    reload_tab_from_disk_inner(app, i, &path, pre_read_stamp);
                 }
                 let msg = format!(
                     "Replaced {} occurrence(s) in {} file(s) ({} dirty skipped, {} errors).",
@@ -161,5 +176,157 @@ pub(crate) unsafe extern "C" fn on_replace_in_files(_w: GPointer, data: GPointer
                 (app.gtk.gtk_label_set_text)(state.status_lbl, cstr(&msg).as_ptr());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linux::watch_and_compare_gtk::TabWatchState;
+    use notezero::core::file_watch::ExternalChangeAction;
+
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn issue_203_replace_in_files_syncs_watch_stamp_and_avoids_false_conflict() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nz_issue_203_rif_watch_{}_{}",
+            std::process::id(),
+            unique
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _guard = TempDirGuard(dir.clone());
+
+        let file_path = dir.join("rif_clean.md");
+        let meta_dirty_path = dir.join("rif_meta_dirty.md");
+        let other_path = dir.join("rif_untouched.md");
+        std::fs::write(&file_path, "# Title\n\nOLD_WORD here\n").unwrap();
+        std::fs::write(&meta_dirty_path, "# Meta Dirty\n\nOLD_WORD here\n").unwrap();
+        std::fs::write(&other_path, "# Untouched\n\nno match\n").unwrap();
+
+        let path_str = file_path.to_string_lossy().into_owned();
+        let meta_dirty_str = meta_dirty_path.to_string_lossy().into_owned();
+        let other_str = other_path.to_string_lossy().into_owned();
+        let non_canon_str = dir
+            .join(".")
+            .join("rif_clean.md")
+            .to_string_lossy()
+            .into_owned();
+
+        let mut watch = TabWatchState::from_path(Some(&path_str));
+        assert!(watch.last_known.is_some());
+
+        // Simulate open tabs: clean tab + meta_dirty-only tab -> skip_dirty_open_paths must include meta_dirty.
+        let open_tabs = [
+            (false, false, Some(path_str.as_str())),
+            (false, true, Some(meta_dirty_str.as_str())),
+        ];
+        let skip_dirty_open_paths: Vec<PathBuf> = open_tabs
+            .iter()
+            .filter(|(dirty, meta_dirty, _)| is_tab_unsaved_for_replace(*dirty, *meta_dirty))
+            .filter_map(|(_, _, p)| p.map(PathBuf::from))
+            .collect();
+        assert_eq!(skip_dirty_open_paths, vec![meta_dirty_path.clone()]);
+
+        // Execute Replace in Files (length changes from OLD_WORD to NEW_WORD_LONGER -> new FileStamp).
+        let search = FindInFilesOptions::new(dir.clone(), "OLD_WORD");
+        let mut opts = ReplaceInFilesOptions::new(search, "NEW_WORD_LONGER");
+        opts.dry_run = false;
+        opts.skip_dirty_open_paths = skip_dirty_open_paths;
+        let summary = replace_in_directory(&opts).expect("replace_in_directory");
+        assert_eq!(summary.files_modified, 1);
+        assert_eq!(summary.files_skipped_dirty, 1);
+        assert_eq!(summary.total_replacements, 1);
+        assert_eq!(
+            std::fs::read_to_string(&meta_dirty_path).unwrap(),
+            "# Meta Dirty\n\nOLD_WORD here\n"
+        );
+
+        let written_keys: Vec<String> = summary
+            .outcomes
+            .iter()
+            .filter(|o| o.written)
+            .map(|o| canonical_key(&o.path))
+            .collect();
+
+        // Clean tab matches (including non-canonical path); dirty, meta_dirty, None, non-matching, or empty written_keys must not reload.
+        assert!(should_reload_tab_after_replace(
+            false,
+            false,
+            Some(&path_str),
+            &written_keys
+        ));
+        assert!(should_reload_tab_after_replace(
+            false,
+            false,
+            Some(&non_canon_str),
+            &written_keys
+        ));
+        assert!(!should_reload_tab_after_replace(
+            true,
+            false,
+            Some(&path_str),
+            &written_keys
+        ));
+        assert!(!should_reload_tab_after_replace(
+            false,
+            true,
+            Some(&path_str),
+            &written_keys
+        ));
+        assert!(!should_reload_tab_after_replace(
+            false,
+            false,
+            None,
+            &written_keys
+        ));
+        assert!(!should_reload_tab_after_replace(
+            false,
+            false,
+            Some(&other_str),
+            &written_keys
+        ));
+        assert!(!should_reload_tab_after_replace(
+            false,
+            false,
+            Some(&path_str),
+            &[]
+        ));
+
+        // Before watch sync, stale stamp would trigger AutoReload (clean) or NotifyConflict (dirty)
+        // and block Auto-Save because on-disk FileStamp != watch.last_known.
+        let post_stamp = FileStamp::read_from_path(&path_str).expect("post-replace stamp");
+        assert_eq!(
+            watch.poll_stamp(Some(post_stamp), false),
+            ExternalChangeAction::AutoReload(post_stamp)
+        );
+        assert_eq!(
+            watch.poll_stamp(Some(post_stamp), true),
+            ExternalChangeAction::NotifyConflict(post_stamp)
+        );
+        assert_ne!(watch.last_known, Some(post_stamp));
+
+        // After watch sync (performed by reload_tab_from_disk_inner), no spurious reload or false
+        // conflict fires and Auto-Save sees matching stamp.
+        watch.mark_synced(post_stamp);
+        assert_eq!(
+            watch.poll_stamp(Some(post_stamp), false),
+            ExternalChangeAction::Unchanged
+        );
+        assert_eq!(
+            watch.poll_stamp(Some(post_stamp), true),
+            ExternalChangeAction::Unchanged
+        );
+        assert_eq!(watch.last_known, Some(post_stamp));
     }
 }
