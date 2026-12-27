@@ -88,6 +88,7 @@ pub(crate) fn reopen_closed_tab(state: &mut AppState) {
         encoding: snap.encoding,
         line_ending: snap.line_ending,
         dirty: snap.dirty || snap.path.is_none(),
+        meta_dirty: false,
         editor_dirty: false,
         editor_hydrated_bytes: 0,
         undo,

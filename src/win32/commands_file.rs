@@ -100,6 +100,7 @@ impl AppState {
             encoding: data.encoding,
             line_ending: data.line_ending,
             dirty: data.dirty,
+            meta_dirty: false,
             editor_dirty: false,
             editor_hydrated_bytes: 0,
             undo: data.undo,
@@ -224,6 +225,7 @@ impl AppState {
         tab.title = title;
         tab.encoding = saved_encoding;
         tab.dirty = false;
+        tab.meta_dirty = false;
         tab.undo.mark_saved();
         tab.read_only = false;
         tab.file_stamp = FileStamp::read_from_path(&path);

@@ -131,7 +131,7 @@ unsafe fn seed_large_undo_before_edit(buf: GPointer, data: GPointer) {
 /// Computes whether a Linux tab is dirty after an edit, replace, or undo/redo transition,
 /// preserving unsaved Encoding/EOL metadata changes (`meta_dirty`, #204).
 pub(crate) fn compute_tab_dirty(undo: &UndoStack, meta_dirty: bool) -> bool {
-    !undo.is_at_saved() || meta_dirty
+    undo.is_dirty_with_meta(meta_dirty)
 }
 
 /// Applies an undone/redone snapshot to `app.tabs[idx]`, updates stats, reloads GTK buffer,

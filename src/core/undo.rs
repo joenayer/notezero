@@ -262,6 +262,13 @@ impl UndoStack {
             self.skipped_large = false;
         }
     }
+
+    /// Returns `true` when either the text differs from the last saved snapshot or an unsaved
+    /// metadata change (Encoding / Line Ending conversion) is pending (`meta_dirty`).
+    #[inline]
+    pub fn is_dirty_with_meta(&self, meta_dirty: bool) -> bool {
+        !self.is_at_saved() || meta_dirty
+    }
 }
 
 #[cfg(test)]
@@ -302,5 +309,37 @@ mod tests {
         assert!(!lazy.is_at_saved());
         assert_eq!(lazy.undo(), Some("large-orig"));
         assert!(lazy.is_at_saved());
+    }
+
+    #[test]
+    fn rule_133_meta_dirty_preserved_across_undo_redo_and_cleared_on_save_or_autosave() {
+        let mut s = UndoStack::new("alpha\nbeta\n".into());
+        // Clean baseline at saved snapshot, then metadata-only dirty without any text edit.
+        assert!(!s.is_dirty_with_meta(false));
+        let mut meta_dirty = true; // Encoding/EOL changed on disk-backed tab
+        assert!(s.is_dirty_with_meta(meta_dirty));
+
+        // Edit + Undo back to saved text must remain dirty while meta_dirty is true.
+        assert!(s.push("alpha\nbeta!\n".into()));
+        assert!(s.is_dirty_with_meta(meta_dirty));
+        assert_eq!(s.undo(), Some("alpha\nbeta\n"));
+        assert!(s.is_at_saved());
+        assert!(
+            s.is_dirty_with_meta(meta_dirty),
+            "Undo back to saved text must stay dirty while Encoding/EOL meta_dirty is true"
+        );
+
+        // Redo stays dirty; Save / Auto-Save marks undo saved and clears meta_dirty.
+        assert_eq!(s.redo(), Some("alpha\nbeta!\n"));
+        assert!(s.is_dirty_with_meta(meta_dirty));
+        s.mark_saved();
+        meta_dirty = false;
+        assert!(!s.is_dirty_with_meta(meta_dirty));
+
+        // Undo after Auto-Save / Save becomes dirty; Redo back to saved snapshot clears dirty.
+        assert_eq!(s.undo(), Some("alpha\nbeta\n"));
+        assert!(s.is_dirty_with_meta(meta_dirty));
+        assert_eq!(s.redo(), Some("alpha\nbeta!\n"));
+        assert!(!s.is_dirty_with_meta(meta_dirty));
     }
 }
