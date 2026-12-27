@@ -224,9 +224,7 @@ impl AppState {
         tab.path = Some(path.clone());
         tab.title = title;
         tab.encoding = saved_encoding;
-        tab.dirty = false;
-        tab.meta_dirty = false;
-        tab.editor_dirty = false;
+        tab.clear_dirty();
         tab.undo.mark_saved();
         tab.read_only = false;
         tab.file_stamp = FileStamp::read_from_path(&path);

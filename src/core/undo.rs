@@ -342,4 +342,27 @@ mod tests {
         assert_eq!(s.redo(), Some("alpha\nbeta!\n"));
         assert!(!s.is_dirty_with_meta(meta_dirty));
     }
+
+    #[test]
+    fn rule_141_win32_sync_and_clear_dirty_parity_transitions() {
+        use crate::core::find_in_files::is_tab_unsaved;
+
+        let mut undo = UndoStack::new("initial".into());
+        let (mut meta_dirty, mut editor_dirty) = (true, true);
+        // sync_dirty parity: meta_dirty keeps dirty=true even at saved undo snapshot.
+        let mut dirty = undo.is_dirty_with_meta(meta_dirty);
+        assert!(dirty);
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+
+        // Edit + save + undo-past-save flips dirty back to true even when meta_dirty=false.
+        assert!(undo.push("edited".into()));
+        undo.mark_saved();
+        // clear_dirty parity: resets all 3 dirty flags atomically.
+        (dirty, meta_dirty, editor_dirty) = (false, false, false);
+        assert!(!is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+        assert_eq!(undo.undo(), Some("initial"));
+        dirty = undo.is_dirty_with_meta(meta_dirty);
+        assert!(dirty);
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+    }
 }
