@@ -195,7 +195,7 @@ pub(crate) unsafe fn save_all_tabs(app: &mut LinuxApp) {
     let mut counts = SaveAllCounts::default();
 
     for i in 0..app.tabs.len() {
-        if !app.tabs[i].dirty && !app.tabs[i].meta_dirty {
+        if !app.tabs[i].is_unsaved() {
             continue;
         }
         if app.tabs[i].read_only || is_onenote_extension(app.tabs[i].path.as_deref()) {

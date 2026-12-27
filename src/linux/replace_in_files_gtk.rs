@@ -82,7 +82,7 @@ pub(crate) unsafe extern "C" fn on_replace_in_files(_w: GPointer, data: GPointer
     let dirty_paths: Vec<PathBuf> = app
         .tabs
         .iter()
-        .filter(|t| t.dirty || t.meta_dirty)
+        .filter(|t| t.is_unsaved())
         .filter_map(|t| t.path.as_ref().map(PathBuf::from))
         .collect();
 

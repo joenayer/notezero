@@ -830,6 +830,7 @@ def main() -> int:
     check_v084_linux_watcher_and_exit_meta_dirty_guard(errors)
     check_v084_linux_remaining_meta_dirty_parity_guard(errors)
     check_v084_win32_remaining_meta_dirty_parity_guard(errors)
+    check_v084_linux_is_unsaved_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -839,7 +840,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (138/138): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (139/139): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5725,7 +5726,7 @@ def check_v084_linux_replace_in_files_watch_sync_guard(errors: list[str]) -> Non
     for token in [
         "fn should_reload_tab_after_replace(",
         "reload_tab_from_disk_inner(app, i, &path, pre_read_stamp)",
-        "t.dirty || t.meta_dirty",
+        "t.is_unsaved()",
         "fn issue_203_replace_in_files_syncs_watch_stamp_and_avoids_false_conflict(",
     ]:
         if token not in rif_src:
@@ -6137,6 +6138,91 @@ def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
             )
     if "if self.tabs[i].dirty" in collapsed["src/win32/commands.rs"]:
         errors.append("Rule 138: src/win32/commands.rs IDM_FILE_SAVE_ALL must not use raw self.tabs[i].dirty")
+
+
+def check_v084_linux_is_unsaved_parity_guard(errors: list[str]) -> None:
+    """Rule 139: Remaining Linux hand-rolled dirty/meta_dirty checks must use LinuxTab::is_unsaved()/is_tab_unsaved, while large_file_undo_gtk preserves text-only undo baseline + meta_dirty on reload."""
+    files = [
+        "src/linux/window_and_tail_gtk.rs",
+        "src/linux/replace_in_files_gtk.rs",
+        "src/linux/workflow_ops_gtk.rs",
+        "src/linux/large_file_undo_gtk.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 139: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    required_tokens = [
+        (
+            "src/linux/window_and_tail_gtk.rs",
+            "pub(crate) fn is_unsaved(&self) -> bool { is_tab_unsaved(self.dirty, self.meta_dirty, false) }",
+        ),
+        (
+            "src/linux/large_file_undo_gtk.rs",
+            "fn rule_139_large_file_undo_baseline_preserves_meta_dirty_on_undo(",
+        ),
+    ]
+    for rel, token in required_tokens:
+        if token not in collapsed[rel]:
+            errors.append(f"Rule 139: {rel} must contain {token!r}")
+
+    fn_checks = [
+        (
+            "src/linux/window_and_tail_gtk.rs",
+            "pub(crate) fn should_autosave_tab(",
+            ("is_tab_unsaved(dirty, meta_dirty, false)",),
+            ("!dirty && !meta_dirty",),
+        ),
+        (
+            "src/linux/window_and_tail_gtk.rs",
+            "pub(crate) unsafe fn move_tab_to_new_window(",
+            ("app.tabs[idx].is_unsaved()",),
+            ("app.tabs[idx].dirty || app.tabs[idx].meta_dirty",),
+        ),
+        (
+            "src/linux/replace_in_files_gtk.rs",
+            'pub(crate) unsafe extern "C" fn on_replace_in_files(',
+            ("t.is_unsaved()", "should_reload_tab_after_replace("),
+            ("t.dirty || t.meta_dirty",),
+        ),
+        (
+            "src/linux/workflow_ops_gtk.rs",
+            "pub(crate) unsafe fn save_all_tabs(",
+            ("!app.tabs[i].is_unsaved()",),
+            ("!app.tabs[i].dirty && !app.tabs[i].meta_dirty",),
+        ),
+        (
+            "src/linux/large_file_undo_gtk.rs",
+            "unsafe fn seed_large_undo_before_edit(",
+            ("let was_dirty = app.tabs[idx].dirty;",),
+            (),
+        ),
+        (
+            "src/linux/large_file_undo_gtk.rs",
+            "pub(crate) unsafe fn finish_undo_redo_reload(",
+            ("compute_tab_dirty(&app.tabs[idx].undo, app.tabs[idx].meta_dirty)",),
+            (),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 139: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 139: {rel} {sig!r} must contain {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 139: {rel} {sig!r} must not use hand-rolled {bad!r}")
 
 
 if __name__ == "__main__":
