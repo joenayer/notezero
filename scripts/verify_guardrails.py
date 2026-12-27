@@ -821,6 +821,7 @@ def main() -> int:
     check_v084_find_in_files_invalid_regex_guard(errors)
     check_v084_linux_large_file_undo_redo_guard(errors)
     check_v084_cli_positional_flag_guard(errors)
+    check_v084_linux_export_secret_shield_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -830,7 +831,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (129/129): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (130/130): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5648,6 +5649,42 @@ def check_v084_cli_positional_flag_guard(errors: list[str]) -> None:
     ]:
         if token not in test_src:
             errors.append(f"Rule 129: tests/cli_contract_tests.rs must contain {token!r}")
+
+
+def check_v084_linux_export_secret_shield_guard(errors: list[str]) -> None:
+    """Rule 130: Linux GTK 3 Export PDF/HTML and Print/Preview must honor app.mask_secrets via parse_document_with_options (#202)."""
+    required_files = [
+        "src/linux/export_ui.rs",
+        "src/linux/print_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 130: missing required file {rel}")
+            return
+        raw = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        lines = [ln for ln in raw.splitlines() if not ln.lstrip().startswith("//")]
+        sources[rel] = "\n".join(lines)
+
+    export_src = sources["src/linux/export_ui.rs"]
+    if "parse_document(" in export_src:
+        errors.append(
+            "Rule 130: src/linux/export_ui.rs must not call hardcoded parse_document(; use parse_document_with_options("
+        )
+    for token in [
+        "parse_document_with_options(text, doc_path, mask_secrets)",
+        "app.mask_secrets",
+        "#[test]\n    fn issue_202_linux_export_respects_secret_shield_toggle(",
+    ]:
+        if token not in export_src:
+            errors.append(f"Rule 130: src/linux/export_ui.rs must contain {token!r}")
+
+    print_src = sources["src/linux/print_gtk.rs"]
+    if print_src.count("app.mask_secrets") < 2:
+        errors.append(
+            "Rule 130: src/linux/print_gtk.rs must pass app.mask_secrets to both print_preview_active_tab and print_active_tab"
+        )
 
 
 if __name__ == "__main__":
