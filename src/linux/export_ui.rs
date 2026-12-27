@@ -5,7 +5,7 @@ use std::ffi::CStr;
 use std::path::Path;
 
 use notezero::core::design_tokens::SemanticPalette;
-use notezero::core::reader::parse_document;
+use notezero::core::reader::parse_document_with_options;
 use notezero::core::reader_html::export_html_with_palette;
 use notezero::core::reader_pdf::export_pdf_with_base;
 use notezero::core::settings::ThemeMode;
@@ -115,8 +115,9 @@ pub(crate) fn build_export_bytes(
     title: &str,
     theme: ThemeMode,
     kind: ExportKind,
+    mask_secrets: bool,
 ) -> Vec<u8> {
-    let doc = parse_document(text, doc_path);
+    let doc = parse_document_with_options(text, doc_path, mask_secrets);
     match kind {
         ExportKind::Pdf => export_pdf_with_base(&doc, title, doc_path),
         ExportKind::Html => {
@@ -133,9 +134,10 @@ pub(crate) fn export_document_to_path(
     title: &str,
     theme: ThemeMode,
     kind: ExportKind,
+    mask_secrets: bool,
     out_path: &Path,
 ) -> Result<usize, String> {
-    let bytes = build_export_bytes(text, doc_path, title, theme, kind);
+    let bytes = build_export_bytes(text, doc_path, title, theme, kind, mask_secrets);
     notezero::core::mcp_jail::atomic_write_export_file(out_path, &bytes)
         .map_err(|e| e.to_string())?;
     Ok(bytes.len())
@@ -234,6 +236,7 @@ pub(crate) unsafe fn export_active_tab(app: &mut LinuxApp, kind: ExportKind) {
     let doc_path = app.tabs[idx].path.clone();
     let title = app.tabs[idx].title.trim_end_matches('*').trim().to_owned();
     let theme = app.theme;
+    let mask_secrets = app.mask_secrets;
 
     let Some(out_str) = choose_export_path(app, kind, doc_path.as_deref(), &title) else {
         return;
@@ -250,6 +253,7 @@ pub(crate) unsafe fn export_active_tab(app: &mut LinuxApp, kind: ExportKind) {
         &doc_title,
         theme,
         kind,
+        mask_secrets,
         out_path,
     ) {
         Ok(bytes) => {
@@ -383,6 +387,7 @@ mod tests {
             "doc",
             ThemeMode::Dark,
             ExportKind::Pdf,
+            true,
         );
         assert!(pdf.starts_with(b"%PDF-1.4\n"));
         let s = String::from_utf8_lossy(&pdf);
@@ -395,6 +400,7 @@ mod tests {
             "doc",
             ThemeMode::Paper,
             ExportKind::Html,
+            true,
         );
         let hs = String::from_utf8_lossy(&html);
         assert!(hs.contains("<!DOCTYPE html>") && hs.contains("Linux PDF"));
@@ -410,6 +416,7 @@ mod tests {
             "Hello",
             ThemeMode::Light,
             ExportKind::Pdf,
+            true,
             &out_pdf,
         )
         .expect("export pdf");
@@ -427,9 +434,92 @@ mod tests {
             "Evil",
             ThemeMode::Dark,
             ExportKind::Pdf,
+            true,
             &link,
         );
         assert!(res.is_err(), "symlink export target must be rejected");
         assert_eq!(std::fs::read(&real_target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn issue_202_linux_export_respects_secret_shield_toggle() {
+        let token_buf = format!("{}_{}", "ghp", "1234567890abcdef1234567890abcdef1234");
+        let token = token_buf.as_str();
+        let md = format!("# Creds\n\nToken: {token}\n");
+
+        // Secret Shield ON (default): both HTML and PDF redact the raw token.
+        let html_masked = String::from_utf8_lossy(&build_export_bytes(
+            &md,
+            Some("creds.md"),
+            "creds",
+            ThemeMode::Light,
+            ExportKind::Html,
+            true,
+        ))
+        .into_owned();
+        assert!(
+            !html_masked.contains(token),
+            "HTML export with Secret Shield ON must mask token"
+        );
+        let pdf_masked = String::from_utf8_lossy(&build_export_bytes(
+            &md,
+            Some("creds.md"),
+            "creds",
+            ThemeMode::Light,
+            ExportKind::Pdf,
+            true,
+        ))
+        .into_owned();
+        assert!(
+            !pdf_masked.contains(token),
+            "PDF export with Secret Shield ON must mask token"
+        );
+
+        // Secret Shield OFF: both HTML and PDF preserve the raw token (parity with Win32 & Copy Rendered HTML).
+        let html_raw = String::from_utf8_lossy(&build_export_bytes(
+            &md,
+            Some("creds.md"),
+            "creds",
+            ThemeMode::Light,
+            ExportKind::Html,
+            false,
+        ))
+        .into_owned();
+        assert!(
+            html_raw.contains(token),
+            "HTML export with Secret Shield OFF must preserve raw secret token"
+        );
+        let pdf_raw = String::from_utf8_lossy(&build_export_bytes(
+            &md,
+            Some("creds.md"),
+            "creds",
+            ThemeMode::Light,
+            ExportKind::Pdf,
+            false,
+        ))
+        .into_owned();
+        assert!(
+            pdf_raw.contains(token),
+            "PDF export with Secret Shield OFF must preserve raw secret token"
+        );
+
+        // Atomic disk export helper must also thread mask_secrets=false through to written files.
+        let dir = TempDirGuard::new("nz_issue_202_secret_shield");
+        let out_html = dir.path().join("raw.html");
+        export_document_to_path(
+            &md,
+            Some("creds.md"),
+            "creds",
+            ThemeMode::Dark,
+            ExportKind::Html,
+            false,
+            &out_html,
+        )
+        .expect("export unmasked html");
+        let written_html = std::fs::read_to_string(&out_html).expect("read raw.html");
+        assert!(
+            written_html.contains(token),
+            "export_document_to_path must preserve raw token when mask_secrets=false"
+        );
     }
 }

@@ -402,6 +402,7 @@ pub(crate) unsafe fn print_preview_active_tab(app: &mut LinuxApp) {
         &title,
         app.theme,
         ExportKind::Pdf,
+        app.mask_secrets,
     );
     preview_pdf_bytes(app, &title, &pdf_bytes);
 }
@@ -429,6 +430,7 @@ pub(crate) unsafe fn print_active_tab(app: &mut LinuxApp) {
         &title,
         app.theme,
         ExportKind::Pdf,
+        app.mask_secrets,
     );
     let (printers, default_printer) = discover_cups_printers();
     let target_printer = default_printer
