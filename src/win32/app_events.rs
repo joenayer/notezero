@@ -454,7 +454,7 @@ fn handle_mouse_wheel(hwnd: HWND, state: &mut AppState, wparam: WPARAM, lparam: 
 fn handle_close(hwnd: HWND, state: &mut AppState) {
     state.sync_from_editor();
     for i in 0..state.tabs.len() {
-        if state.tabs[i].dirty {
+        if state.tabs[i].is_unsaved() {
             if state.settings.zero_prompt_session
                 && state.tabs[i].text.len() <= notezero::core::session::MAX_DRAFT_BYTES
             {
@@ -473,6 +473,7 @@ fn handle_close(hwnd: HWND, state: &mut AppState) {
                 SaveChoice::DontSave => {
                     state.tabs[i].dirty = false;
                     state.tabs[i].meta_dirty = false;
+                    state.tabs[i].editor_dirty = false;
                     if state.tabs[i].path.is_none() {
                         state.tabs[i].text.clear();
                     }

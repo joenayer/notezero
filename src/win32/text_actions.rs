@@ -350,7 +350,7 @@ pub(crate) fn open_tab_in_new_window(app: &mut AppState, idx: usize) {
         return;
     };
     let path = tab.path.clone();
-    let is_clean_detachable = path.is_some() && !tab.dirty && app.tabs.len() > 1;
+    let is_clean_detachable = path.is_some() && !tab.is_unsaved() && app.tabs.len() > 1;
     if spawn_self_window(app.hwnd, path.as_deref()) {
         if is_clean_detachable {
             app.close_tab(idx);

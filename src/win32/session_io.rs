@@ -41,16 +41,17 @@ pub(crate) fn save_session_journal(state: &AppState) {
         .tabs
         .iter()
         .map(|t| {
-            let need_draft = (t.dirty || t.path.is_none()) && t.text.len() <= MAX_DRAFT_BYTES;
+            let dirty = t.is_unsaved();
+            let need_draft = (dirty || t.path.is_none()) && t.text.len() <= MAX_DRAFT_BYTES;
             SessionTab {
                 path: t.path.clone(),
                 title: t.title.clone(),
                 encoding: t.encoding,
                 line_ending: t.line_ending,
-                dirty: t.dirty,
+                dirty,
                 cursor_byte: t.cursor_byte,
                 scroll_y: t.reader.scroll_y,
-                draft_text: if need_draft && (!t.text.is_empty() || t.dirty) {
+                draft_text: if need_draft && (!t.text.is_empty() || dirty) {
                     Some(t.text.clone())
                 } else {
                     None

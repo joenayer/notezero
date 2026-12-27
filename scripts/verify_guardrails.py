@@ -829,6 +829,7 @@ def main() -> int:
     check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors)
     check_v084_linux_watcher_and_exit_meta_dirty_guard(errors)
     check_v084_linux_remaining_meta_dirty_parity_guard(errors)
+    check_v084_win32_remaining_meta_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -838,7 +839,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (137/137): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (138/138): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6016,6 +6017,126 @@ def check_v084_linux_remaining_meta_dirty_parity_guard(errors: list[str]) -> Non
         collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
         if token not in collapsed:
             errors.append(f"Rule 137: {rel} must contain {token!r}")
+
+
+def check_v084_win32_remaining_meta_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 138: Remaining Win32 title, tab-bar, Save All, file open/close, exit prompt, session journal, and detach paths honor meta_dirty & editor_dirty via TabState::is_unsaved -> is_tab_unsaved, and save/reload/discard clear editor_dirty."""
+    files = [
+        "src/win32/app.rs",
+        "src/win32/app_paint.rs",
+        "src/win32/commands.rs",
+        "src/win32/commands_file.rs",
+        "src/win32/app_events.rs",
+        "src/win32/session_io.rs",
+        "src/win32/text_actions.rs",
+        "src/win32/parity_features.rs",
+        "src/core/find_in_files.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 138: missing {rel}")
+            return
+        stripped = _strip_rust_comments(p.read_text(encoding="utf-8"))
+        clean[rel] = stripped
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", stripped)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+        )
+
+    required_tokens = [
+        ("src/win32/app.rs", "is_tab_unsaved(self.dirty, self.meta_dirty, self.editor_dirty)"),
+        ("src/win32/app.rs", "is_unsaved()"),
+        ("src/win32/app_paint.rs", "dirty: t.is_unsaved(),"),
+        ("src/win32/commands.rs", "self.tabs[i].is_unsaved()"),
+        ("src/win32/commands_file.rs", "!self.tabs[0].is_unsaved()"),
+        ("src/win32/app_events.rs", "state.tabs[i].is_unsaved()"),
+        ("src/win32/app_events.rs", "state.tabs[i].editor_dirty = false;"),
+        ("src/win32/session_io.rs", "t.is_unsaved()"),
+        ("src/win32/text_actions.rs", "!tab.is_unsaved()"),
+        (
+            "src/core/find_in_files.rs",
+            "fn rule_138_is_tab_unsaved_guards_win32_detach_reuse_and_session_decisions(",
+        ),
+    ]
+    for rel, token in required_tokens:
+        if token not in collapsed[rel]:
+            errors.append(f"Rule 138: {rel} must contain {token!r}")
+
+    fn_checks = [
+        ("src/win32/app.rs", "pub(crate) fn update_window_title(", ("is_unsaved()",), ("t.dirty",)),
+        ("src/win32/app_paint.rs", "pub(crate) fn tab_summaries(", ("is_unsaved()",), ("t.dirty",)),
+        (
+            "src/win32/commands_file.rs",
+            "fn install_loaded_file(",
+            ("is_unsaved()",),
+            ("self.tabs[0].dirty",),
+        ),
+        (
+            "src/win32/commands_file.rs",
+            "pub(crate) fn save_tab(",
+            ("tab.editor_dirty = false;",),
+            (),
+        ),
+        (
+            "src/win32/commands_file.rs",
+            "pub(crate) fn close_tab(",
+            ("self.tabs[idx].is_unsaved()",),
+            ("self.tabs[idx].dirty",),
+        ),
+        (
+            "src/win32/app_events.rs",
+            "fn handle_close(",
+            ("state.tabs[i].is_unsaved()", "state.tabs[i].editor_dirty = false;"),
+            ("if state.tabs[i].dirty",),
+        ),
+        (
+            "src/win32/session_io.rs",
+            "pub(crate) fn save_session_journal(",
+            ("t.is_unsaved()",),
+            ("t.dirty",),
+        ),
+        (
+            "src/win32/text_actions.rs",
+            "pub(crate) fn open_tab_in_new_window(",
+            ("!tab.is_unsaved()",),
+            ("tab.dirty",),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn on_auto_save_timer(",
+            ("tab.editor_dirty = false;",),
+            (),
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "pub(crate) fn reload_active_tab_from_disk(",
+            ("tab.editor_dirty = false;",),
+            (),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 138: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 138: {rel} {sig!r} must contain {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 138: {rel} {sig!r} must not use raw {bad!r} (use is_unsaved())")
+        if sig == "pub(crate) fn close_tab(" and body_c.count("self.tabs[idx].is_unsaved()") < 2:
+            errors.append(
+                "Rule 138: src/win32/commands_file.rs close_tab must call self.tabs[idx].is_unsaved() in both save prompt and retain_closed_tab_snapshot"
+            )
+    if "if self.tabs[i].dirty" in collapsed["src/win32/commands.rs"]:
+        errors.append("Rule 138: src/win32/commands.rs IDM_FILE_SAVE_ALL must not use raw self.tabs[i].dirty")
 
 
 if __name__ == "__main__":
