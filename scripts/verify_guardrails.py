@@ -826,6 +826,7 @@ def main() -> int:
     check_v084_linux_dirty_preserves_meta_dirty_guard(errors)
     check_v084_win32_dirty_preserves_meta_dirty_guard(errors)
     check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors)
+    check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -835,7 +836,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (134/134): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (135/135): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5883,6 +5884,48 @@ def check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors: list[
         collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
         if token not in collapsed:
             errors.append(f"Rule 134: {rel} must contain {token!r}")
+
+
+def check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors: list[str]) -> None:
+    """Rule 135: Secret Shield masks DocBlock::DiffLine (both platforms), Win32 Compare-with-Disk applies it & honors mask_secrets, and Win32 auto-save/file-watcher check is_tab_unsaved."""
+    required_tokens = [
+        (
+            "src/core/secret_shield.rs",
+            "| DocBlock::DiffLine { text, .. } => { mask_plain_text_in_place(text);",
+        ),
+        (
+            "src/core/diff_engine.rs",
+            "fn rule_135_diff_document_applies_secret_shield_when_enabled(",
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "apply_secret_shield(&mut diff_doc, state.settings.mask_secrets);",
+        ),
+        (
+            "src/win32/parity_features.rs",
+            "unmask_secrets: !state.settings.mask_secrets,",
+        ),
+        (
+            "src/win32/file_watch.rs",
+            "is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty)",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 135: missing {rel}")
+            continue
+        collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if token not in collapsed:
+            errors.append(f"Rule 135: {rel} must contain {token!r}")
+
+    pf = ROOT / "src/win32/parity_features.rs"
+    if pf.is_file():
+        collapsed_pf = re.sub(r"\s+", " ", pf.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if collapsed_pf.count("is_tab_unsaved(") < 3:
+            errors.append(
+                "Rule 135: src/win32/parity_features.rs must call is_tab_unsaved(...) in on_auto_save_timer (pre- and post-sync) and toggle_auto_save"
+            )
 
 
 if __name__ == "__main__":

@@ -24,8 +24,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
 use notezero::core::encoding::{compute_stats, encode_bytes};
 use notezero::core::file_watch::FileStamp;
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::{extract_outline, DocFormat};
 use notezero::core::reader_html::export_print_html;
+use notezero::core::secret_shield::apply_secret_shield;
 use notezero::core::session::RecoveryScheduler;
 use notezero::core::settings::ReaderMode;
 use notezero::core::sync_scroll::SyncScrollGuard;
@@ -232,7 +234,7 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
         let tab = state.tab();
         (
             tab.path.clone(),
-            tab.dirty || tab.editor_dirty,
+            is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty),
             tab.conflict_notified_stamp.is_some() || tab.missing_notified,
         )
     };
@@ -244,7 +246,8 @@ pub(crate) fn on_auto_save_timer(state: &mut AppState) {
     }
 
     state.sync_from_editor();
-    if !state.tab().dirty {
+    let t = state.tab();
+    if !is_tab_unsaved(t.dirty, t.meta_dirty, t.editor_dirty) {
         return;
     }
     let (bytes, lossy) = encode_bytes(
@@ -282,13 +285,7 @@ pub(crate) fn toggle_auto_save(state: &mut AppState) {
     state.settings.auto_save = !state.settings.auto_save;
     if state.settings.auto_save {
         let tab = state.tab();
-        if tab.path.is_some()
-            && notezero::core::find_in_files::is_tab_unsaved(
-                tab.dirty,
-                tab.meta_dirty,
-                tab.editor_dirty,
-            )
-        {
+        if tab.path.is_some() && is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty) {
             arm_auto_save_timer(state);
         }
     } else {
@@ -377,7 +374,8 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         return;
     }
 
-    let diff_doc = diff_document(&title, &local_text, &disk_text);
+    let mut diff_doc = diff_document(&title, &local_text, &disk_text);
+    apply_secret_shield(&mut diff_doc, state.settings.mask_secrets);
     let outline = extract_outline(&diff_doc);
     let stats = compute_stats(&summary.unified_text);
     let diff_tab = TabState {
@@ -396,7 +394,10 @@ pub(crate) fn compare_active_tab_with_disk(state: &mut AppState) {
         doc_gen: 1,
         outline,
         stats,
-        reader: ReaderViewState::default(),
+        reader: ReaderViewState {
+            unmask_secrets: !state.settings.mask_secrets,
+            ..ReaderViewState::default()
+        },
         file_stamp: None,
         conflict_notified_stamp: None,
         missing_notified: false,

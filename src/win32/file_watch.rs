@@ -5,6 +5,7 @@
 //! or clobbering unsaved user edits.
 
 use notezero::core::file_watch::{evaluate_external_change, ExternalChangeAction, FileStamp};
+use notezero::core::find_in_files::is_tab_unsaved;
 
 use crate::win32::app::AppState;
 use crate::win32::parity_features::{prompt_external_conflict, reload_active_tab_from_disk};
@@ -21,7 +22,7 @@ pub(crate) fn check_active_tab_external_change(state: &mut AppState) {
         evaluate_external_change(
             tab.file_stamp,
             current,
-            tab.dirty,
+            is_tab_unsaved(tab.dirty, tab.meta_dirty, tab.editor_dirty),
             tab.conflict_notified_stamp,
             tab.missing_notified,
         )
