@@ -328,13 +328,14 @@ fn apply_to_blocks(blocks: &mut [DocBlock]) {
             DocBlock::BlockQuote { blocks: inner, .. } | DocBlock::Alert { blocks: inner, .. } => {
                 apply_to_blocks(inner);
             }
-            DocBlock::LogLine { text, .. } | DocBlock::CodeBlock { code: text, .. } => {
+            DocBlock::LogLine { text, .. }
+            | DocBlock::CodeBlock { code: text, .. }
+            | DocBlock::DiffLine { text, .. } => {
                 mask_plain_text_in_place(text);
             }
             DocBlock::ThematicBreak
             | DocBlock::Frontmatter { .. }
             | DocBlock::Badge { .. }
-            | DocBlock::DiffLine { .. }
             | DocBlock::MathBlock { .. } => {}
         }
     }

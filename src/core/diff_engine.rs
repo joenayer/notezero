@@ -385,3 +385,52 @@ fn format_unified_hunks(ops: &[EditOp<'_>], context_lines: usize) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::secret_shield::apply_secret_shield;
+
+    #[test]
+    fn rule_135_diff_document_applies_secret_shield_when_enabled() {
+        let token = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].concat();
+        let disk = "API_URL=https://example.com\nTOKEN=old_placeholder\n";
+        let local = format!("API_URL=https://example.com\nTOKEN={token}\n");
+
+        let mut masked_doc = diff_document("env.txt", &local, disk);
+        apply_secret_shield(&mut masked_doc, true);
+        let masked_lines: Vec<&str> = masked_doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::DiffLine { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            masked_lines
+                .iter()
+                .any(|l| l.starts_with("-TOKEN=") && !l.contains(&token) && l.contains("••")),
+            "Expected -TOKEN= diff line with masked secret, got: {masked_lines:?}"
+        );
+        assert!(
+            masked_lines.iter().all(|l| !l.contains(&token)),
+            "Raw secret token must not appear in masked diff lines: {masked_lines:?}"
+        );
+
+        let mut unmasked_doc = diff_document("env.txt", &local, disk);
+        apply_secret_shield(&mut unmasked_doc, false);
+        let unmasked_lines: Vec<&str> = unmasked_doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::DiffLine { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            unmasked_lines.iter().any(|l| l.contains(&token)),
+            "Expected raw secret token when mask_secrets=false, got: {unmasked_lines:?}"
+        );
+    }
+}
