@@ -3,7 +3,7 @@
 use std::ffi::c_int;
 
 use notezero::core::encoding::{Encoding, LineEnding};
-use notezero::core::settings::{ReaderMode, ThemeMode};
+use notezero::core::settings::{AccentMode, ReaderMode, ThemeMode};
 
 use crate::linux::gtk_ffi::{
     cstr, GCallback, GPointer, GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_VERTICAL,
@@ -11,8 +11,8 @@ use crate::linux::gtk_ffi::{
 };
 use crate::linux::{
     actions, bracket_task_gtk, disk_diff_gtk, edit_ops_gtk, encoding_eol_about_gtk, find_bar,
-    multicursor_gtk, reader_interactive, settings_io_gtk, view_chrome_gtk, watch_and_compare_gtk,
-    window_and_tail_gtk, LinuxApp,
+    font_accent_gtk, multicursor_gtk, reader_interactive, settings_io_gtk, view_chrome_gtk,
+    watch_and_compare_gtk, window_and_tail_gtk, LinuxApp,
 };
 
 use super::{callbacks, populate_palette, LinuxCommandId as C, PaletteState};
@@ -201,6 +201,9 @@ pub(super) unsafe fn execute_core_command(app: &mut LinuxApp, cmd: C) {
         C::EditPaste => edit_ops_gtk::paste_active_tab(app),
         C::EditDelete => edit_ops_gtk::delete_selection_active_tab(app),
         C::OpenSettings => edit_ops_gtk::open_settings_file_active(app),
+        C::EditFont => font_accent_gtk::choose_font_active(app),
+        C::AccentSystem => font_accent_gtk::set_accent_mode_active(app, AccentMode::System),
+        C::AccentPreset => font_accent_gtk::set_accent_mode_active(app, AccentMode::Preset),
         _ => {}
     }
 }

@@ -11,6 +11,7 @@ mod find_bar;
 mod find_in_files_dialog;
 mod focus_and_goto_gtk;
 mod fold_gutter_gtk;
+mod font_accent_gtk;
 mod gtk_ffi;
 mod inline_diff_gtk;
 mod json_fmt_gtk;

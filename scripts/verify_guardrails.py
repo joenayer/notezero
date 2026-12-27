@@ -813,6 +813,7 @@ def main() -> int:
     check_v084_linux_column_theme_exit_palette_parity_guard(errors)
     check_v084_linux_edit_clipboard_settings_palette_parity_guard(errors)
     check_v084_linux_mc_palette_shortcut_preserve_guard(errors)
+    check_v084_linux_font_accent_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -822,7 +823,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (121/121): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (122/122): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5217,6 +5218,77 @@ def check_v084_linux_mc_palette_shortcut_preserve_guard(errors: list[str]) -> No
                 errors.append(
                     f"Rule 121: should_clear_multi_cursor_on_key() must reference {must!r}"
                 )
+
+
+def check_v084_linux_font_accent_parity_guard(errors: list[str]) -> None:
+    """Rule 122: Linux GTK 3 Font Picker & Accent Mode (EditFont, AccentSystem, AccentPreset) 100% Win32 IDM parity."""
+    required_files = [
+        "src/linux/mod.rs",
+        "src/linux/font_accent_gtk.rs",
+        "src/linux/large_file_gtk.rs",
+        "src/linux/palette_gtk.rs",
+        "src/linux/palette_gtk_exec.rs",
+        "src/linux/palette_gtk_tests.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 122: missing required file {rel}")
+            return
+        sources[rel] = _strip_rust_comments(path.read_text(encoding="utf-8"))
+
+    if "mod font_accent_gtk;" not in sources["src/linux/mod.rs"]:
+        errors.append("Rule 122: src/linux/mod.rs must declare `mod font_accent_gtk;`")
+
+    if "font_accent_gtk::build_css_for_app(app)" not in sources["src/linux/large_file_gtk.rs"]:
+        errors.append(
+            "Rule 122: src/linux/large_file_gtk.rs apply_theme_all_tabs() must call font_accent_gtk::build_css_for_app(app)"
+        )
+
+    fa_src = sources["src/linux/font_accent_gtk.rs"]
+    for token in [
+        "pub(crate) fn sanitize_css_font_family(",
+        "pub(crate) fn parse_pango_font_description(",
+        "pub(crate) fn format_pango_font_description(",
+        "pub(crate) fn effective_font_px(",
+        "pub(crate) fn resolve_linux_palette(",
+        "pub(crate) fn build_css_for_settings(",
+        "pub(crate) unsafe fn build_css_for_app(",
+        "pub(crate) unsafe fn set_accent_mode_active(",
+        "pub(crate) unsafe fn choose_font_active(",
+        "with_system_accent(",
+        "FONT_DIALOG_OPEN",
+        "GtkDialogDestroyGuard",
+        "build_updated_settings(",
+        "gtk_font_chooser_dialog_new",
+        "gtk_style_context_lookup_color",
+        "fn linux_font_and_accent_parity(",
+    ]:
+        if token not in fa_src:
+            errors.append(f"Rule 122: src/linux/font_accent_gtk.rs must define/use {token!r}")
+
+    pal_src = sources["src/linux/palette_gtk.rs"]
+    exec_src = " ".join(sources["src/linux/palette_gtk_exec.rs"].split())
+    dispatch_pairs = [
+        ("EditFont", "font_accent_gtk::choose_font_active(app)"),
+        ("AccentSystem", "font_accent_gtk::set_accent_mode_active(app, AccentMode::System)"),
+        ("AccentPreset", "font_accent_gtk::set_accent_mode_active(app, AccentMode::Preset)"),
+    ]
+    for token, handler in dispatch_pairs:
+        if f"    {token}," not in pal_src or f"C::{token} =>" not in pal_src:
+            errors.append(
+                f"Rule 122: src/linux/palette_gtk.rs must define enum variant and command entry for {token!r}"
+            )
+        if f"C::{token} => {handler}" not in exec_src and f"C::{token} => {{ {handler} }}" not in exec_src:
+            errors.append(
+                f"Rule 122: src/linux/palette_gtk_exec.rs must dispatch `C::{token} => {handler}`"
+            )
+
+    if "fn palette_rule_122_font_and_accent_parity(" not in sources["src/linux/palette_gtk_tests.rs"]:
+        errors.append(
+            "Rule 122: src/linux/palette_gtk_tests.rs must include fn palette_rule_122_font_and_accent_parity()"
+        )
 
 
 if __name__ == "__main__":

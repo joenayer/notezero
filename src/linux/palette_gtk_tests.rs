@@ -109,6 +109,9 @@ fn palette_empty_query_returns_all_unique_commands() {
         LinuxCommandId::EditPaste,
         LinuxCommandId::EditDelete,
         LinuxCommandId::OpenSettings,
+        LinuxCommandId::EditFont,
+        LinuxCommandId::AccentSystem,
+        LinuxCommandId::AccentPreset,
     ] {
         assert!(ids.contains(&required), "missing {required:?} in palette");
     }
@@ -462,6 +465,42 @@ fn palette_rule_120_edit_clipboard_settings_parity() {
         ("paste", C::EditPaste),
         ("settings", C::OpenSettings),
     ] {
+        let ids: Vec<C> = filter_linux_palette_commands(q)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(
+            ids.contains(&must_include),
+            "query {q:?} missing {must_include:?}"
+        );
+    }
+}
+
+#[test]
+fn palette_rule_122_font_and_accent_parity() {
+    for (q, expected, shortcut) in [
+        ("font", C::EditFont, ""),
+        ("edit: font", C::EditFont, ""),
+        ("accent system", C::AccentSystem, ""),
+        ("accent — system", C::AccentSystem, ""),
+        ("accent preset", C::AccentPreset, ""),
+        ("accent — preset", C::AccentPreset, ""),
+    ] {
+        let top = filter_linux_palette_commands(q).first().copied();
+        assert_eq!(top.map(|c| c.id), Some(expected), "query {q:?}");
+        assert_eq!(
+            top.map(|c| c.shortcut),
+            Some(shortcut),
+            "shortcut mismatch for {expected:?}"
+        );
+    }
+    let accent_ids: Vec<C> = filter_linux_palette_commands("accent")
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(accent_ids.contains(&C::AccentSystem));
+    assert!(accent_ids.contains(&C::AccentPreset));
+    for (q, must_include) in [("os theme", C::AccentSystem), ("notezero", C::AccentPreset)] {
         let ids: Vec<C> = filter_linux_palette_commands(q)
             .into_iter()
             .map(|c| c.id)
