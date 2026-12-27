@@ -11,7 +11,7 @@ use std::path::Path;
 
 use notezero::core::cli::export_palette_for_theme;
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
-use notezero::core::encoding::decode_bytes;
+use notezero::core::encoding::{decode_bytes, decode_bytes_with, Encoding, LineEnding};
 use notezero::core::reader::{parse_document_with_options, Document};
 use notezero::core::reader_html::export_html_with_palette;
 use notezero::core::secret_shield::apply_secret_shield;
@@ -22,6 +22,34 @@ use crate::linux::{fold_gutter_gtk, reader_tags, settings_io_gtk, LinuxApp};
 
 const MAX_DISK_COMPARE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CLIPBOARD_HTML_BYTES: usize = 8 * 1024 * 1024;
+
+/// Reads and decodes a file from disk for Linux tab reload, handling OneNote extraction,
+/// optional forced encoding, filesystem read-only metadata, and embedded NUL-byte protection.
+pub(crate) fn read_and_decode_for_reload(
+    path: &str,
+    force_encoding: Option<Encoding>,
+) -> Result<(String, Encoding, LineEnding, bool), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Reload failed ({path}): {e}"))?;
+    let fs_ro = std::fs::metadata(path)
+        .map(|m| m.permissions().readonly())
+        .unwrap_or(false);
+    let (text, encoding, line_ending, mut is_ro) =
+        match notezero::core::onenote::try_extract_onenote(Some(path), &bytes) {
+            Some(Ok(md)) => (md, Encoding::Utf8, LineEnding::Lf, true),
+            Some(Err(err)) => return Err(format!("Reload failed ({path}): {err}")),
+            None => {
+                let dec = match force_encoding {
+                    Some(enc) => decode_bytes_with(&bytes, enc),
+                    None => decode_bytes(&bytes),
+                };
+                (dec.text, dec.encoding, dec.line_ending, fs_ro)
+            }
+        };
+    if text.as_bytes().contains(&0) {
+        is_ro = true;
+    }
+    Ok((text, encoding, line_ending, is_ro))
+}
 
 /// Safely reads a regular file on disk up to `max_bytes` without blocking on FIFOs/devices
 /// or risking TOCTOU growth past the memory cap.
@@ -289,6 +317,47 @@ mod tests {
             b"hello world"
         );
         assert!(read_regular_file_bounded(&sample, 5).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rule_145_read_and_decode_for_reload_parity() {
+        let tmp = std::env::temp_dir().join(format!("nz_reload_dec_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. UTF-8 CRLF file decodes cleanly to normalized LF text with detected CRLF & editable.
+        let utf8_path = tmp.join("note.txt");
+        std::fs::write(&utf8_path, b"line1\r\nline2\r\n").unwrap();
+        let utf8_str = utf8_path.to_str().unwrap();
+        let (text, enc, eol, ro) = read_and_decode_for_reload(utf8_str, None).unwrap();
+        assert_eq!(text, "line1\nline2\n");
+        assert_eq!(enc, Encoding::Utf8);
+        assert_eq!(eol, LineEnding::Crlf);
+        assert!(!ro);
+
+        // 2. Forced ANSI encoding decodes Windows-1252 bytes accurately.
+        let ansi_path = tmp.join("ansi.txt");
+        std::fs::write(&ansi_path, b"caf\xE9\n").unwrap();
+        let (ansi_text, ansi_enc, ansi_eol, ansi_ro) =
+            read_and_decode_for_reload(ansi_path.to_str().unwrap(), Some(Encoding::Ansi)).unwrap();
+        assert_eq!(ansi_text, "café\n");
+        assert_eq!(ansi_enc, Encoding::Ansi);
+        assert_eq!(ansi_eol, LineEnding::Lf);
+        assert!(!ansi_ro);
+
+        // 3. Embedded NUL byte forces read-only mode to prevent silent truncation.
+        let nul_path = tmp.join("bin.txt");
+        std::fs::write(&nul_path, b"abc\0def").unwrap();
+        let (_, _, _, nul_ro) =
+            read_and_decode_for_reload(nul_path.to_str().unwrap(), None).unwrap();
+        assert!(nul_ro);
+
+        // 4. Missing file surfaces formatted Reload failed error.
+        let missing = tmp.join("does_not_exist.txt");
+        let err = read_and_decode_for_reload(missing.to_str().unwrap(), None).unwrap_err();
+        assert!(err.starts_with("Reload failed ("));
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
