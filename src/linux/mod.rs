@@ -37,6 +37,7 @@ mod session_io;
 mod settings_io_gtk;
 mod single_instance;
 mod source_highlight;
+mod spellcheck_cli_gtk;
 mod spellcheck_gtk;
 mod status_inspector_gtk;
 mod sync_scroll_gtk;
