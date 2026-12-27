@@ -63,6 +63,30 @@ fn cli_err(msg: &str) -> CliCommand {
     CliCommand::Error(msg.to_owned())
 }
 
+/// Returns true when `s` is a non-empty option value that is not a `--*` CLI flag token.
+fn is_valid_option_value(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with("--")
+}
+
+/// Consumes one positional CLI argument starting at `*idx`, supporting an optional `--`
+/// end-of-options separator so literal `--*` paths/queries remain reachable intentionally.
+fn take_positional_arg<'a>(
+    args: &'a [String],
+    idx: &mut usize,
+    literal_only: &mut bool,
+) -> Option<&'a str> {
+    if !*literal_only && args.get(*idx).map(String::as_str) == Some("--") {
+        *literal_only = true;
+        *idx += 1;
+    }
+    let val = args.get(*idx)?.as_str();
+    if val.is_empty() || (!*literal_only && val.starts_with("--")) {
+        return None;
+    }
+    *idx += 1;
+    Some(val)
+}
+
 #[inline(never)]
 fn parse_completions_cmd(shell_raw: &str) -> CliCommand {
     match CompletionShell::from_name(shell_raw) {
@@ -132,62 +156,76 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
         }
     }
 
+    let opt_end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+
     // Pass 2b: check headless `--export-pdf <input> <output>`.
-    if let Some(pos) = args.iter().position(|a| a == "--export-pdf") {
-        let Some(input) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
+    if let Some(pos) = args[..opt_end].iter().position(|a| a == "--export-pdf") {
+        let (mut idx, mut literal_only) = (pos + 1, false);
+        let Some(input) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <input> path for --export-pdf");
         };
-        let Some(output) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
+        let Some(output) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <output> path for --export-pdf");
         };
         return CliCommand::ExportPdf {
-            input: input.clone(),
-            output: output.clone(),
+            input: input.to_owned(),
+            output: output.to_owned(),
         };
     }
 
     // Pass 2: check headless `--export-html <input> <output> [--dark | --theme <val>]`.
-    if let Some(pos) = args.iter().position(|a| a == "--export-html") {
-        let Some(input) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
+    if let Some(pos) = args[..opt_end].iter().position(|a| a == "--export-html") {
+        let (mut idx, mut literal_only) = (pos + 1, false);
+        let Some(input) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <input> path for --export-html");
         };
-        let Some(output) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
+        let Some(output) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <output> path for --export-html");
         };
         let mut theme = ThemeMode::Light;
         let mut i = 0;
         while i < args.len() {
             if i == pos {
-                i += 3;
+                if literal_only {
+                    break;
+                }
+                i = idx;
                 continue;
             }
             let a = &args[i];
+            if a == "--" {
+                break;
+            }
             if a == "--dark" {
                 theme = ThemeMode::Dark;
             } else if a == "--theme" {
-                let Some(val) = args.get(i + 1) else {
+                let Some(val) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                     return cli_err("Missing value for --theme");
                 };
                 theme = ThemeMode::from_config(val);
                 i += 1;
             } else if let Some(val) = a.strip_prefix("--theme=") {
+                if !is_valid_option_value(val) {
+                    return cli_err("Missing value for --theme");
+                }
                 theme = ThemeMode::from_config(val);
             }
             i += 1;
         }
         return CliCommand::ExportHtml {
-            input: input.clone(),
-            output: output.clone(),
+            input: input.to_owned(),
+            output: output.to_owned(),
             theme,
         };
     }
 
     // Pass 2b: check headless `--find-in-files <dir> <query> [--include ...] [--exclude ...]`.
-    if let Some(pos) = args.iter().position(|a| a == "--find-in-files") {
-        let Some(root) = args.get(pos + 1).filter(|s| !s.is_empty()) else {
+    if let Some(pos) = args[..opt_end].iter().position(|a| a == "--find-in-files") {
+        let (mut idx, mut literal_only) = (pos + 1, false);
+        let Some(root) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <dir> path for --find-in-files");
         };
-        let Some(query) = args.get(pos + 2).filter(|s| !s.is_empty()) else {
+        let Some(query) = take_positional_arg(args, &mut idx, &mut literal_only) else {
             return cli_err("Missing <query> for --find-in-files");
         };
         let (mut include, mut exclude) = (String::new(), String::new());
@@ -196,19 +234,23 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
         let mut i = 0;
         while i < args.len() {
             if i == pos {
-                i += 3;
+                if literal_only {
+                    break;
+                }
+                i = idx;
                 continue;
             }
             match args[i].as_str() {
+                "--" => break,
                 "--include" => {
-                    let Some(v) = args.get(i + 1) else {
+                    let Some(v) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                         return cli_err("Missing value for --include");
                     };
                     include = v.clone();
                     i += 1;
                 }
                 "--exclude" => {
-                    let Some(v) = args.get(i + 1) else {
+                    let Some(v) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                         return cli_err("Missing value for --exclude");
                     };
                     exclude = v.clone();
@@ -223,8 +265,8 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
             i += 1;
         }
         return CliCommand::FindInFiles {
-            root: root.clone(),
-            query: query.clone(),
+            root: root.to_owned(),
+            query: query.to_owned(),
             include,
             exclude,
             case_sensitive,
@@ -262,12 +304,15 @@ pub fn parse_cli_args(args: &[String]) -> CliCommand {
         } else if arg == "--portable" {
             opts.portable = true;
         } else if arg == "--theme" {
-            let Some(val) = args.get(i + 1) else {
+            let Some(val) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                 return cli_err("Missing value for --theme");
             };
             opts.theme_override = Some(ThemeMode::from_config(val));
             i += 1;
         } else if let Some(val) = arg.strip_prefix("--theme=") {
+            if !is_valid_option_value(val) {
+                return cli_err("Missing value for --theme");
+            }
             opts.theme_override = Some(ThemeMode::from_config(val));
         } else if !arg.starts_with('-') {
             opts.files.push(arg.clone());
@@ -284,8 +329,11 @@ fn parse_mcp_args(args: &[String]) -> CliCommand {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
         if a == "--read-root" || a == "--automation-read-root" {
-            let Some(v) = args.get(i + 1).filter(|s| !s.is_empty()) else {
+            let Some(v) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                 return CliCommand::Error(format!("Missing directory path for {a}"));
             };
             read_roots.push(v.clone());
@@ -293,7 +341,7 @@ fn parse_mcp_args(args: &[String]) -> CliCommand {
             continue;
         }
         if a == "--write-root" || a == "--automation-write-root" {
-            let Some(v) = args.get(i + 1).filter(|s| !s.is_empty()) else {
+            let Some(v) = args.get(i + 1).filter(|s| is_valid_option_value(s)) else {
                 return CliCommand::Error(format!("Missing directory path for {a}"));
             };
             write_roots.push(v.clone());
