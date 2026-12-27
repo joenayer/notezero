@@ -162,8 +162,7 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool 
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
             app.tabs[idx].encoding = saved_encoding;
-            app.tabs[idx].dirty = false;
-            app.tabs[idx].meta_dirty = false;
+            app.tabs[idx].clear_dirty();
             app.tabs[idx].undo.mark_saved();
             app.tabs[idx].read_only = false;
             app.status_notice = if saved_encoding != orig_encoding {

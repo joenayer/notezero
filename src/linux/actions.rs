@@ -190,8 +190,7 @@ pub(crate) unsafe extern "C" fn on_delete_event(
         UnsavedCloseDecision::DiscardAndClose => {
             for view in prompt_views {
                 if let Some(tab) = app.tabs.iter_mut().find(|t| t.src_view == view) {
-                    tab.dirty = false;
-                    tab.meta_dirty = false;
+                    tab.clear_dirty();
                     if tab.path.is_none() {
                         let src_buf = (app.gtk.gtk_text_view_get_buffer)(tab.src_view);
                         let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();

@@ -833,6 +833,7 @@ def main() -> int:
     check_v084_linux_is_unsaved_parity_guard(errors)
     check_v084_linux_sync_dirty_parity_guard(errors)
     check_v084_win32_sync_and_clear_dirty_parity_guard(errors)
+    check_v084_linux_clear_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -842,7 +843,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (141/141): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (142/142): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5955,7 +5956,7 @@ def check_v084_linux_watcher_and_exit_meta_dirty_guard(errors: list[str]) -> Non
         ),
         (
             "src/linux/actions.rs",
-            "tab.meta_dirty = false;",
+            "tab.clear_dirty();",
         ),
         (
             "src/core/file_watch.rs",
@@ -6393,6 +6394,102 @@ def check_v084_win32_sync_and_clear_dirty_parity_guard(errors: list[str]) -> Non
         if ".undo.is_at_saved()" in prod:
             errors.append(
                 f"Rule 141: {rel} must not manually compute tab.dirty from .undo.is_at_saved() (use TabState::sync_dirty())"
+            )
+
+
+def check_v084_linux_clear_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 142: LinuxTab must unify all 2-flag dirty resets via clear_dirty(&mut self) (mirroring Win32 TabState::clear_dirty)."""
+    linux_dir = ROOT / "src/linux"
+    if not linux_dir.is_dir():
+        errors.append("Rule 142: missing src/linux")
+        return
+
+    files = [
+        "src/linux/large_file_undo_gtk.rs",
+        "src/linux/actions.rs",
+        "src/linux/reader_interactive.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+        "src/linux/window_and_tail_gtk.rs",
+        "src/linux/workflow_ops_gtk.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 142: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    clear_body = _extract_rust_fn_body(clean["src/linux/large_file_undo_gtk.rs"], "pub(crate) fn clear_dirty(&mut self)")
+    if clear_body is None:
+        errors.append("Rule 142: src/linux/large_file_undo_gtk.rs must define pub(crate) fn clear_dirty(&mut self)")
+    else:
+        clear_c = re.sub(r"\s+", " ", clear_body)
+        for req in ("self.dirty = false;", "self.meta_dirty = false;"):
+            if req not in clear_c:
+                errors.append(f"Rule 142: LinuxTab::clear_dirty() must contain {req!r}")
+
+    if "fn rule_142_linux_clear_dirty_symmetry_and_transitions(" not in collapsed["src/linux/large_file_undo_gtk.rs"]:
+        errors.append(
+            "Rule 142: src/linux/large_file_undo_gtk.rs must contain fn rule_142_linux_clear_dirty_symmetry_and_transitions("
+        )
+
+    fn_checks = [
+        (
+            "src/linux/actions.rs",
+            "pub(crate) unsafe extern \"C\" fn on_delete_event(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;", "tab.meta_dirty = false;"),
+        ),
+        (
+            "src/linux/reader_interactive.rs",
+            "pub(crate) unsafe fn save_active_tab(",
+            ("app.tabs[idx].clear_dirty();",),
+            ("app.tabs[idx].dirty = false;", "app.tabs[idx].meta_dirty = false;"),
+        ),
+        (
+            "src/linux/watch_and_compare_gtk.rs",
+            "pub(crate) unsafe fn reload_tab_from_disk_inner(",
+            ("tab.clear_dirty();",),
+            ("tab.dirty = false;", "tab.meta_dirty = false;"),
+        ),
+        (
+            "src/linux/window_and_tail_gtk.rs",
+            "unsafe fn autosave_dirty_tabs(",
+            ("app.tabs[i].clear_dirty();",),
+            ("app.tabs[i].dirty = false;", "app.tabs[i].meta_dirty = false;"),
+        ),
+        (
+            "src/linux/workflow_ops_gtk.rs",
+            "pub(crate) unsafe fn save_all_tabs(",
+            ("app.tabs[i].clear_dirty();",),
+            ("app.tabs[i].dirty = false;", "app.tabs[i].meta_dirty = false;"),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 142: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 142: {rel} {sig!r} must contain {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 142: {rel} {sig!r} must not use raw {bad!r} (use clear_dirty())")
+
+    for rs_path in sorted(linux_dir.rglob("*.rs")):
+        rel = rs_path.relative_to(ROOT).as_posix()
+        if rel == "src/linux/large_file_undo_gtk.rs":
+            continue
+        prod = _strip_rust_comments(rs_path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])
+        if re.search(r"\.(?:dirty|meta_dirty)\s*=\s*false\b", prod):
+            errors.append(
+                f"Rule 142: {rel} must not manually reset .dirty or .meta_dirty to false (use LinuxTab::clear_dirty())"
             )
 
 

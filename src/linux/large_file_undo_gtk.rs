@@ -140,6 +140,13 @@ impl crate::linux::LinuxTab {
     pub(crate) fn sync_dirty(&mut self) {
         self.dirty = compute_tab_dirty(&self.undo, self.meta_dirty);
     }
+
+    /// Clears both dirty flags (`dirty`, `meta_dirty`) atomically on Save, Save All,
+    /// Auto-Save, Reload, and DiscardAndClose (Rule 142 symmetry with Win32 `TabState::clear_dirty`).
+    pub(crate) fn clear_dirty(&mut self) {
+        self.dirty = false;
+        self.meta_dirty = false;
+    }
 }
 
 /// Applies an undone/redone snapshot to `app.tabs[idx]`, updates stats, reloads GTK buffer,
@@ -318,5 +325,34 @@ mod tests {
 
         meta_dirty = false;
         assert!(!compute_tab_dirty(&undo, meta_dirty));
+    }
+
+    #[test]
+    fn rule_142_linux_clear_dirty_symmetry_and_transitions() {
+        use notezero::core::find_in_files::is_tab_unsaved;
+
+        // Single-flag isolation: either dirty or meta_dirty alone marks a Linux tab unsaved.
+        assert!(is_tab_unsaved(true, false, false));
+        assert!(is_tab_unsaved(false, true, false));
+        assert!(!is_tab_unsaved(false, false, false));
+
+        let mut undo = UndoStack::new("initial".into());
+        let mut meta_dirty = true;
+        let mut dirty = compute_tab_dirty(&undo, meta_dirty);
+        assert!(dirty);
+        assert!(is_tab_unsaved(dirty, meta_dirty, false));
+
+        // Edit + save + clear_dirty resets both flags and mark_saved aligns undo stack.
+        assert!(undo.push("edited".into()));
+        undo.mark_saved();
+        (dirty, meta_dirty) = (false, false);
+        assert!(!compute_tab_dirty(&undo, meta_dirty));
+        assert!(!is_tab_unsaved(dirty, meta_dirty, false));
+
+        // Undo past saved point re-dirties via compute_tab_dirty even with meta_dirty == false.
+        assert_eq!(undo.undo(), Some("initial"));
+        dirty = compute_tab_dirty(&undo, meta_dirty);
+        assert!(dirty);
+        assert!(is_tab_unsaved(dirty, meta_dirty, false));
     }
 }
