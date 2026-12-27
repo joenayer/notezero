@@ -845,6 +845,7 @@ def main() -> int:
     check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors)
     check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors)
     check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors)
+    check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -854,7 +855,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (153/153): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (154/154): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7361,6 +7362,7 @@ def check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors: list[s
         "fn damerau_levenshtein(",
         "fn match_case(",
         "fn check_text_via_cli(",
+        "fn format_spellcheck_summary(",
     ):
         if bad in sc_c:
             errors.append(
@@ -7376,6 +7378,90 @@ def check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors: list[s
         errors.append(
             "Rule 153: src/linux/gtk_ffi_loader.rs test must assert exact req_sym! missing-symbol error string"
         )
+
+
+def check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors: list[str]) -> None:
+    """Rule 154: Extract Linux Find Bar pure helpers and signal wiring into find_bar_helpers_gtk.rs (find_bar.rs <= 480L) and fold in Rule 153 spellcheck_cli_gtk polish."""
+    files = [
+        "src/linux/find_bar_helpers_gtk.rs",
+        "src/linux/find_bar.rs",
+        "src/linux/mod.rs",
+        "src/linux/spellcheck_cli_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 154: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        clean[rel] = cl
+        collapsed[rel] = re.sub(r"\s+", " ", cl).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    fb_lines = len(raw["src/linux/find_bar.rs"].splitlines())
+    if fb_lines > 480:
+        errors.append(
+            f"Rule 154: src/linux/find_bar.rs has {fb_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    if "mod find_bar_helpers_gtk;" not in collapsed["src/linux/mod.rs"]:
+        errors.append("Rule 154: src/linux/mod.rs must declare mod find_bar_helpers_gtk;")
+
+    helpers_c = collapsed["src/linux/find_bar_helpers_gtk.rs"]
+    for tok in (
+        "pub(crate) fn resolve_search_mode(",
+        "pub(crate) fn select_match_index(",
+        "pub(crate) fn advance_after_replace(",
+        "pub(crate) unsafe fn connect_signals(",
+        "pub(crate) unsafe fn read_entry_text(",
+        "#[test] fn rule_154_find_bar_helpers_mode_navigation_and_zero_width_advance(",
+    ):
+        if tok not in helpers_c:
+            errors.append(f"Rule 154: src/linux/find_bar_helpers_gtk.rs must define {tok!r}")
+
+    fb_c = collapsed["src/linux/find_bar.rs"]
+    if "find_bar_helpers_gtk::" not in fb_c:
+        errors.append("Rule 154: src/linux/find_bar.rs must re-export/delegate to find_bar_helpers_gtk")
+    for bad in (
+        "fn resolve_search_mode(",
+        "fn select_match_index(",
+        "fn advance_after_replace(",
+        "fn connect_signals(",
+        "fn read_entry_text(",
+    ):
+        if bad in fb_c:
+            errors.append(
+                f"Rule 154: src/linux/find_bar.rs must not define {bad!r} (extracted to find_bar_helpers_gtk.rs)"
+            )
+
+    cli_body = _extract_rust_fn_body(
+        clean["src/linux/spellcheck_cli_gtk.rs"],
+        "pub(crate) fn check_text_via_cli(",
+    )
+    if cli_body is None:
+        errors.append("Rule 154: missing check_text_via_cli in src/linux/spellcheck_cli_gtk.rs")
+    else:
+        cli_body_c = re.sub(r"\s+", " ", cli_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "if max_issues == 0 { return Ok(Vec::new()); }" not in cli_body_c:
+            errors.append(
+                "Rule 154: check_text_via_cli must early-return Ok(Vec::new()) when max_issues == 0"
+            )
+
+    sc_test_c = collapsed["src/linux/spellcheck_cli_gtk.rs"]
+    for tok in (
+        'check_text_via_cli("", &[], 5)',
+        'check_text_via_cli("teh", &[], 0)',
+        "format_spellcheck_summary(32, 0, false, true)",
+        "format_spellcheck_summary(32, 2, false, true)",
+    ):
+        if tok not in sc_test_c:
+            errors.append(
+                f"Rule 154: src/linux/spellcheck_cli_gtk.rs test must assert {tok!r}"
+            )
 
 
 if __name__ == "__main__":

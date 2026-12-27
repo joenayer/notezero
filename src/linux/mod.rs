@@ -8,6 +8,7 @@ mod edit_ops_gtk;
 mod encoding_eol_about_gtk;
 mod export_ui;
 mod find_bar;
+mod find_bar_helpers_gtk;
 mod find_in_files_dialog;
 mod focus_and_goto_gtk;
 mod fold_gutter_gtk;

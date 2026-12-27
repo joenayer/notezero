@@ -67,6 +67,9 @@ pub(crate) fn check_text_via_cli(
     ignored: &[String],
     max_issues: usize,
 ) -> Result<Vec<SpellIssue>, String> {
+    if max_issues == 0 {
+        return Ok(Vec::new());
+    }
     let spans = extract_prose_words(text);
     if spans.is_empty() {
         return Ok(Vec::new());
@@ -175,6 +178,8 @@ mod tests {
         assert_eq!(damerau_levenshtein(&chars("note"), &chars("note")), 0);
         assert_eq!(damerau_levenshtein(&chars("teh"), &chars("the")), 1);
         assert_eq!(damerau_levenshtein(&chars("café"), &chars("cafe")), 1);
+        assert_eq!(damerau_levenshtein(&chars("kitten"), &chars("sitting")), 3);
+        assert_eq!(damerau_levenshtein(&chars("cat"), &chars("cats")), 1);
 
         assert_eq!(match_case("", "hello"), "hello");
         assert_eq!(match_case("TEH", "the"), "THE");
@@ -199,8 +204,16 @@ mod tests {
             "Spellcheck cancelled — replaced 2 words."
         );
         assert_eq!(
+            format_spellcheck_summary(32, 0, false, true),
+            "Spellcheck paused after 32 issues — replaced 0 words."
+        );
+        assert_eq!(
             format_spellcheck_summary(32, 1, false, true),
             "Spellcheck paused after 32 issues — replaced 1 word."
+        );
+        assert_eq!(
+            format_spellcheck_summary(32, 2, false, true),
+            "Spellcheck paused after 32 issues — replaced 2 words."
         );
         assert_eq!(
             format_spellcheck_summary(2, 0, false, false),
@@ -214,5 +227,8 @@ mod tests {
             format_spellcheck_summary(4, 3, false, false),
             "Spellcheck complete — replaced 3 words."
         );
+
+        assert_eq!(check_text_via_cli("", &[], 5), Ok(Vec::new()));
+        assert_eq!(check_text_via_cli("teh", &[], 0), Ok(Vec::new()));
     }
 }
