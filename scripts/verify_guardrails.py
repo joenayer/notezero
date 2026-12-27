@@ -817,6 +817,7 @@ def main() -> int:
     check_v084_linux_fold_auto_unfold_reproject_guard(errors)
     check_v084_linux_font_chooser_pango_gtypes_guard(errors)
     check_v084_lossy_ansi_save_guard(errors)
+    check_v084_linux_macro_record_case_bookmarks_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -826,7 +827,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (125/125): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (126/126): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5442,6 +5443,50 @@ def check_v084_lossy_ansi_save_guard(errors: list[str]) -> None:
     for token in ["prompt_lossy_ansi_save(", "resolve_lossy_save("]:
         if token not in cf_src:
             errors.append(f"Rule 125: src/win32/commands_file.rs save_tab() must call {token!r}")
+
+
+def check_v084_linux_macro_record_case_bookmarks_guard(errors: list[str]) -> None:
+    """Rule 126: Linux GTK 3 macro recorder must capture Case Conversion and Bookmark Delete steps (#210)."""
+    required_files = [
+        "src/linux/text_ops_gtk.rs",
+        "src/linux/bookmark_ops_gtk.rs",
+        "src/linux/macros_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 126: missing required file {rel}")
+            return
+        sources[rel] = _strip_rust_comments(path.read_text(encoding="utf-8"))
+
+    for token in [
+        "pub(crate) fn macro_step_for_text_op(",
+        "MacroStep::CaseConvert(TextCase::Upper)",
+        "MacroStep::CaseConvert(TextCase::Lower)",
+        "MacroStep::CaseConvert(TextCase::Title)",
+        "record_macro_step(",
+    ]:
+        if token not in sources["src/linux/text_ops_gtk.rs"]:
+            errors.append(f"Rule 126: src/linux/text_ops_gtk.rs must contain {token!r}")
+
+    for token in [
+        "pub(crate) fn macro_step_for_bookmark_op(",
+        "MacroStep::DeleteBookmarkedLines",
+        "MacroStep::DeleteUnbookmarkedLines",
+        "record_macro_step(",
+    ]:
+        if token not in sources["src/linux/bookmark_ops_gtk.rs"]:
+            errors.append(f"Rule 126: src/linux/bookmark_ops_gtk.rs must contain {token!r}")
+
+    if (
+        "fn issue_210_linux_macro_recorder_captures_case_and_bookmark_delete_steps("
+        not in sources["src/linux/macros_gtk.rs"]
+    ):
+        errors.append(
+            "Rule 126: src/linux/macros_gtk.rs must define "
+            "'fn issue_210_linux_macro_recorder_captures_case_and_bookmark_delete_steps('"
+        )
 
 
 if __name__ == "__main__":

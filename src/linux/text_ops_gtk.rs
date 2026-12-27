@@ -181,6 +181,17 @@ pub(crate) unsafe fn handle_key_press(
     true
 }
 
+/// Maps recordable Linux text operations to their Win32-parity `MacroStep` (#210).
+pub(crate) fn macro_step_for_text_op(op: LinuxTextOp) -> Option<notezero::core::macros::MacroStep> {
+    use notezero::core::macros::MacroStep;
+    match op {
+        LinuxTextOp::ConvertUppercase => Some(MacroStep::CaseConvert(TextCase::Upper)),
+        LinuxTextOp::ConvertLowercase => Some(MacroStep::CaseConvert(TextCase::Lower)),
+        LinuxTextOp::ConvertTitleCase => Some(MacroStep::CaseConvert(TextCase::Title)),
+        _ => None,
+    }
+}
+
 /// Executes `op` on the active Linux GTK 3 tab with full undo, selection, and sync support.
 pub(crate) unsafe fn run_text_op_active(app: &mut LinuxApp, op: LinuxTextOp) {
     let Some(idx) = app.active_index() else {
@@ -251,6 +262,9 @@ pub(crate) unsafe fn run_text_op_active(app: &mut LinuxApp, op: LinuxTextOp) {
     record_undo_transition(&mut app.tabs[idx], &old_text, &outcome.text);
     app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
     app.tabs[idx].full_text = outcome.text;
+    if let Some(step) = macro_step_for_text_op(op) {
+        crate::linux::macros_gtk::record_macro_step(app, step);
+    }
 
     let mut bound_it = GtkTextIter::zeroed();
     let mut ins_it = GtkTextIter::zeroed();
