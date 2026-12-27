@@ -54,7 +54,7 @@ pub(crate) unsafe fn undo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     crate::linux::large_file_gtk::finish_undo_redo_reload(app, idx, prev);
 }
 
@@ -74,7 +74,7 @@ pub(crate) unsafe fn redo_active_tab(app: &mut LinuxApp) {
         set_status_notice(app, msg);
         return;
     };
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     crate::linux::large_file_gtk::finish_undo_redo_reload(app, idx, next);
 }
 

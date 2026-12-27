@@ -377,7 +377,7 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
         fold_gutter_gtk::sync_reprojected_if_needed(app, idx, &visible, &reconciled);
         app.tabs[idx].stats = compute_stats(&reconciled.full_text);
         reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &reconciled.full_text);
-        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+        app.tabs[idx].sync_dirty();
         app.tabs[idx].sync_scroll_guard.reset();
         let path_ref = app.tabs[idx].path.as_deref();
         let active_vis = reconciled
