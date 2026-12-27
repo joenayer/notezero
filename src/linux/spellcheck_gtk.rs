@@ -5,9 +5,8 @@
 //! if no word list is installed. Zero external crates, 0 B Win64 PE impact.
 
 use std::ffi::c_int;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
@@ -32,6 +31,9 @@ use notezero::core::spellcheck::{
 
 use crate::linux::gtk_ffi::cstr;
 use crate::linux::reader_interactive::{record_undo_transition, set_status_notice};
+use crate::linux::spellcheck_cli_gtk::{
+    check_text_via_cli, damerau_levenshtein, format_spellcheck_summary, match_case,
+};
 use crate::linux::{fold_gutter_gtk, session_io, source_highlight, LinuxApp};
 
 const MAX_DICT_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -113,58 +115,6 @@ pub(crate) fn load_system_dictionary() -> Option<SpellDictionary> {
         }
     }
     None
-}
-
-/// Optimal String Alignment (Damerau-Levenshtein) distance bounded by `max_dist`.
-fn damerau_levenshtein(a: &[char], b: &[char]) -> usize {
-    let n = a.len();
-    let m = b.len();
-    if n == 0 {
-        return m;
-    }
-    if m == 0 {
-        return n;
-    }
-    let mut prev2 = vec![0usize; m + 1];
-    let mut prev1: Vec<usize> = (0..=m).collect();
-    let mut curr = vec![0usize; m + 1];
-    for i in 1..=n {
-        curr[0] = i;
-        for j in 1..=m {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (prev1[j] + 1).min(curr[j - 1] + 1).min(prev1[j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(prev2[j - 2] + 1);
-            }
-            curr[j] = best;
-        }
-        std::mem::swap(&mut prev2, &mut prev1);
-        std::mem::swap(&mut prev1, &mut curr);
-    }
-    prev1[m]
-}
-
-fn match_case(original: &str, suggestion: &str) -> String {
-    let mut chars = original.chars();
-    let Some(first) = chars.next() else {
-        return suggestion.to_owned();
-    };
-    let rest: Vec<char> = chars.collect();
-    if first.is_uppercase() && !rest.is_empty() && rest.iter().all(|c| !c.is_lowercase()) {
-        return suggestion.to_uppercase();
-    }
-    if first.is_uppercase() {
-        let mut s_chars = suggestion.chars();
-        if let Some(sf) = s_chars.next() {
-            let mut out = String::new();
-            for uc in sf.to_uppercase() {
-                out.push(uc);
-            }
-            out.push_str(s_chars.as_str());
-            return out;
-        }
-    }
-    suggestion.to_owned()
 }
 
 /// Suggests up to `limit` dictionary corrections for `word` ranked by edit distance.
@@ -253,82 +203,6 @@ pub(crate) fn check_text_with_dict(
         }
     }
     issues
-}
-
-fn check_text_via_cli(
-    text: &str,
-    ignored: &[String],
-    max_issues: usize,
-) -> Result<Vec<SpellIssue>, String> {
-    let spans = extract_prose_words(text);
-    if spans.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut input = String::new();
-    for sp in &spans {
-        if sp.word.contains(['\r', '\n']) {
-            continue;
-        }
-        input.push('^');
-        input.push_str(&sp.word);
-        input.push('\n');
-    }
-    for bin in ["hunspell", "aspell"] {
-        let Ok(mut child) = Command::new(bin)
-            .arg("-a")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
-            continue;
-        };
-        let writer = child.stdin.take().map(|mut stdin| {
-            let payload = input.clone();
-            std::thread::spawn(move || {
-                let _ = stdin.write_all(payload.as_bytes());
-            })
-        });
-        let output = child.wait_with_output();
-        if let Some(handle) = writer {
-            let _ = handle.join();
-        }
-        let Ok(output) = output else {
-            continue;
-        };
-        if !output.status.success() {
-            continue;
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut parsed = Vec::new();
-        for line in stdout.lines().skip(1) {
-            if let Some((w, suggs)) = parse_ispell_line(line) {
-                parsed.push((w, suggs));
-            }
-        }
-        let mut issues = Vec::new();
-        for sp in spans {
-            if issues.len() >= max_issues {
-                break;
-            }
-            let sp_lower = sp.word.to_lowercase();
-            if ignored.iter().any(|ig| ig.to_lowercase() == sp_lower) {
-                continue;
-            }
-            if let Some((_, suggs)) = parsed.iter().find(|(w, _)| w.to_lowercase() == sp_lower) {
-                issues.push(SpellIssue {
-                    byte_start: sp.byte_start,
-                    byte_end: sp.byte_end,
-                    line: sp.line,
-                    col: sp.col,
-                    word: sp.word,
-                    suggestions: suggs.clone(),
-                });
-            }
-        }
-        return Ok(issues);
-    }
-    Err("No Linux dictionary found (install wamerican, hunspell, or aspell).".to_owned())
 }
 
 /// Formats the body text displayed inside the GTK 3 Spellcheck dialog.
@@ -484,22 +358,7 @@ pub(crate) unsafe fn run_spellcheck_active_tab(app: &mut LinuxApp) {
         }
     }
 
-    let noun = if replaced == 1 { "word" } else { "words" };
-    let msg = if issues_found == 0 {
-        "No spelling issues found.".to_owned()
-    } else if cancelled {
-        if replaced == 0 {
-            "Spellcheck cancelled.".to_owned()
-        } else {
-            format!("Spellcheck cancelled — replaced {replaced} {noun}.")
-        }
-    } else if hit_cap {
-        format!("Spellcheck paused after 32 issues — replaced {replaced} {noun}.")
-    } else if replaced == 0 {
-        "Spellcheck complete — no replacements made.".to_owned()
-    } else {
-        format!("Spellcheck complete — replaced {replaced} {noun}.")
-    };
+    let msg = format_spellcheck_summary(issues_found, replaced, cancelled, hit_cap);
     set_status_notice(app, &msg);
 }
 

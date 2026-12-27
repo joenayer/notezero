@@ -21,7 +21,8 @@ unsafe fn load_sym<T>(handle: *mut c_void, name: &[u8]) -> Option<T> {
 
 macro_rules! req_sym {
     ($handle:expr, $sym:ident) => {
-        load_sym($handle, concat!(stringify!($sym), "\0").as_bytes()).ok_or(stringify!($sym))?
+        load_sym($handle, concat!(stringify!($sym), "\0").as_bytes())
+            .ok_or(concat!("libgtk-3.so.0: missing symbol ", stringify!($sym)))?
     };
 }
 
@@ -204,6 +205,15 @@ mod tests {
         let missing: Option<unsafe extern "C" fn()> =
             unsafe { load_sym(self_handle, b"notezero_definitely_missing_gtk_sym_r152\0") };
         assert!(missing.is_none());
+
+        let req_missing: Result<unsafe extern "C" fn(), String> =
+            (|| -> Result<unsafe extern "C" fn(), String> {
+                Ok(unsafe { req_sym!(self_handle, notezero_nonexistent_sym_rule_152) })
+            })();
+        assert_eq!(
+            req_missing.err().as_deref(),
+            Some("libgtk-3.so.0: missing symbol notezero_nonexistent_sym_rule_152")
+        );
 
         if let Err(msg) = load_gtk_lib() {
             assert!(

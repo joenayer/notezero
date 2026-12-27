@@ -844,6 +844,7 @@ def main() -> int:
     check_v084_linux_print_cups_extract_and_r149_polish_guard(errors)
     check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors)
     check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors)
+    check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -853,7 +854,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (152/152): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (153/153): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7303,6 +7304,78 @@ def check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors: list[s
         ):
             if tok not in ct_c:
                 errors.append(f"Rule 152: rule_151_classify_open_read_only test must cover {tok!r}")
+
+
+def check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors: list[str]) -> None:
+    """Rule 153: Extract Linux spellcheck CLI fallback, edit-distance/case helpers, and summary formatter into spellcheck_cli_gtk.rs (spellcheck_gtk.rs <= 480L) and fold in Rule 152 req_sym! missing-symbol error polish."""
+    files = [
+        "src/linux/spellcheck_cli_gtk.rs",
+        "src/linux/spellcheck_gtk.rs",
+        "src/linux/mod.rs",
+        "src/linux/gtk_ffi_loader.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 153: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        clean[rel] = cl
+        collapsed[rel] = re.sub(r"\s+", " ", cl).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    sc_lines = len(raw["src/linux/spellcheck_gtk.rs"].splitlines())
+    if sc_lines > 480:
+        errors.append(
+            f"Rule 153: src/linux/spellcheck_gtk.rs has {sc_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    if "mod spellcheck_cli_gtk;" not in collapsed["src/linux/mod.rs"]:
+        errors.append("Rule 153: src/linux/mod.rs must declare mod spellcheck_cli_gtk;")
+
+    cli_c = collapsed["src/linux/spellcheck_cli_gtk.rs"]
+    for tok in (
+        "pub(crate) fn damerau_levenshtein(",
+        "pub(crate) fn match_case(",
+        "pub(crate) fn check_text_via_cli(",
+        "pub(crate) fn format_spellcheck_summary(",
+        "#[test] fn rule_153_spellcheck_cli_helpers_distance_case_and_summary(",
+    ):
+        if tok not in cli_c:
+            errors.append(f"Rule 153: src/linux/spellcheck_cli_gtk.rs must define {tok!r}")
+
+    sc_c = collapsed["src/linux/spellcheck_gtk.rs"]
+    for tok in (
+        "damerau_levenshtein(",
+        "match_case(",
+        "check_text_via_cli(",
+        "format_spellcheck_summary(",
+    ):
+        if tok not in sc_c:
+            errors.append(f"Rule 153: src/linux/spellcheck_gtk.rs must delegate to {tok!r}")
+    for bad in (
+        "fn damerau_levenshtein(",
+        "fn match_case(",
+        "fn check_text_via_cli(",
+    ):
+        if bad in sc_c:
+            errors.append(
+                f"Rule 153: src/linux/spellcheck_gtk.rs must not define {bad!r} (extracted to spellcheck_cli_gtk.rs)"
+            )
+
+    loader_c = collapsed["src/linux/gtk_ffi_loader.rs"]
+    if 'concat!("libgtk-3.so.0: missing symbol ", stringify!($sym))' not in loader_c:
+        errors.append(
+            'Rule 153: src/linux/gtk_ffi_loader.rs req_sym! must format missing symbol errors with "libgtk-3.so.0: missing symbol "'
+        )
+    if '"libgtk-3.so.0: missing symbol notezero_nonexistent_sym_rule_152"' not in loader_c:
+        errors.append(
+            "Rule 153: src/linux/gtk_ffi_loader.rs test must assert exact req_sym! missing-symbol error string"
+        )
 
 
 if __name__ == "__main__":
