@@ -374,13 +374,18 @@ unsafe extern "C" fn on_buffer_changed(buf: GPointer, data: GPointer) {
             return;
         }
         let visible = app.gtk.read_buffer(buf);
-        let full = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &visible);
-        app.tabs[idx].stats = compute_stats(&full);
-        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &full);
+        let reconciled = fold_gutter_gtk::reconcile_linux_edit(&mut app.tabs[idx], &visible);
+        fold_gutter_gtk::sync_reprojected_if_needed(app, idx, &visible, &reconciled);
+        app.tabs[idx].stats = compute_stats(&reconciled.full_text);
+        reader_interactive::record_undo_snapshot(&mut app.tabs[idx], &reconciled.full_text);
         app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
         app.tabs[idx].sync_scroll_guard.reset();
         let path_ref = app.tabs[idx].path.as_deref();
-        source_highlight::apply_live_syntax(&app.gtk, buf, path_ref, &visible, app.theme);
+        let active_vis = reconciled
+            .reprojected_visible
+            .as_deref()
+            .unwrap_or(&visible);
+        source_highlight::apply_live_syntax(&app.gtk, buf, path_ref, active_vis, app.theme);
         app.status_notice = None;
         session_io::mark_session_dirty(app);
         fold_gutter_gtk::queue_gutter_redraw(app, idx);

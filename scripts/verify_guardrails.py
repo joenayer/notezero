@@ -814,6 +814,7 @@ def main() -> int:
     check_v084_linux_edit_clipboard_settings_palette_parity_guard(errors)
     check_v084_linux_mc_palette_shortcut_preserve_guard(errors)
     check_v084_linux_font_accent_parity_guard(errors)
+    check_v084_linux_fold_auto_unfold_reproject_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -823,7 +824,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (122/122): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (123/123): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5289,6 +5290,57 @@ def check_v084_linux_font_accent_parity_guard(errors: list[str]) -> None:
         errors.append(
             "Rule 122: src/linux/palette_gtk_tests.rs must include fn palette_rule_122_font_and_accent_parity()"
         )
+
+
+def check_v084_linux_fold_auto_unfold_reproject_guard(errors: list[str]) -> None:
+    """Rule 123: Linux GTK 3 auto-unfold during fold edit must re-project GtkTextBuffer & preserve caret (#198)."""
+    required_files = [
+        "src/linux/fold_gutter_gtk.rs",
+        "src/linux/fold_gutter_gtk_tests.rs",
+        "src/linux/mod.rs",
+        "src/linux/edit_ops_gtk.rs",
+        "src/linux/workflow_ops_gtk.rs",
+        "src/linux/agent_tools_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 123: missing required file {rel}")
+            return
+        sources[rel] = _strip_rust_comments(path.read_text(encoding="utf-8"))
+
+    fg_src = sources["src/linux/fold_gutter_gtk.rs"]
+    for token in [
+        "pub(crate) struct ReconciledLinuxEdit",
+        "pub(crate) fn reconcile_fold_projection(",
+        "pub(crate) fn map_caret_offset_after_reproject(",
+        "pub(crate) unsafe fn sync_reprojected_if_needed(",
+        "gtk_text_buffer_select_range",
+        "SuppressChangeGuard::enter()",
+        '#[path = "fold_gutter_gtk_tests.rs"]',
+    ]:
+        if token not in fg_src:
+            errors.append(f"Rule 123: src/linux/fold_gutter_gtk.rs must define/use {token!r}")
+
+    if (
+        "fn linux_fold_auto_unfold_reprojects_without_data_loss("
+        not in sources["src/linux/fold_gutter_gtk_tests.rs"]
+    ):
+        errors.append(
+            "Rule 123: src/linux/fold_gutter_gtk_tests.rs must include fn linux_fold_auto_unfold_reprojects_without_data_loss()"
+        )
+
+    for rel in [
+        "src/linux/mod.rs",
+        "src/linux/edit_ops_gtk.rs",
+        "src/linux/workflow_ops_gtk.rs",
+        "src/linux/agent_tools_gtk.rs",
+    ]:
+        if "fold_gutter_gtk::sync_reprojected_if_needed(" not in sources[rel]:
+            errors.append(
+                f"Rule 123: {rel} must call fold_gutter_gtk::sync_reprojected_if_needed() after reconcile_linux_edit()"
+            )
 
 
 if __name__ == "__main__":
