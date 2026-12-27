@@ -239,7 +239,7 @@ pub(crate) unsafe fn reload_active_tab_from_disk(app: &mut LinuxApp) {
     }
 }
 
-unsafe fn reload_tab_from_disk_inner(
+pub(crate) unsafe fn reload_tab_from_disk_inner(
     app: &mut LinuxApp,
     idx: usize,
     path: &str,

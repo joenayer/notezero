@@ -822,6 +822,7 @@ def main() -> int:
     check_v084_linux_large_file_undo_redo_guard(errors)
     check_v084_cli_positional_flag_guard(errors)
     check_v084_linux_export_secret_shield_guard(errors)
+    check_v084_linux_replace_in_files_watch_sync_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -831,7 +832,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (130/130): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (131/131): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5685,6 +5686,45 @@ def check_v084_linux_export_secret_shield_guard(errors: list[str]) -> None:
         errors.append(
             "Rule 130: src/linux/print_gtk.rs must pass app.mask_secrets to both print_preview_active_tab and print_active_tab"
         )
+
+
+def check_v084_linux_replace_in_files_watch_sync_guard(errors: list[str]) -> None:
+    """Rule 131: Linux GTK 3 Replace in Files must reload clean open tabs via reload_tab_from_disk_inner so TabWatchState, stats, and meta_dirty stay synced (#203)."""
+    required_files = [
+        "src/linux/replace_in_files_gtk.rs",
+        "src/linux/watch_and_compare_gtk.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 131: missing required file {rel}")
+            return
+        raw = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        lines = [ln for ln in raw.splitlines() if not ln.lstrip().startswith("//")]
+        sources[rel] = "\n".join(lines)
+
+    rif_src = sources["src/linux/replace_in_files_gtk.rs"]
+    if "reload_projected_buffer(" in rif_src:
+        errors.append(
+            "Rule 131: src/linux/replace_in_files_gtk.rs must not bypass TabWatchState via reload_projected_buffer(; delegate to reload_tab_from_disk_inner("
+        )
+    for token in [
+        "fn should_reload_tab_after_replace(",
+        "reload_tab_from_disk_inner(app, i, &path, pre_read_stamp)",
+        "t.dirty || t.meta_dirty",
+        "fn issue_203_replace_in_files_syncs_watch_stamp_and_avoids_false_conflict(",
+    ]:
+        if token not in rif_src:
+            errors.append(f"Rule 131: src/linux/replace_in_files_gtk.rs must contain {token!r}")
+
+    watch_src = sources["src/linux/watch_and_compare_gtk.rs"]
+    for token in [
+        "pub(crate) unsafe fn reload_tab_from_disk_inner(",
+        "tab.watch.mark_synced(st);",
+    ]:
+        if token not in watch_src:
+            errors.append(f"Rule 131: src/linux/watch_and_compare_gtk.rs must contain {token!r}")
 
 
 if __name__ == "__main__":
