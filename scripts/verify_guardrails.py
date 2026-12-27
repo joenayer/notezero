@@ -812,6 +812,7 @@ def main() -> int:
     check_v084_linux_find_mc_compare_palette_parity_guard(errors)
     check_v084_linux_column_theme_exit_palette_parity_guard(errors)
     check_v084_linux_edit_clipboard_settings_palette_parity_guard(errors)
+    check_v084_linux_mc_palette_shortcut_preserve_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -821,7 +822,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (120/120): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (121/121): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5184,6 +5185,38 @@ def check_v084_linux_edit_clipboard_settings_palette_parity_guard(errors: list[s
         errors.append(
             "Rule 120: src/linux/palette_gtk_tests.rs must include fn palette_rule_120_edit_clipboard_settings_parity()"
         )
+
+
+def check_v084_linux_mc_palette_shortcut_preserve_guard(errors: list[str]) -> None:
+    """Rule 121 (#194): Linux GTK 3 multi-cursor must preserve carets on Command Palette shortcuts (Ctrl+Shift+P / Ctrl+K) and bare modifier keys."""
+    mc_path = ROOT / "src/linux/multicursor_gtk.rs"
+    if not mc_path.exists():
+        errors.append("Rule 121: missing src/linux/multicursor_gtk.rs")
+        return
+    mc_src = _strip_rust_comments(mc_path.read_text(encoding="utf-8"))
+    for token in [
+        "pub(crate) fn is_modifier_keyval(",
+        "pub(crate) fn should_clear_multi_cursor_on_key(",
+        "fn issue_194_palette_shortcuts_preserve_multicursor(",
+    ]:
+        if token not in mc_src:
+            errors.append(f"Rule 121: src/linux/multicursor_gtk.rs must define {token!r}")
+
+    hkp_body = _extract_rust_fn_body(mc_src, "pub(crate) unsafe fn handle_key_press(")
+    if hkp_body is None or "should_clear_multi_cursor_on_key(keyval, ctrl, shift, alt)" not in hkp_body:
+        errors.append(
+            "Rule 121: handle_key_press() in src/linux/multicursor_gtk.rs must gate multi_cursor.clear() via should_clear_multi_cursor_on_key(keyval, ctrl, shift, alt)"
+        )
+
+    pred_body = _extract_rust_fn_body(mc_src, "pub(crate) fn should_clear_multi_cursor_on_key(")
+    if pred_body is None:
+        errors.append("Rule 121: missing should_clear_multi_cursor_on_key() body")
+    else:
+        for must in ["is_modifier_keyval(keyval)", "Some('p')", "Some('k')", "GDK_KEY_UP"]:
+            if must not in pred_body:
+                errors.append(
+                    f"Rule 121: should_clear_multi_cursor_on_key() must reference {must!r}"
+                )
 
 
 if __name__ == "__main__":
