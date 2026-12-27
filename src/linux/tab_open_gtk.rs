@@ -79,7 +79,7 @@ pub(crate) fn classify_open_read_only(
         )
     } else if fs_ro && !is_onenote {
         (
-            base_ro || fs_ro,
+            true,
             Some("Opened read-only (file permissions) — Save As to write copy.".to_owned()),
         )
     } else {
@@ -198,7 +198,12 @@ pub(crate) unsafe fn finalize_opened_tab(
     }
     (app.gtk.gtk_notebook_set_current_page)(app.notebook, page_idx);
     app.apply_mode_to_all_tabs();
-    if page_idx >= 0 && !app.tabs[page_idx as usize].reader_rendered {
+    if page_idx >= 0
+        && app
+            .tabs
+            .get(page_idx as usize)
+            .is_some_and(|t| !t.reader_rendered)
+    {
         app.refresh_reader_and_status(page_idx as usize);
     }
 }
@@ -290,13 +295,23 @@ mod tests {
             .as_deref()
             .is_some_and(|n| n.contains("2 embedded NUL byte(s)")));
 
-        let (ro, notice) = classify_open_read_only("plain", true, true, false);
+        let (ro, notice) = classify_open_read_only("plain", false, true, false);
         assert!(ro);
         assert!(notice
             .as_deref()
             .is_some_and(|n| n.contains("file permissions")));
 
         let (ro, notice) = classify_open_read_only("# OneNote", true, true, true);
+        assert!(ro);
+        assert!(notice.is_none());
+
+        let (ro, notice) = classify_open_read_only("a\0b", true, false, true);
+        assert!(ro);
+        assert!(notice
+            .as_deref()
+            .is_some_and(|n| n.contains("1 embedded NUL byte(s)")));
+
+        let (ro, notice) = classify_open_read_only("ro", true, false, false);
         assert!(ro);
         assert!(notice.is_none());
 

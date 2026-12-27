@@ -843,6 +843,7 @@ def main() -> int:
     check_v084_win32_commands_extract_and_focus_tokens_guard(errors)
     check_v084_linux_print_cups_extract_and_r149_polish_guard(errors)
     check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors)
+    check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -852,7 +853,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (151/151): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (152/152): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7180,6 +7181,7 @@ def check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors: list[str
         "pub(crate) fn classify_open_read_only(",
         "pub(crate) unsafe fn create_tab_views(",
         "pub(crate) fn build_linux_tab(",
+        "pub(crate) unsafe fn read_file_bytes_or_notice(",
         "pub(crate) unsafe fn pack_and_append_tab_page(",
         "pub(crate) unsafe fn finalize_opened_tab(",
         "pub(crate) unsafe fn build_window_and_header(",
@@ -7197,6 +7199,7 @@ def check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors: list[str
         "tab_open_gtk::classify_open_read_only(",
         "tab_open_gtk::create_tab_views(",
         "tab_open_gtk::build_linux_tab(",
+        "tab_open_gtk::read_file_bytes_or_notice(",
         "tab_open_gtk::pack_and_append_tab_page(",
         "tab_open_gtk::finalize_opened_tab(",
         "tab_open_gtk::build_window_and_header(",
@@ -7208,6 +7211,8 @@ def check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors: list[str
             errors.append(f"Rule 151: src/linux/mod.rs must delegate to {tok!r}")
 
     for bad in (
+        "fn tab_title_from_path(",
+        "fn classify_open_read_only(",
         "fn on_ipc_tick(",
         "fn on_benchmark_quit(",
     ):
@@ -7215,6 +7220,89 @@ def check_v084_linux_mod_tab_open_extract_and_r150_polish_guard(errors: list[str
             errors.append(
                 f"Rule 151: src/linux/mod.rs must not define {bad!r} (extracted to tab_open_gtk.rs)"
             )
+
+
+def check_v084_linux_gtk_ffi_loader_extract_and_r151_polish_guard(errors: list[str]) -> None:
+    """Rule 152: Extract Linux GTK3 dlopen/dlsym symbol loader into gtk_ffi_loader.rs (gtk_ffi.rs <= 350L) and fold in Rule 151 Axis 1/2/3 polish."""
+    files = [
+        "src/linux/mod.rs",
+        "src/linux/gtk_ffi.rs",
+        "src/linux/gtk_ffi_loader.rs",
+        "src/linux/tab_open_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 152: missing {rel}")
+            return
+        src_raw = path.read_text(encoding="utf-8")
+        raw[rel] = src_raw
+        src = _strip_rust_comments(src_raw)
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    ffi_lines = len(raw["src/linux/gtk_ffi.rs"].splitlines())
+    if ffi_lines > 350:
+        errors.append(
+            f"Rule 152: src/linux/gtk_ffi.rs has {ffi_lines} lines (must be <= 350 for healthy LOC headroom)"
+        )
+
+    if "mod gtk_ffi_loader;" not in collapsed["src/linux/mod.rs"]:
+        errors.append("Rule 152: src/linux/mod.rs must declare 'mod gtk_ffi_loader;'")
+
+    loader_c = collapsed["src/linux/gtk_ffi_loader.rs"]
+    for tok in (
+        "pub(crate) fn load_gtk_lib(",
+        "fn load_sym<T>(",
+        "#[test] fn rule_152_load_sym_rejects_missing_symbol_and_load_resolves_or_reports_libgtk(",
+    ):
+        if tok not in loader_c:
+            errors.append(f"Rule 152: src/linux/gtk_ffi_loader.rs must define {tok!r}")
+
+    ffi_c = collapsed["src/linux/gtk_ffi.rs"]
+    if "gtk_ffi_loader::load_gtk_lib()" not in ffi_c:
+        errors.append("Rule 152: src/linux/gtk_ffi.rs must delegate GtkLib::load() to gtk_ffi_loader::load_gtk_lib()")
+    for bad in ("fn dlopen(", "fn dlsym(", "fn load_sym<T>("):
+        if bad in ffi_c:
+            errors.append(
+                f"Rule 152: src/linux/gtk_ffi.rs must not define {bad!r} (extracted to gtk_ffi_loader.rs)"
+            )
+
+    fin_body = _extract_rust_fn_body(
+        clean["src/linux/tab_open_gtk.rs"],
+        "pub(crate) unsafe fn finalize_opened_tab(",
+    )
+    if fin_body is None:
+        errors.append("Rule 152: missing finalize_opened_tab in src/linux/tab_open_gtk.rs")
+    else:
+        fin_c = (
+            re.sub(r"\s+", " ", fin_body)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace(" .", ".")
+        )
+        if "app.tabs.get(page_idx as usize).is_some_and(" not in fin_c:
+            errors.append("Rule 152: finalize_opened_tab must use checked app.tabs.get(page_idx as usize).is_some_and(...)")
+
+    cls_test = _extract_rust_fn_body(
+        clean["src/linux/tab_open_gtk.rs"],
+        "fn rule_151_classify_open_read_only_covers_nul_fs_ro_onenote_and_clean(",
+    )
+    if cls_test is None:
+        errors.append("Rule 152: missing rule_151_classify_open_read_only_covers_nul_fs_ro_onenote_and_clean in src/linux/tab_open_gtk.rs")
+    else:
+        ct_c = re.sub(r"\s+", " ", cls_test).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in (
+            'classify_open_read_only("plain", false, true, false)',
+            'classify_open_read_only("a\\0b", true, false, true)',
+            'classify_open_read_only("ro", true, false, false)',
+        ):
+            if tok not in ct_c:
+                errors.append(f"Rule 152: rule_151_classify_open_read_only test must cover {tok!r}")
 
 
 if __name__ == "__main__":
