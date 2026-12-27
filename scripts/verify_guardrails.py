@@ -847,6 +847,7 @@ def main() -> int:
     check_v084_linux_spellcheck_cli_extract_and_r152_polish_guard(errors)
     check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors)
     check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors)
+    check_v084_linux_outline_line_helpers_extract_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -856,7 +857,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (155/155): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (156/156): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7571,6 +7572,72 @@ def check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors: lis
         if tok not in fbh_c:
             errors.append(
                 f"Rule 155: src/linux/find_bar_helpers_gtk.rs test must assert {tok!r}"
+            )
+
+
+def check_v084_linux_outline_line_helpers_extract_guard(errors: list[str]) -> None:
+    """Rule 156: Extract Linux outline line/offset conversion helpers into outline_line_helpers_gtk.rs (outline_and_bookmarks_gtk.rs <= 480L)."""
+    files = [
+        "src/linux/outline_line_helpers_gtk.rs",
+        "src/linux/outline_and_bookmarks_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 156: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    ob_lines = len(raw["src/linux/outline_and_bookmarks_gtk.rs"].splitlines())
+    if ob_lines > 480:
+        errors.append(
+            f"Rule 156: src/linux/outline_and_bookmarks_gtk.rs has {ob_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    ob_c = collapsed["src/linux/outline_and_bookmarks_gtk.rs"]
+    for tok in (
+        '#[path = "outline_line_helpers_gtk.rs"] mod line_helpers;',
+        "use line_helpers::char_offset_for_line;",
+        "pub(crate) use line_helpers::{line_at_char_offset, outline_entry_target_line_0based};",
+    ):
+        if tok not in ob_c:
+            errors.append(
+                f"Rule 156: src/linux/outline_and_bookmarks_gtk.rs must contain {tok!r}"
+            )
+
+    for bad in (
+        "fn outline_entry_target_line_0based(",
+        "fn line_at_char_offset(",
+        "fn char_offset_for_line(",
+    ):
+        if bad in ob_c:
+            errors.append(
+                f"Rule 156: src/linux/outline_and_bookmarks_gtk.rs must not define {bad!r} (extracted to outline_line_helpers_gtk.rs)"
+            )
+
+    hlp_c = collapsed["src/linux/outline_line_helpers_gtk.rs"]
+    for tok in (
+        "pub(crate) fn outline_entry_target_line_0based(",
+        "pub(crate) fn line_at_char_offset(",
+        "pub(crate) fn char_offset_for_line(",
+        "#[test] fn rule_156_outline_line_offset_crlf_cr_and_utf8_boundaries(",
+    ):
+        if tok not in hlp_c:
+            errors.append(
+                f"Rule 156: src/linux/outline_line_helpers_gtk.rs must define {tok!r}"
             )
 
 
