@@ -361,7 +361,7 @@ pub(crate) unsafe fn replace_next_in_active(app: &mut LinuxApp) {
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
     let adv_byte = advance_after_replace(&text, &updated, from_byte, next_byte);
     let next_char = byte_to_char(&updated, adv_byte);
     app.last_find_char_offset = Some(next_char);
@@ -429,7 +429,7 @@ pub(crate) unsafe fn replace_all_in_active(app: &mut LinuxApp) {
     crate::linux::source_highlight::refresh_tab_syntax(app, idx);
     crate::linux::fold_gutter_gtk::queue_gutter_redraw(app, idx);
     record_undo_transition(&mut app.tabs[idx], &text, &updated);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved();
+    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
     app.last_find_char_offset = None;
     crate::linux::macros_gtk::record_macro_step(
         app,

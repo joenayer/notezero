@@ -128,6 +128,12 @@ unsafe fn seed_large_undo_before_edit(buf: GPointer, data: GPointer) {
     seed_lazy_undo_baseline(&mut app.tabs[idx].undo, before, was_dirty);
 }
 
+/// Computes whether a Linux tab is dirty after an edit, replace, or undo/redo transition,
+/// preserving unsaved Encoding/EOL metadata changes (`meta_dirty`, #204).
+pub(crate) fn compute_tab_dirty(undo: &UndoStack, meta_dirty: bool) -> bool {
+    !undo.is_at_saved() || meta_dirty
+}
+
 /// Applies an undone/redone snapshot to `app.tabs[idx]`, updates stats, reloads GTK buffer,
 /// and releases `full_text` again when the restored text exceeds `LARGE_FILE_THRESHOLD` (#200).
 pub(crate) unsafe fn finish_undo_redo_reload(app: &mut LinuxApp, idx: usize, restored: String) {
@@ -141,7 +147,7 @@ pub(crate) unsafe fn finish_undo_redo_reload(app: &mut LinuxApp, idx: usize, res
         app.tabs[idx].stats = compute_stats(&restored);
     }
     app.tabs[idx].full_text = restored;
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].dirty = compute_tab_dirty(&app.tabs[idx].undo, app.tabs[idx].meta_dirty);
     app.status_notice = None;
     crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
     if is_large_file(restored_bytes) {
@@ -233,5 +239,51 @@ mod tests {
         assert!(!read_called, "must not read >16 MiB GTK buffer");
         assert!(undo_huge.is_budget_exceeded());
         assert_eq!(undo_huge.undo(), None);
+    }
+
+    #[test]
+    fn issue_204_edit_undo_redo_and_replace_preserve_meta_dirty() {
+        let initial = "foo123 alpha foo456\nline2 foo789\n";
+        let mut undo = UndoStack::new(initial.to_owned());
+        assert!(undo.is_at_saved());
+
+        // 1. Exact Issue #204 repro: pending Encoding/EOL change (meta_dirty = true),
+        // followed by identity Replace / Replace All ("alpha" -> "alpha") where text matches saved.
+        let mut meta_dirty = true;
+        undo.record_transition(initial, initial.to_owned());
+        assert!(undo.is_at_saved());
+        assert!(
+            compute_tab_dirty(&undo, meta_dirty),
+            "identity Replace/Replace All must keep dirty=true while meta_dirty=true"
+        );
+
+        // 2. Real edit + Undo back to saved text + Redo while meta_dirty = true.
+        let edited = "foo123 BETA foo456\nline2 foo789\n";
+        undo.record_transition(initial, edited.to_owned());
+        assert!(!undo.is_at_saved());
+        assert!(compute_tab_dirty(&undo, meta_dirty));
+
+        assert_eq!(undo.undo(), Some(initial));
+        assert!(undo.is_at_saved());
+        assert!(
+            compute_tab_dirty(&undo, meta_dirty),
+            "Ctrl+Z back to saved text must keep dirty=true while meta_dirty=true"
+        );
+
+        assert_eq!(undo.redo(), Some(edited));
+        assert!(!undo.is_at_saved());
+        assert!(compute_tab_dirty(&undo, meta_dirty));
+
+        // 3. After Save clears both undo saved index and meta_dirty, dirty clears cleanly.
+        undo.mark_saved();
+        meta_dirty = false;
+        assert!(!compute_tab_dirty(&undo, meta_dirty));
+
+        // 4. Clean tab (meta_dirty = false): edit -> dirty, undo back to saved -> clean.
+        let edited2 = "foo123 GAMMA foo456\nline2 foo789\n";
+        undo.record_transition(edited, edited2.to_owned());
+        assert!(compute_tab_dirty(&undo, meta_dirty));
+        assert_eq!(undo.undo(), Some(edited));
+        assert!(!compute_tab_dirty(&undo, meta_dirty));
     }
 }
