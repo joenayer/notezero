@@ -18,10 +18,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::win32::app::AppState;
+use crate::win32::large_file::is_large_file;
 use crate::win32::modal_util::{read_window_text, show_message_box};
 use crate::win32::theme::apply_control_theme;
 use crate::win32::to_wide;
-use notezero::core::encoding::decode_bytes;
+use notezero::core::file_watch::{
+    clamp_cursor_to_char_boundary, read_and_decode_for_reload, reset_undo_for_reload, FileStamp,
+};
 use notezero::core::find_in_files::{
     canonical_key, search_directory_cancellable, FileMatch, FindInFilesOptions, FindInFilesSummary,
 };
@@ -340,24 +343,22 @@ pub(crate) fn reload_clean_tabs_after_replace(app: &mut AppState, modified: &[Pa
         if !mod_keys.contains(&tab_key) {
             continue;
         }
-        let Ok(bytes) = std::fs::read(tab_path) else {
+        let pre_read_stamp = FileStamp::read_from_path(p);
+        let Ok(decoded) = read_and_decode_for_reload(p, None) else {
             continue;
         };
-        let decoded = decode_bytes(&bytes);
+        let large = is_large_file(decoded.text.len());
+        reset_undo_for_reload(&mut tab.undo, &decoded.text, large);
         tab.text = decoded.text;
         tab.encoding = decoded.encoding;
         tab.line_ending = decoded.line_ending;
-        tab.undo.reset(tab.text.clone());
+        tab.read_only = decoded.read_only;
         tab.fold.unfold_all();
-        tab.file_stamp = notezero::core::file_watch::FileStamp::read_from_path(p);
+        tab.file_stamp = pre_read_stamp;
         tab.clear_dirty();
         tab.conflict_notified_stamp = None;
         tab.missing_notified = false;
-        let mut pos = tab.cursor_byte.min(tab.text.len());
-        while pos > 0 && !tab.text.is_char_boundary(pos) {
-            pos -= 1;
-        }
-        tab.cursor_byte = pos;
+        tab.cursor_byte = clamp_cursor_to_char_boundary(&tab.text, tab.cursor_byte);
         tab.reparse(parse_now);
         if idx == app.active {
             active_reloaded = true;
