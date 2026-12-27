@@ -220,8 +220,7 @@ pub(crate) unsafe fn save_all_tabs(app: &mut LinuxApp) {
         }
         match session_io::atomic_write_file(Path::new(&path), &bytes) {
             Ok(()) => {
-                app.tabs[i].dirty = false;
-                app.tabs[i].meta_dirty = false;
+                app.tabs[i].clear_dirty();
                 app.tabs[i].undo.mark_saved();
                 app.tabs[i].watch = TabWatchState::from_path(Some(&path));
                 if !app.notebook.is_null() && !app.tabs[i].page_root.is_null() {

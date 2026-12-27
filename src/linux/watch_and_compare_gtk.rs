@@ -284,8 +284,7 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     tab.encoding = encoding;
     tab.line_ending = line_ending;
     tab.format = detect_format(Some(path), &text);
-    tab.dirty = false;
-    tab.meta_dirty = false;
+    tab.clear_dirty();
     tab.read_only = is_ro;
     tab.undo = reader_interactive::new_undo_stack(&text);
     tab.ast_cache = IncrementalReaderCache::new();
