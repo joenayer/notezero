@@ -831,6 +831,7 @@ def main() -> int:
     check_v084_linux_remaining_meta_dirty_parity_guard(errors)
     check_v084_win32_remaining_meta_dirty_parity_guard(errors)
     check_v084_linux_is_unsaved_parity_guard(errors)
+    check_v084_linux_sync_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -840,7 +841,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (139/139): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (140/140): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -1379,7 +1380,7 @@ def check_v084_round6_qa_fixes(errors: list[str]) -> None:
         ("src/core/undo.rs", "pub fn is_at_saved"),
         (
             "src/linux/reader_interactive.rs",
-            "app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;",
+            "app.tabs[idx].sync_dirty();",
         ),
         ("src/linux/reader_interactive.rs", "app.tabs[idx].undo.mark_saved();"),
         (
@@ -6207,7 +6208,7 @@ def check_v084_linux_is_unsaved_parity_guard(errors: list[str]) -> None:
         (
             "src/linux/large_file_undo_gtk.rs",
             "pub(crate) unsafe fn finish_undo_redo_reload(",
-            ("compute_tab_dirty(&app.tabs[idx].undo, app.tabs[idx].meta_dirty)",),
+            ("app.tabs[idx].sync_dirty();",),
             (),
         ),
     ]
@@ -6223,6 +6224,70 @@ def check_v084_linux_is_unsaved_parity_guard(errors: list[str]) -> None:
         for bad in must_not:
             if bad in body_c:
                 errors.append(f"Rule 139: {rel} {sig!r} must not use hand-rolled {bad!r}")
+
+
+def check_v084_linux_sync_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 140: All Linux tab.dirty write sites from undo state must delegate to LinuxTab::sync_dirty(&mut self) via compute_tab_dirty."""
+    linux_dir = ROOT / "src/linux"
+    if not linux_dir.is_dir():
+        errors.append("Rule 140: missing src/linux directory")
+        return
+
+    wt_path = linux_dir / "window_and_tail_gtk.rs"
+    lfu_path = linux_dir / "large_file_undo_gtk.rs"
+    if not wt_path.is_file() or not lfu_path.is_file():
+        errors.append("Rule 140: missing window_and_tail_gtk.rs or large_file_undo_gtk.rs")
+        return
+    wt_collapsed = re.sub(
+        r"\s+", " ", _strip_rust_comments(wt_path.read_text(encoding="utf-8"))
+    ).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+    lfu_collapsed = re.sub(
+        r"\s+", " ", _strip_rust_comments(lfu_path.read_text(encoding="utf-8"))
+    ).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+    if (
+        "pub(crate) fn sync_dirty(&mut self) { self.dirty = compute_tab_dirty(&self.undo, self.meta_dirty); }"
+        not in lfu_collapsed
+    ):
+        errors.append(
+            "Rule 140: src/linux/large_file_undo_gtk.rs must define LinuxTab::sync_dirty(&mut self) delegating to compute_tab_dirty(&self.undo, self.meta_dirty)"
+        )
+    if "fn rule_140_sync_dirty_and_is_unsaved_cover_full_truth_table(" not in wt_collapsed:
+        errors.append(
+            "Rule 140: src/linux/window_and_tail_gtk.rs must contain fn rule_140_sync_dirty_and_is_unsaved_cover_full_truth_table("
+        )
+
+    expected_sync_counts = {
+        "src/linux/agent_tools_gtk.rs": 2,
+        "src/linux/bookmark_ops_gtk.rs": 1,
+        "src/linux/bracket_task_gtk.rs": 1,
+        "src/linux/edit_ops_gtk.rs": 1,
+        "src/linux/find_bar.rs": 2,
+        "src/linux/json_fmt_gtk.rs": 1,
+        "src/linux/large_file_gtk.rs": 1,
+        "src/linux/large_file_undo_gtk.rs": 1,
+        "src/linux/macros_gtk.rs": 1,
+        "src/linux/mod.rs": 1,
+        "src/linux/multicursor_gtk.rs": 1,
+        "src/linux/reader_interactive.rs": 2,
+        "src/linux/spellcheck_gtk.rs": 1,
+        "src/linux/table_ops_gtk.rs": 1,
+        "src/linux/text_ops_gtk.rs": 1,
+        "src/linux/workflow_ops_gtk.rs": 1,
+    }
+    for rs_path in sorted(linux_dir.glob("*.rs")):
+        rel = rs_path.relative_to(ROOT).as_posix()
+        prod = _strip_rust_comments(rs_path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])
+        if ".undo.is_at_saved()" in prod:
+            errors.append(
+                f"Rule 140: {rel} must not manually compute tab.dirty from .undo.is_at_saved() (use LinuxTab::sync_dirty())"
+            )
+        if rel in expected_sync_counts:
+            actual = prod.count(".sync_dirty()")
+            expected = expected_sync_counts[rel]
+            if actual < expected:
+                errors.append(
+                    f"Rule 140: {rel} expected at least {expected} .sync_dirty() call(s), found {actual}"
+                )
 
 
 if __name__ == "__main__":

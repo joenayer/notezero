@@ -466,8 +466,7 @@ pub(crate) unsafe fn run_spellcheck_active_tab(app: &mut LinuxApp) {
                     source_highlight::refresh_tab_syntax(app, cur_idx);
                     fold_gutter_gtk::queue_gutter_redraw(app, cur_idx);
                     record_undo_transition(&mut app.tabs[cur_idx], &text, &updated);
-                    app.tabs[cur_idx].dirty =
-                        !app.tabs[cur_idx].undo.is_at_saved() || app.tabs[cur_idx].meta_dirty;
+                    app.tabs[cur_idx].sync_dirty();
                     app.last_find_char_offset = None;
                     app.refresh_reader_and_status(cur_idx);
                     session_io::mark_session_dirty(app);

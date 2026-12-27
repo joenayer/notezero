@@ -330,4 +330,38 @@ mod tests {
         let parsed = Settings::parse_ini(&kept.to_ini());
         assert!(parsed.auto_save);
     }
+
+    #[test]
+    fn rule_140_sync_dirty_and_is_unsaved_cover_full_truth_table() {
+        use notezero::core::undo::UndoStack;
+
+        // 1. Exhaustive 4-state truth table for Linux is_unsaved semantics.
+        for dirty in [false, true] {
+            for meta_dirty in [false, true] {
+                assert_eq!(
+                    is_tab_unsaved(dirty, meta_dirty, false),
+                    dirty || meta_dirty,
+                    "mismatch for ({dirty}, {meta_dirty})"
+                );
+            }
+        }
+
+        // 2. UndoStack::is_dirty_with_meta (backing LinuxTab::sync_dirty) across all states.
+        let mut undo = UndoStack::new("alpha".to_owned());
+        assert!(!undo.is_dirty_with_meta(false));
+        assert!(undo.is_dirty_with_meta(true));
+        undo.record_transition("alpha", "beta".to_owned());
+        assert!(undo.is_dirty_with_meta(false));
+        assert!(undo.is_dirty_with_meta(true));
+        assert_eq!(undo.undo(), Some("alpha"));
+        assert!(!undo.is_dirty_with_meta(false));
+        assert!(undo.is_dirty_with_meta(true));
+
+        // 3. Redo + mark_saved clears text-dirty while still honoring meta_dirty.
+        assert_eq!(undo.redo(), Some("beta"));
+        assert!(undo.is_dirty_with_meta(false));
+        undo.mark_saved();
+        assert!(!undo.is_dirty_with_meta(false));
+        assert!(undo.is_dirty_with_meta(true));
+    }
 }

@@ -471,7 +471,7 @@ pub(crate) unsafe fn try_handle_large_buffer_change(
     let gtk = &app.gtk;
     let actual_bytes =
         record_large_typing_edit(&mut app.tabs[idx].undo, est_bytes, || gtk.read_buffer(buf));
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.tabs[idx].full_text.clear();
     app.tabs[idx].stats.chars = char_count;
     app.tabs[idx].stats.bytes = actual_bytes.unwrap_or(est_bytes);

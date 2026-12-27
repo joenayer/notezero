@@ -251,7 +251,7 @@ pub(crate) unsafe fn run_bookmark_op_active(app: &mut LinuxApp, op: BookmarkBulk
             crate::linux::macros_gtk::record_macro_step(app, step);
         }
         app.last_find_char_offset = None;
-        app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+        app.tabs[idx].sync_dirty();
         app.refresh_reader_and_status(idx);
         session_io::mark_session_dirty(app);
         if app.find_visible {

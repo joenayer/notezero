@@ -225,7 +225,7 @@ pub(crate) unsafe fn toggle_task_checkbox_active(app: &mut LinuxApp) {
         app.gtk.write_buffer(src_buf, &plan.text);
     }
     record_undo_transition(&mut app.tabs[idx], &old_text, &plan.text);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.tabs[idx].full_text = plan.text;
 
     let mut ins_it = GtkTextIter::zeroed();

@@ -209,7 +209,7 @@ pub(crate) unsafe fn run_table_op_active(app: &mut LinuxApp, op: MarkdownTableOp
         app.gtk.write_buffer(src_buf, &plan.text);
     }
     record_undo_transition(&mut app.tabs[idx], &old_text, &plan.text);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.tabs[idx].full_text = plan.text;
 
     let mut bound_it = GtkTextIter::zeroed();

@@ -260,7 +260,7 @@ pub(crate) unsafe fn run_text_op_active(app: &mut LinuxApp, op: LinuxTextOp) {
         app.gtk.write_buffer(src_buf, &outcome.text);
     }
     record_undo_transition(&mut app.tabs[idx], &old_text, &outcome.text);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.tabs[idx].full_text = outcome.text;
     if let Some(step) = macro_step_for_text_op(op) {
         crate::linux::macros_gtk::record_macro_step(app, step);

@@ -134,6 +134,14 @@ pub(crate) fn compute_tab_dirty(undo: &UndoStack, meta_dirty: bool) -> bool {
     undo.is_dirty_with_meta(meta_dirty)
 }
 
+impl crate::linux::LinuxTab {
+    /// Synchronizes `self.dirty` from the undo stack and `self.meta_dirty` via
+    /// `compute_tab_dirty` so every edit/undo/redo/replace path shares one source of truth (Rule 140).
+    pub(crate) fn sync_dirty(&mut self) {
+        self.dirty = compute_tab_dirty(&self.undo, self.meta_dirty);
+    }
+}
+
 /// Applies an undone/redone snapshot to `app.tabs[idx]`, updates stats, reloads GTK buffer,
 /// and releases `full_text` again when the restored text exceeds `LARGE_FILE_THRESHOLD` (#200).
 pub(crate) unsafe fn finish_undo_redo_reload(app: &mut LinuxApp, idx: usize, restored: String) {
@@ -147,7 +155,7 @@ pub(crate) unsafe fn finish_undo_redo_reload(app: &mut LinuxApp, idx: usize, res
         app.tabs[idx].stats = compute_stats(&restored);
     }
     app.tabs[idx].full_text = restored;
-    app.tabs[idx].dirty = compute_tab_dirty(&app.tabs[idx].undo, app.tabs[idx].meta_dirty);
+    app.tabs[idx].sync_dirty();
     app.status_notice = None;
     crate::linux::fold_gutter_gtk::reload_projected_buffer(app, idx);
     if is_large_file(restored_bytes) {

@@ -108,7 +108,7 @@ pub(crate) unsafe fn clean_ai_output_active(app: &mut LinuxApp) {
     }
     app.last_find_char_offset = None;
     fold_gutter_gtk::queue_gutter_redraw(app, idx);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.refresh_reader_and_status(idx);
     session_io::mark_session_dirty(app);
     if app.find_visible {
@@ -192,7 +192,7 @@ pub(crate) unsafe fn paste_clean_active(app: &mut LinuxApp) {
     record_undo_transition(&mut app.tabs[idx], &old_text, &new_text);
     app.last_find_char_offset = None;
     fold_gutter_gtk::queue_gutter_redraw(app, idx);
-    app.tabs[idx].dirty = !app.tabs[idx].undo.is_at_saved() || app.tabs[idx].meta_dirty;
+    app.tabs[idx].sync_dirty();
     app.refresh_reader_and_status(idx);
     session_io::mark_session_dirty(app);
     if app.find_visible {
