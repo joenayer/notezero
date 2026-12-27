@@ -385,8 +385,7 @@ pub(crate) unsafe fn cycle_encoding_active(app: &mut LinuxApp) {
     }
     let next = next_encoding(app.tabs[idx].encoding);
     app.tabs[idx].encoding = next;
-    app.tabs[idx].meta_dirty = true;
-    app.tabs[idx].dirty = true;
+    app.tabs[idx].mark_meta_dirty();
     app.refresh_reader_and_status(idx);
     set_status_notice(app, &format!("Encoding set to {}", next.display_name()));
 }
@@ -401,8 +400,7 @@ pub(crate) unsafe fn cycle_line_ending_active(app: &mut LinuxApp) {
     }
     let next = next_line_ending(app.tabs[idx].line_ending);
     app.tabs[idx].line_ending = next;
-    app.tabs[idx].meta_dirty = true;
-    app.tabs[idx].dirty = true;
+    app.tabs[idx].mark_meta_dirty();
     app.refresh_reader_and_status(idx);
     set_status_notice(app, &format!("Line ending set to {}", next.display_name()));
 }

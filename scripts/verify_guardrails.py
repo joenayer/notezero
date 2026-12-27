@@ -834,6 +834,7 @@ def main() -> int:
     check_v084_linux_sync_dirty_parity_guard(errors)
     check_v084_win32_sync_and_clear_dirty_parity_guard(errors)
     check_v084_linux_clear_dirty_parity_guard(errors)
+    check_v084_cross_platform_mark_meta_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -843,7 +844,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (142/142): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (143/143): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5824,7 +5825,7 @@ def check_v084_win32_dirty_preserves_meta_dirty_guard(errors: list[str]) -> None
 
     required_tokens = [
         ("src/win32/app.rs", "pub(crate) meta_dirty: bool,"),
-        ("src/win32/commands.rs", "tab.meta_dirty = true;"),
+        ("src/win32/commands.rs", "self.tab_mut().mark_meta_dirty();"),
         ("src/win32/commands.rs", "tab.sync_dirty();"),
         ("src/win32/commands_file.rs", "tab.clear_dirty();"),
         ("src/win32/parity_features.rs", "tab.clear_dirty();"),
@@ -6491,6 +6492,107 @@ def check_v084_linux_clear_dirty_parity_guard(errors: list[str]) -> None:
             errors.append(
                 f"Rule 142: {rel} must not manually reset .dirty or .meta_dirty to false (use LinuxTab::clear_dirty())"
             )
+
+
+def check_v084_cross_platform_mark_meta_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 143: LinuxTab and Win32 TabState must unify Encoding/EOL metadata dirty writes via mark_meta_dirty(&mut self) (closing the full 4x2 dirty-state lifecycle)."""
+    linux_dir = ROOT / "src/linux"
+    win32_dir = ROOT / "src/win32"
+    if not linux_dir.is_dir() or not win32_dir.is_dir():
+        errors.append("Rule 143: missing src/linux or src/win32")
+        return
+
+    files = [
+        "src/linux/large_file_undo_gtk.rs",
+        "src/linux/encoding_eol_about_gtk.rs",
+        "src/linux/outline_and_bookmarks_gtk.rs",
+        "src/win32/commands.rs",
+        "src/core/undo.rs",
+    ]
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 143: missing {rel}")
+            return
+        src = _strip_rust_comments(path.read_text(encoding="utf-8"))
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    for rel, struct_name in (
+        ("src/linux/large_file_undo_gtk.rs", "LinuxTab"),
+        ("src/win32/commands.rs", "TabState"),
+    ):
+        body = _extract_rust_fn_body(clean[rel], "pub(crate) fn mark_meta_dirty(&mut self)")
+        if body is None:
+            errors.append(f"Rule 143: {rel} must define pub(crate) fn mark_meta_dirty(&mut self) on {struct_name}")
+        else:
+            body_c = re.sub(r"\s+", " ", body)
+            for req in ("self.meta_dirty = true;", "self.dirty = true;"):
+                if req not in body_c:
+                    errors.append(f"Rule 143: {struct_name}::mark_meta_dirty() in {rel} must contain {req!r}")
+
+    if "fn rule_143_mark_meta_dirty_4x2_lifecycle_parity(" not in collapsed["src/core/undo.rs"]:
+        errors.append("Rule 143: src/core/undo.rs must contain fn rule_143_mark_meta_dirty_4x2_lifecycle_parity(")
+
+    fn_checks = [
+        (
+            "src/linux/encoding_eol_about_gtk.rs",
+            "pub(crate) unsafe fn set_encoding_active(",
+            ("app.tabs[idx].mark_meta_dirty();",),
+            ("app.tabs[idx].meta_dirty = true;",),
+        ),
+        (
+            "src/linux/encoding_eol_about_gtk.rs",
+            "pub(crate) unsafe fn set_line_ending_active(",
+            ("app.tabs[idx].mark_meta_dirty();",),
+            ("app.tabs[idx].meta_dirty = true;",),
+        ),
+        (
+            "src/linux/outline_and_bookmarks_gtk.rs",
+            "pub(crate) unsafe fn cycle_encoding_active(",
+            ("app.tabs[idx].mark_meta_dirty();",),
+            ("app.tabs[idx].meta_dirty = true;",),
+        ),
+        (
+            "src/linux/outline_and_bookmarks_gtk.rs",
+            "pub(crate) unsafe fn cycle_line_ending_active(",
+            ("app.tabs[idx].mark_meta_dirty();",),
+            ("app.tabs[idx].meta_dirty = true;",),
+        ),
+        (
+            "src/win32/commands.rs",
+            "fn mark_tab_meta_dirty(",
+            ("self.tab_mut().mark_meta_dirty();",),
+            ("tab.meta_dirty = true;",),
+        ),
+    ]
+    for rel, sig, must_have, must_not in fn_checks:
+        body = _extract_rust_fn_body(clean[rel], sig)
+        if body is None:
+            errors.append(f"Rule 143: missing {sig!r} in {rel}")
+            continue
+        body_c = re.sub(r"\s+", " ", body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in must_have:
+            if tok not in body_c:
+                errors.append(f"Rule 143: {rel} {sig!r} must contain {tok!r}")
+        for bad in must_not:
+            if bad in body_c:
+                errors.append(f"Rule 143: {rel} {sig!r} must not use raw {bad!r} (use mark_meta_dirty())")
+
+    for scan_dir in (linux_dir, win32_dir):
+        for rs_path in sorted(scan_dir.rglob("*.rs")):
+            rel = rs_path.relative_to(ROOT).as_posix()
+            prod = _strip_rust_comments(rs_path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])
+            if rel in ("src/linux/large_file_undo_gtk.rs", "src/win32/commands.rs"):
+                helper_body = _extract_rust_fn_body(prod, "pub(crate) fn mark_meta_dirty(&mut self)")
+                if helper_body:
+                    prod = prod.replace(helper_body, "", 1)
+            if re.search(r"\.meta_dirty\s*=\s*true\b", prod):
+                errors.append(
+                    f"Rule 143: {rel} must not manually set .meta_dirty = true outside mark_meta_dirty(&mut self)"
+                )
 
 
 if __name__ == "__main__":

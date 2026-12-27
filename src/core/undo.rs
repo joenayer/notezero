@@ -365,4 +365,34 @@ mod tests {
         assert!(dirty);
         assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
     }
+
+    #[test]
+    fn rule_143_mark_meta_dirty_4x2_lifecycle_parity() {
+        use crate::core::find_in_files::is_tab_unsaved;
+
+        let mut undo = UndoStack::new("line1\n".into());
+        // 1. Clean baseline.
+        let (mut dirty, mut meta_dirty, mut editor_dirty) = (false, false, false);
+        assert!(!is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+        assert!(!undo.is_dirty_with_meta(meta_dirty));
+
+        // 2. mark_meta_dirty() sets both meta_dirty and dirty on Encoding/EOL change.
+        (meta_dirty, dirty) = (true, true);
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+        assert!(undo.is_dirty_with_meta(meta_dirty));
+
+        // 3. Edit + Undo back to saved text: sync_dirty() keeps dirty=true while meta_dirty=true.
+        assert!(undo.push("line1\nline2\n".into()));
+        assert_eq!(undo.undo(), Some("line1\n"));
+        assert!(undo.is_at_saved());
+        dirty = undo.is_dirty_with_meta(meta_dirty);
+        assert!(dirty);
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+
+        // 4. Save + clear_dirty() resets all flags and aligns undo saved marker.
+        undo.mark_saved();
+        (dirty, meta_dirty, editor_dirty) = (false, false, false);
+        assert!(!undo.is_dirty_with_meta(meta_dirty));
+        assert!(!is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+    }
 }

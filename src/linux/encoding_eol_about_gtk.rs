@@ -96,8 +96,7 @@ pub(crate) unsafe fn set_encoding_active(app: &mut LinuxApp, target: Encoding) {
     let (next, changed, notice) = apply_encoding_change(app.tabs[idx].encoding, target);
     if changed {
         app.tabs[idx].encoding = next;
-        app.tabs[idx].meta_dirty = true;
-        app.tabs[idx].dirty = true;
+        app.tabs[idx].mark_meta_dirty();
         app.refresh_reader_and_status(idx);
     }
     set_status_notice(app, &notice);
@@ -114,8 +113,7 @@ pub(crate) unsafe fn set_line_ending_active(app: &mut LinuxApp, target: LineEndi
     let (next, changed, notice) = apply_line_ending_change(app.tabs[idx].line_ending, target);
     if changed {
         app.tabs[idx].line_ending = next;
-        app.tabs[idx].meta_dirty = true;
-        app.tabs[idx].dirty = true;
+        app.tabs[idx].mark_meta_dirty();
         app.refresh_reader_and_status(idx);
     }
     set_status_notice(app, &notice);

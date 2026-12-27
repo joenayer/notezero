@@ -147,6 +147,13 @@ impl crate::linux::LinuxTab {
         self.dirty = false;
         self.meta_dirty = false;
     }
+
+    /// Marks the tab dirty due to an Encoding/EOL metadata change (`meta_dirty = true`, `dirty = true`),
+    /// mirroring Win32 `TabState::mark_meta_dirty()` (Rule 143 4x2 lifecycle symmetry).
+    pub(crate) fn mark_meta_dirty(&mut self) {
+        self.meta_dirty = true;
+        self.dirty = true;
+    }
 }
 
 /// Applies an undone/redone snapshot to `app.tabs[idx]`, updates stats, reloads GTK buffer,
