@@ -509,11 +509,15 @@ mod tests {
         assert!(!st.toggle_typewriter());
         let (td, cd) = focus_dim_tag_and_color(ThemeMode::Dark);
         let (tl, cl) = focus_dim_tag_and_color(ThemeMode::Light);
+        let (ts, cs) = focus_dim_tag_and_color(ThemeMode::System);
         let (tp, cp) = focus_dim_tag_and_color(ThemeMode::Paper);
+        assert_eq!((tl, cl), (ts, cs));
         assert_ne!(td, tl);
         assert_ne!(tl, tp);
+        assert_ne!(td, tp);
         assert_ne!(cd, cl);
         assert_ne!(cl, cp);
+        assert_ne!(cd, cp);
     }
 
     #[test]

@@ -841,6 +841,7 @@ def main() -> int:
     check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors)
     check_v084_win32_print_extract_and_reload_polish_guard(errors)
     check_v084_win32_commands_extract_and_focus_tokens_guard(errors)
+    check_v084_linux_print_cups_extract_and_r149_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -850,7 +851,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (149/149): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (150/150): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7015,10 +7016,18 @@ def check_v084_win32_commands_extract_and_focus_tokens_guard(errors: list[str]) 
             errors.append(f"Rule 149: src/win32/commands_editor.rs must define {tok!r}")
 
     cmd_c = collapsed["src/win32/commands.rs"]
-    if "if self.handle_editor_notification(cmd_id, notify) { return; }" not in cmd_c:
-        errors.append(
-            "Rule 149: src/win32/commands.rs::handle_command must delegate editor notifications via 'if self.handle_editor_notification(cmd_id, notify) { return; }'"
-        )
+    hc_body = _extract_rust_fn_body(
+        clean["src/win32/commands.rs"],
+        "pub(crate) fn handle_command(",
+    )
+    if hc_body is None:
+        errors.append("Rule 149: missing pub(crate) fn handle_command in src/win32/commands.rs")
+    else:
+        hc_c = re.sub(r"\s+", " ", hc_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "if self.handle_editor_notification(cmd_id, notify) { return; }" not in hc_c:
+            errors.append(
+                "Rule 149: src/win32/commands.rs::handle_command must delegate editor notifications via 'if self.handle_editor_notification(cmd_id, notify) { return; }'"
+            )
     for bad in (
         "fn set_editor_selection(",
         "fn run_find(",
@@ -7045,8 +7054,83 @@ def check_v084_win32_commands_extract_and_focus_tokens_guard(errors: list[str]) 
         focus_c = re.sub(r"\s+", " ", focus_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
         if "focus_dim_hex(theme)" not in focus_c:
             errors.append("Rule 149: focus_dim_tag_and_color must delegate dim color lookup to focus_dim_hex(theme)")
-    if re.search(r'"#[0-9a-fA-F]{6}"', clean["src/linux/focus_and_goto_gtk.rs"]):
+    if re.search(r"#[0-9a-fA-F]{3,8}\b", clean["src/linux/focus_and_goto_gtk.rs"]):
         errors.append("Rule 149: src/linux/focus_and_goto_gtk.rs must not contain hardcoded hex color literals")
+
+
+def check_v084_linux_print_cups_extract_and_r149_polish_guard(errors: list[str]) -> None:
+    """Rule 150: Extract Linux CUPS/xdg-open runner into print_cups_gtk.rs (print_gtk.rs <= 500L, Rule 85 '--' guard preserved) and fold in Rule 149 focus-mode test polish."""
+    files = [
+        "src/linux/mod.rs",
+        "src/linux/print_gtk.rs",
+        "src/linux/print_cups_gtk.rs",
+        "src/linux/focus_and_goto_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 150: missing {rel}")
+            return
+        src_raw = path.read_text(encoding="utf-8")
+        raw[rel] = src_raw
+        src = _strip_rust_comments(src_raw)
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    pg_lines = len(raw["src/linux/print_gtk.rs"].splitlines())
+    if pg_lines > 500:
+        errors.append(
+            f"Rule 150: src/linux/print_gtk.rs has {pg_lines} lines (must be <= 500 for healthy LOC headroom)"
+        )
+
+    if "mod print_cups_gtk;" not in collapsed["src/linux/mod.rs"]:
+        errors.append("Rule 150: src/linux/mod.rs must declare 'mod print_cups_gtk;'")
+
+    cups_c = collapsed["src/linux/print_cups_gtk.rs"]
+    for tok in (
+        "pub(crate) fn discover_cups_printers(",
+        "pub(crate) fn submit_pdf_to_cups(",
+        "pub(crate) unsafe fn preview_pdf_bytes(",
+        "#[test] fn rule_150_run_command_with_timeout_handles_success_and_missing_binary(",
+    ):
+        if tok not in cups_c:
+            errors.append(f"Rule 150: src/linux/print_cups_gtk.rs must define {tok!r}")
+    if '.arg("--")' in raw["src/linux/print_cups_gtk.rs"]:
+        errors.append("Rule 150: src/linux/print_cups_gtk.rs must not pass '--' to xdg-open (Rule 85)")
+
+    pg_c = collapsed["src/linux/print_gtk.rs"]
+    for tok in (
+        "print_cups_gtk::discover_cups_printers()",
+        "print_cups_gtk::submit_pdf_to_cups(",
+        "print_cups_gtk::preview_pdf_bytes(",
+    ):
+        if tok not in pg_c:
+            errors.append(f"Rule 150: src/linux/print_gtk.rs must delegate to {tok!r}")
+    for bad in (
+        "fn run_command_with_timeout(",
+        "fn discover_cups_printers(",
+        "fn submit_pdf_to_cups(",
+        "fn preview_pdf_bytes(",
+    ):
+        if bad in pg_c:
+            errors.append(
+                f"Rule 150: src/linux/print_gtk.rs must not define {bad!r} (extracted to print_cups_gtk.rs)"
+            )
+
+    focus_test = _extract_rust_fn_body(
+        clean["src/linux/focus_and_goto_gtk.rs"],
+        "fn focus_mode_state_toggles_and_theme_colors_are_distinct(",
+    )
+    if focus_test is None:
+        errors.append("Rule 150: missing focus_mode_state_toggles_and_theme_colors_are_distinct in src/linux/focus_and_goto_gtk.rs")
+    else:
+        ft_c = re.sub(r"\s+", " ", focus_test).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        for tok in ("focus_dim_tag_and_color(ThemeMode::System)", "assert_ne!(cd, cp);"):
+            if tok not in ft_c:
+                errors.append(f"Rule 150: focus_mode_state_toggles_and_theme_colors_are_distinct must assert {tok!r}")
 
 
 if __name__ == "__main__":
