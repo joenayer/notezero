@@ -840,6 +840,7 @@ def main() -> int:
     check_v084_core_reload_decode_parity_guard(errors)
     check_v084_win32_rif_reload_and_cursor_boundary_parity_guard(errors)
     check_v084_win32_print_extract_and_reload_polish_guard(errors)
+    check_v084_win32_commands_extract_and_focus_tokens_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -849,7 +850,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (148/148): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (149/149): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -6930,7 +6931,7 @@ def check_v084_win32_print_extract_and_reload_polish_guard(errors: list[str]) ->
             errors.append(f"Rule 148: src/win32/print_win32.rs must contain {tok!r}")
 
     pf_c = collapsed["src/win32/parity_features.rs"]
-    for bad in ("fn print_active_tab(", "fn private_print_dir("):
+    for bad in ("fn print_active_tab(", "fn private_print_dir(", "fn cleanup_stale_print_files("):
         if bad in pf_c:
             errors.append(f"Rule 148: src/win32/parity_features.rs must not define {bad!r} (extracted to print_win32.rs)")
 
@@ -6970,6 +6971,82 @@ def check_v084_win32_print_extract_and_reload_polish_guard(errors: list[str]) ->
             errors.append("Rule 148: reload_clean_tabs_after_replace must guard pre_read_stamp with 'if let Some(st) = pre_read_stamp { tab.file_stamp = Some(st); }'")
         if "tab.file_stamp = pre_read_stamp;" in rif_c:
             errors.append("Rule 148: reload_clean_tabs_after_replace must not unconditionally overwrite tab.file_stamp = pre_read_stamp;")
+
+
+def check_v084_win32_commands_extract_and_focus_tokens_guard(errors: list[str]) -> None:
+    """Rule 149: Extract Win32 editor notifications & find/selection helpers into commands_editor.rs (commands.rs <= 500L) and move GTK Focus Mode dim colors into core::design_tokens::focus_dim_hex."""
+    files = [
+        "src/win32/mod.rs",
+        "src/win32/commands.rs",
+        "src/win32/commands_editor.rs",
+        "src/core/design_tokens.rs",
+        "src/linux/focus_and_goto_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    clean: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        path = ROOT / rel
+        if not path.is_file():
+            errors.append(f"Rule 149: missing {rel}")
+            return
+        src_raw = path.read_text(encoding="utf-8")
+        raw[rel] = src_raw
+        src = _strip_rust_comments(src_raw)
+        clean[rel] = src
+        collapsed[rel] = re.sub(r"\s+", " ", src).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+
+    cmd_lines = len(raw["src/win32/commands.rs"].splitlines())
+    if cmd_lines > 500:
+        errors.append(
+            f"Rule 149: src/win32/commands.rs has {cmd_lines} lines (must be <= 500 for healthy LOC headroom)"
+        )
+
+    if "pub mod commands_editor;" not in collapsed["src/win32/mod.rs"]:
+        errors.append("Rule 149: src/win32/mod.rs must declare 'pub mod commands_editor;'")
+
+    ce_c = collapsed["src/win32/commands_editor.rs"]
+    for tok in (
+        "pub(crate) fn set_editor_selection(",
+        "pub(crate) fn run_find(",
+        "pub(crate) fn handle_editor_notification(",
+    ):
+        if tok not in ce_c:
+            errors.append(f"Rule 149: src/win32/commands_editor.rs must define {tok!r}")
+
+    cmd_c = collapsed["src/win32/commands.rs"]
+    if "if self.handle_editor_notification(cmd_id, notify) { return; }" not in cmd_c:
+        errors.append(
+            "Rule 149: src/win32/commands.rs::handle_command must delegate editor notifications via 'if self.handle_editor_notification(cmd_id, notify) { return; }'"
+        )
+    for bad in (
+        "fn set_editor_selection(",
+        "fn run_find(",
+        "fn handle_editor_notification(",
+    ):
+        if bad in cmd_c:
+            errors.append(f"Rule 149: src/win32/commands.rs must not define {bad!r} (extracted to commands_editor.rs)")
+
+    dt_c = collapsed["src/core/design_tokens.rs"]
+    for tok in (
+        "pub const fn focus_dim_hex(",
+        "#[test] fn rule_149_focus_dim_hex_tokens(",
+    ):
+        if tok not in dt_c:
+            errors.append(f"Rule 149: src/core/design_tokens.rs must define {tok!r}")
+
+    focus_body = _extract_rust_fn_body(
+        clean["src/linux/focus_and_goto_gtk.rs"],
+        "pub(crate) fn focus_dim_tag_and_color(",
+    )
+    if focus_body is None:
+        errors.append("Rule 149: missing focus_dim_tag_and_color in src/linux/focus_and_goto_gtk.rs")
+    else:
+        focus_c = re.sub(r"\s+", " ", focus_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
+        if "focus_dim_hex(theme)" not in focus_c:
+            errors.append("Rule 149: focus_dim_tag_and_color must delegate dim color lookup to focus_dim_hex(theme)")
+    if re.search(r'"#[0-9a-fA-F]{6}"', clean["src/linux/focus_and_goto_gtk.rs"]):
+        errors.append("Rule 149: src/linux/focus_and_goto_gtk.rs must not contain hardcoded hex color literals")
 
 
 if __name__ == "__main__":

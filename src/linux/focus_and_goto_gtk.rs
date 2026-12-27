@@ -3,6 +3,7 @@
 use std::ffi::{c_char, c_int, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use notezero::core::design_tokens::focus_dim_hex;
 use notezero::core::focus_mode::active_paragraph_range;
 use notezero::core::search::parse_goto_line;
 use notezero::core::settings::ThemeMode;
@@ -49,11 +50,12 @@ impl FocusModeState {
 
 /// Returns the theme-keyed GTK tag name and muted foreground hex color for Focus Mode dimming.
 pub(crate) fn focus_dim_tag_and_color(theme: ThemeMode) -> (&'static str, &'static str) {
-    match theme {
-        ThemeMode::Dark => ("nz_focus_dim_dark", "#5c6370"),
-        ThemeMode::Light | ThemeMode::System => ("nz_focus_dim_light", "#9aa0a6"),
-        ThemeMode::Paper => ("nz_focus_dim_paper", "#a39b8b"),
-    }
+    let tag = match theme {
+        ThemeMode::Dark => "nz_focus_dim_dark",
+        ThemeMode::Light | ThemeMode::System => "nz_focus_dim_light",
+        ThemeMode::Paper => "nz_focus_dim_paper",
+    };
+    (tag, focus_dim_hex(theme))
 }
 
 /// Computes 0-based UTF-8 character offset ranges `(start_char, end_char)` outside the active

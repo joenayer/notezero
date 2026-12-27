@@ -10,6 +10,7 @@ pub mod async_load;
 pub mod bookmarks_ui;
 pub mod command_bar;
 pub mod commands;
+pub mod commands_editor;
 pub mod commands_file;
 pub mod compare_ui;
 pub mod dialogs;
