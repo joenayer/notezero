@@ -8,6 +8,7 @@ use std::ffi::{c_int, c_uint};
 use std::path::Path;
 
 use notezero::core::encoding::{Encoding, LineEnding};
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::load_progress::{
     evict_closed_tab_budget, retain_closed_tab_snapshot, MAX_CLOSED_TABS_TOTAL_BYTES,
     MAX_CLOSED_TAB_TEXT_BYTES,
@@ -127,7 +128,7 @@ pub(crate) unsafe fn record_closed_tab(app: &mut LinuxApp, idx: usize) {
     };
     let path = tab.path.clone();
     let title = tab.title.clone();
-    let mut dirty = tab.dirty;
+    let mut dirty = is_tab_unsaved(tab.dirty, tab.meta_dirty, false);
     let encoding = tab.encoding;
     let eol = tab.line_ending;
 
@@ -295,7 +296,7 @@ unsafe fn close_clean_tab_indices(app: &mut LinuxApp, mut indices: Vec<usize>) {
         if i >= app.tabs.len() {
             continue;
         }
-        if app.tabs[i].dirty {
+        if is_tab_unsaved(app.tabs[i].dirty, app.tabs[i].meta_dirty, false) {
             skipped_dirty += 1;
             continue;
         }

@@ -828,6 +828,7 @@ def main() -> int:
     check_v084_win32_rif_meta_dirty_and_reopen_secret_shield_guard(errors)
     check_v084_win32_diff_secret_shield_and_watcher_dirty_guard(errors)
     check_v084_linux_watcher_and_exit_meta_dirty_guard(errors)
+    check_v084_linux_remaining_meta_dirty_parity_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -837,7 +838,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (136/136): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (137/137): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5977,6 +5978,44 @@ def check_v084_linux_watcher_and_exit_meta_dirty_guard(errors: list[str]) -> Non
             errors.append(
                 "Rule 136: src/linux/actions.rs SaveAndClose must check is_tab_unsaved(t.dirty, t.meta_dirty, false) in both position and post-save checks"
             )
+
+
+def check_v084_linux_remaining_meta_dirty_parity_guard(errors: list[str]) -> None:
+    """Rule 137: Remaining Linux tab_ops_gtk, session_io, open_path, and reader_interactive tab-label paths honor meta_dirty via shared is_tab_unsaved."""
+    required_tokens = [
+        (
+            "src/linux/tab_ops_gtk.rs",
+            "is_tab_unsaved(tab.dirty, tab.meta_dirty, false)",
+        ),
+        (
+            "src/linux/tab_ops_gtk.rs",
+            "is_tab_unsaved(app.tabs[i].dirty, app.tabs[i].meta_dirty, false)",
+        ),
+        (
+            "src/linux/session_io.rs",
+            "is_tab_unsaved(t.dirty, t.meta_dirty, false)",
+        ),
+        (
+            "src/linux/session_io.rs",
+            "fn rule_137_meta_dirty_formats_dirty_tab_label_and_marks_unsaved(",
+        ),
+        (
+            "src/linux/mod.rs",
+            "!is_tab_unsaved(self.tabs[0].dirty, self.tabs[0].meta_dirty, false)",
+        ),
+        (
+            "src/linux/reader_interactive.rs",
+            "is_tab_unsaved(tab.dirty, tab.meta_dirty, false)",
+        ),
+    ]
+    for rel, token in required_tokens:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 137: missing {rel}")
+            continue
+        collapsed = re.sub(r"\s+", " ", p.read_text(encoding="utf-8")).replace("( ", "(").replace(", )", ")")
+        if token not in collapsed:
+            errors.append(f"Rule 137: {rel} must contain {token!r}")
 
 
 if __name__ == "__main__":

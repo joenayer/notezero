@@ -53,6 +53,7 @@ use gtk_ffi::{
 use notezero::core::{
     cli::GuiLaunchArgs,
     encoding::{compute_stats, Encoding, LineEnding, TextStats},
+    find_in_files::is_tab_unsaved,
     reader::{detect_format, DocFormat},
     reader_cache::IncrementalReaderCache,
     settings::{ReaderMode, ThemeMode},
@@ -320,20 +321,18 @@ impl LinuxApp {
         } else {
             self.status_notice = None;
         }
-        if self.tabs.len() == 1 && self.tabs[0].path.is_none() && !self.tabs[0].dirty {
+        if self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && !is_tab_unsaved(self.tabs[0].dirty, self.tabs[0].meta_dirty, false)
+        {
             let src_buf = (self.gtk.gtk_text_view_get_buffer)(self.tabs[0].src_view);
             if (self.gtk.gtk_text_buffer_get_char_count)(src_buf) == 0 {
                 large_file_gtk::release_and_remove_tab(self, 0);
             }
         }
         let was_large = large_file_gtk::is_large_file(text.len());
-        self.add_tab_with_stats(
-            Some(path.to_owned()),
-            &text,
-            encoding,
-            line_ending,
-            Some(stats),
-        );
+        let p = Some(path.to_owned());
+        self.add_tab_with_stats(p, &text, encoding, line_ending, Some(stats));
         drop(text);
         if was_large {
             large_file_gtk::release_heap_to_os();
