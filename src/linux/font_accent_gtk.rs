@@ -1,11 +1,4 @@
-//! Linux GTK 3 Font Picker (`GtkFontChooserDialog`) & Accent Mode (`System` / `Preset`)
-//! for 100% Win32 `IDM_*` Command Palette parity (`IDM_EDIT_FONT`, `IDM_VIEW_ACCENT_SYSTEM`,
-//! `IDM_VIEW_ACCENT_PRESET`).
-//!
-//! Pure-Linux implementation (`0 B` Win64 PE delta) using lazy `dlopen`/`dlsym` against
-//! `libgtk-3.so.0` (zero extra crates), WCAG-clamped `SemanticPalette::with_system_accent`,
-//! and live GTK CSS font + accent updates persisted to `settings.ini`.
-
+//! Linux GTK 3 Font Picker & Accent Mode (`IDM_EDIT_FONT`, `IDM_VIEW_ACCENT_SYSTEM`, `IDM_VIEW_ACCENT_PRESET`).
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -82,6 +75,8 @@ struct FontAccentFfi {
     gtk_dialog_run: unsafe extern "C" fn(GtkWidget) -> c_int,
     gtk_widget_destroy: unsafe extern "C" fn(GtkWidget),
     g_free: unsafe extern "C" fn(GPointer),
+    pango_font_family_get_type: Option<unsafe extern "C" fn() -> usize>,
+    pango_font_face_get_type: Option<unsafe extern "C" fn() -> usize>,
 }
 
 // SAFETY: Function pointers resolved from `libgtk-3.so.0` are process-global and immutable.
@@ -104,6 +99,14 @@ fn font_accent_ffi() -> Option<&'static FontAccentFfi> {
         if handle.is_null() {
             return None;
         }
+        let pango_handle = dlopen(c"libpango-1.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
+        let load_pango = |sym: &[u8]| -> Option<unsafe extern "C" fn() -> usize> {
+            if pango_handle.is_null() {
+                load_sym(handle, sym)
+            } else {
+                load_sym(pango_handle, sym).or_else(|| load_sym(handle, sym))
+            }
+        };
         Some(FontAccentFfi {
             gtk_widget_get_style_context: load_sym(handle, b"gtk_widget_get_style_context\0")?,
             gtk_style_context_lookup_color: load_sym(handle, b"gtk_style_context_lookup_color\0")?,
@@ -113,15 +116,32 @@ fn font_accent_ffi() -> Option<&'static FontAccentFfi> {
             gtk_dialog_run: load_sym(handle, b"gtk_dialog_run\0")?,
             gtk_widget_destroy: load_sym(handle, b"gtk_widget_destroy\0")?,
             g_free: load_sym(handle, b"g_free\0")?,
+            pango_font_family_get_type: load_pango(b"pango_font_family_get_type\0"),
+            pango_font_face_get_type: load_pango(b"pango_font_face_get_type\0"),
         })
     })
     .as_ref()
 }
 
+/// Ensures `PangoFontFamily` and `PangoFontFace` GTypes are registered with GObject before
+/// `GtkFontChooserDialog` parses its internal `GtkBuilder` template under `RTLD_LOCAL` (#207).
+pub(crate) fn ensure_pango_font_chooser_gtypes() -> bool {
+    let Some(ffi) = font_accent_ffi() else {
+        return false;
+    };
+    let (Some(fam_fn), Some(face_fn)) =
+        (ffi.pango_font_family_get_type, ffi.pango_font_face_get_type)
+    else {
+        return false;
+    };
+    unsafe {
+        let family_ty = std::hint::black_box(fam_fn());
+        let face_ty = std::hint::black_box(face_fn());
+        family_ty != 0 && face_ty != 0
+    }
+}
+
 /// Sanitizes a font family name for safe interpolation into GTK 3 CSS `font-family` rules.
-/// Takes the first non-empty comma-separated family, strips control characters, quotes, braces,
-/// semicolons, parentheses, and backslashes, collapses whitespace, truncates to 64 characters,
-/// and falls back to `"monospace"` if empty.
 pub(crate) fn sanitize_css_font_family(font_name: &str) -> String {
     let primary = font_name
         .split(',')
@@ -144,42 +164,14 @@ pub(crate) fn sanitize_css_font_family(font_name: &str) -> String {
 }
 
 fn is_pango_style_token(tok: &str) -> bool {
-    matches!(
-        tok.to_ascii_lowercase().as_str(),
-        "regular"
-            | "normal"
-            | "roman"
-            | "bold"
-            | "semibold"
-            | "semi-bold"
-            | "demibold"
-            | "demi-bold"
-            | "extrabold"
-            | "extra-bold"
-            | "ultrabold"
-            | "ultra-bold"
-            | "heavy"
-            | "black"
-            | "light"
-            | "extralight"
-            | "extra-light"
-            | "ultralight"
-            | "ultra-light"
-            | "thin"
-            | "medium"
-            | "book"
-            | "italic"
-            | "oblique"
-            | "condensed"
-            | "semi-condensed"
-            | "semicondensed"
-            | "extra-condensed"
-            | "ultra-condensed"
-            | "expanded"
-            | "semi-expanded"
-            | "extra-expanded"
-            | "ultra-expanded"
-    )
+    const STYLES: &str = "regular normal roman bold semibold semi-bold demibold demi-bold \
+        extrabold extra-bold ultrabold ultra-bold heavy black light extralight extra-light \
+        ultralight ultra-light thin medium book italic oblique condensed semi-condensed \
+        semicondensed extra-condensed ultra-condensed expanded semi-expanded extra-expanded \
+        ultra-expanded";
+    STYLES
+        .split_ascii_whitespace()
+        .any(|s| tok.eq_ignore_ascii_case(s))
 }
 
 /// Parses a Pango font description string (e.g. `"JetBrains Mono Bold 12"`, `"Noto Sans, 12"`,
@@ -387,10 +379,7 @@ pub(crate) unsafe fn set_accent_mode_active(app: &mut LinuxApp, mode: AccentMode
     set_status_notice(app, &format!("{label}{suffix}."));
 }
 
-/// Opens the native GTK 3 `GtkFontChooserDialog` initialized with the active font, updates
-/// `settings.font_name` & `settings.font_size` on OK, reapplies live CSS, persists `settings.ini`,
-/// and reports the active font in the status bar (Win32 `IDM_EDIT_FONT` parity).
-///
+/// Opens the native GTK 3 `GtkFontChooserDialog` (Win32 `IDM_EDIT_FONT` parity).
 /// SAFETY: Caller must pass a valid `&mut LinuxApp` with initialized GTK FFI pointers.
 pub(crate) unsafe fn choose_font_active(app: &mut LinuxApp) {
     let Some(_open_guard) = FontDialogOpenGuard::try_enter() else {
@@ -400,6 +389,10 @@ pub(crate) unsafe fn choose_font_active(app: &mut LinuxApp) {
         set_status_notice(app, "Font picker unavailable on this GTK runtime.");
         return;
     };
+    if !ensure_pango_font_chooser_gtypes() {
+        set_status_notice(app, "Font picker unavailable on this GTK runtime.");
+        return;
+    }
     let title = cstr("Choose Font — NoteZero");
     let dlg = (ffi.gtk_font_chooser_dialog_new)(title.as_ptr(), app.window);
     if dlg.is_null() {
@@ -569,5 +562,30 @@ mod tests {
         assert_eq!(malformed.font_name, Settings::default().font_name);
         assert_eq!(malformed.accent_mode, AccentMode::System);
         assert_eq!(effective_font_px(malformed.font_size, 100), 11);
+    }
+
+    #[test]
+    fn issue_207_pango_font_chooser_gtypes_register_under_rtld_local() {
+        assert!(is_pango_style_token("Semi-Bold"));
+        assert!(is_pango_style_token("Ultra-Expanded"));
+        assert!(!is_pango_style_token(""));
+        assert!(!is_pango_style_token("Mono"));
+        let gtk = unsafe { dlopen(c"libgtk-3.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
+        if gtk.is_null() {
+            return;
+        }
+        assert!(font_accent_ffi().is_some());
+        assert!(ensure_pango_font_chooser_gtypes());
+        assert!(ensure_pango_font_chooser_gtypes());
+        let gobj = unsafe { dlopen(c"libgobject-2.0.so.0".as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
+        let src = if gobj.is_null() { gtk } else { gobj };
+        type GTypeFromName = unsafe extern "C" fn(*const c_char) -> usize;
+        let Some(from_name): Option<GTypeFromName> =
+            (unsafe { load_sym(src, b"g_type_from_name\0") })
+        else {
+            panic!("g_type_from_name missing from libgobject-2.0.so.0");
+        };
+        assert_ne!(unsafe { from_name(c"PangoFontFamily".as_ptr()) }, 0);
+        assert_ne!(unsafe { from_name(c"PangoFontFace".as_ptr()) }, 0);
     }
 }
