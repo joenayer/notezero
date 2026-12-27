@@ -10,6 +10,7 @@ use std::path::Path;
 
 use notezero::core::checkbox::toggle_task_line;
 use notezero::core::encoding::encode_bytes;
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::macros::MAX_MACRO_OUTPUT_BYTES;
 use notezero::core::search::{
     replace_all_mode_bounded, replace_first_mode, SearchMode, SearchOptions,
@@ -102,10 +103,11 @@ pub(crate) unsafe fn refresh_reader_and_status(app: &mut LinuxApp, idx: usize) {
     }
     crate::linux::large_file_gtk::sync_reader_pane(app, idx);
     let tab = &app.tabs[idx];
-    let prefix = if tab.dirty { "*" } else { "" };
+    let dirty = is_tab_unsaved(tab.dirty, tab.meta_dirty, false);
+    let prefix = if dirty { "*" } else { "" };
     let ro = if tab.read_only { " [Read-Only]" } else { "" };
     let tab_lbl = cstr(&crate::linux::session_io::format_tab_label(
-        &tab.title, tab.dirty,
+        &tab.title, dirty,
     ));
     (app.gtk.gtk_notebook_set_tab_label_text)(app.notebook, tab.page_root, tab_lbl.as_ptr());
 

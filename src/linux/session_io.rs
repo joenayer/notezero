@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::session::{
     deserialize_session, serialize_session, RecoveryScheduler, SessionSnapshot, SessionTab,
     DEFAULT_RECOVERY_DEBOUNCE_MS, MAX_DRAFT_BYTES,
@@ -252,16 +253,17 @@ pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
             let mut it = GtkTextIter::zeroed();
             (app.gtk.gtk_text_buffer_get_iter_at_mark)(src_buf, &mut it, mark);
             let char_off = (app.gtk.gtk_text_iter_get_offset)(&it).max(0) as usize;
+            let dirty = is_tab_unsaved(t.dirty, t.meta_dirty, false);
             let is_large = crate::linux::large_file_gtk::is_large_file(t.stats.bytes);
             let skip_full_copy =
-                t.stats.bytes > MAX_DRAFT_BYTES || (is_large && !t.dirty && t.path.is_some());
+                t.stats.bytes > MAX_DRAFT_BYTES || (is_large && !dirty && t.path.is_some());
             let (cursor_byte, draft_text) = if skip_full_copy {
                 (char_off, None)
             } else {
                 let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, t);
                 let cb = char_to_byte(&text, char_off);
-                let need_draft = (t.dirty || t.path.is_none()) && text.len() <= MAX_DRAFT_BYTES;
-                let draft = if need_draft && (!text.is_empty() || t.dirty) {
+                let need_draft = (dirty || t.path.is_none()) && text.len() <= MAX_DRAFT_BYTES;
+                let draft = if need_draft && (!text.is_empty() || dirty) {
                     Some(text)
                 } else {
                     None
@@ -273,7 +275,7 @@ pub(crate) unsafe fn save_session_journal(app: &mut LinuxApp) {
                 title: t.title.clone(),
                 encoding: t.encoding,
                 line_ending: t.line_ending,
-                dirty: t.dirty,
+                dirty,
                 cursor_byte,
                 scroll_y: 0,
                 draft_text,
@@ -520,5 +522,15 @@ mod tests {
         assert_eq!(format_tab_label("utf16_crlf.txt", false), "utf16_crlf.txt");
         assert_eq!(format_tab_label("Untitled", true), "*Untitled");
         assert_eq!(format_tab_label("Untitled", false), "Untitled");
+    }
+
+    #[test]
+    fn rule_137_meta_dirty_formats_dirty_tab_label_and_marks_unsaved() {
+        let meta_only = notezero::core::find_in_files::is_tab_unsaved(false, true, false);
+        let clean = notezero::core::find_in_files::is_tab_unsaved(false, false, false);
+        assert!(meta_only);
+        assert!(!clean);
+        assert_eq!(format_tab_label("notes.txt", meta_only), "*notes.txt");
+        assert_eq!(format_tab_label("notes.txt", clean), "notes.txt");
     }
 }
