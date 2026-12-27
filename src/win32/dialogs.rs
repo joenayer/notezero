@@ -36,12 +36,13 @@ use windows_sys::Win32::UI::Controls::{
     TTTOOLINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, SendMessageW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK,
-    MB_YESNOCANCEL, WS_POPUP,
+    CreateWindowExW, SendMessageW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION,
+    MB_ICONWARNING, MB_OK, MB_YESNOCANCEL, WS_POPUP,
 };
 
 use crate::win32::modal_util::show_message_box;
 use crate::win32::{from_wide, to_wide};
+use notezero::core::encoding::{format_lossy_save_warning, Encoding, LossySaveChoice};
 use notezero::core::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,29 @@ pub fn prompt_save_changes(hwnd: HWND, doc_title: &str) -> SaveChoice {
         IDYES => SaveChoice::Save,
         IDNO => SaveChoice::DontSave,
         _ => SaveChoice::Cancel,
+    }
+}
+
+/// Shows a warning before overwriting a file with `?` replacement bytes under ANSI (#205).
+pub fn prompt_lossy_ansi_save(
+    hwnd: HWND,
+    encoding: Encoding,
+    lossy_count: usize,
+) -> LossySaveChoice {
+    let msg = format!(
+        "{}\n\nYes: Save as UTF-8\nNo: Save as {} (replace with '?')\nCancel: Keep editing",
+        format_lossy_save_warning(encoding, lossy_count),
+        encoding.display_name(),
+    );
+    match show_message_box(
+        hwnd,
+        "Lossy Encoding Warning — NoteZero",
+        &msg,
+        MB_YESNOCANCEL | MB_ICONWARNING,
+    ) {
+        IDYES => LossySaveChoice::SaveAsUtf8,
+        IDNO => LossySaveChoice::SaveLossy,
+        _ => LossySaveChoice::Cancel,
     }
 }
 

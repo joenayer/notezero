@@ -816,6 +816,7 @@ def main() -> int:
     check_v084_linux_font_accent_parity_guard(errors)
     check_v084_linux_fold_auto_unfold_reproject_guard(errors)
     check_v084_linux_font_chooser_pango_gtypes_guard(errors)
+    check_v084_lossy_ansi_save_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -825,7 +826,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (124/124): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (125/125): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -5376,6 +5377,71 @@ def check_v084_linux_font_chooser_pango_gtypes_guard(errors: list[str]) -> None:
         errors.append(
             f"Rule 124: {rel} choose_font_active() must call ensure_pango_font_chooser_gtypes() before gtk_font_chooser_dialog_new()"
         )
+
+
+def check_v084_lossy_ansi_save_guard(errors: list[str]) -> None:
+    """Rule 125: Explicit save, Win32 autosave, and MCP replace must guard lossy ANSI writes (#205)."""
+    required_files = [
+        "src/core/encoding.rs",
+        "src/core/encoding_tests.rs",
+        "src/core/mcp_server.rs",
+        "src/linux/encoding_eol_about_gtk.rs",
+        "src/linux/reader_interactive.rs",
+        "src/win32/dialogs.rs",
+        "src/win32/commands_file.rs",
+        "src/win32/parity_features.rs",
+    ]
+    sources: dict[str, str] = {}
+    for rel in required_files:
+        path = ROOT / rel
+        if not path.exists():
+            errors.append(f"Rule 125: missing required file {rel}")
+            return
+        sources[rel] = _strip_rust_comments(path.read_text(encoding="utf-8"))
+
+    for token in [
+        "pub enum LossySaveChoice",
+        "pub struct LossySavePlan",
+        "pub fn count_lossy_ansi_chars(",
+        "pub fn format_lossy_save_warning(",
+        "pub fn resolve_lossy_save(",
+    ]:
+        if token not in sources["src/core/encoding.rs"]:
+            errors.append(f"Rule 125: src/core/encoding.rs must define {token!r}")
+
+    if "fn issue_205_core_lossy_ansi_save_guard(" not in sources["src/core/encoding_tests.rs"]:
+        errors.append("Rule 125: src/core/encoding_tests.rs must define 'fn issue_205_core_lossy_ansi_save_guard('")
+
+    for token in [
+        "pub(crate) fn decide_lossy_save_response(",
+        "pub(crate) unsafe fn prompt_lossy_ansi_save(",
+        "pub(crate) unsafe fn resolve_linux_lossy_save(",
+        "gtk_window_set_transient_for",
+        "fn issue_205_lossy_ansi_save_guard_prevents_silent_data_loss(",
+    ]:
+        if token not in sources["src/linux/encoding_eol_about_gtk.rs"]:
+            errors.append(f"Rule 125: src/linux/encoding_eol_about_gtk.rs must define {token!r}")
+
+    discard_re = re.compile(r"let\s*\([^,]+,\s*_[a-zA-Z0-9_]*\)\s*=\s*encode_bytes\(")
+    for rel in [
+        "src/linux/reader_interactive.rs",
+        "src/win32/commands_file.rs",
+        "src/win32/parity_features.rs",
+        "src/core/mcp_server.rs",
+    ]:
+        if discard_re.search(sources[rel]):
+            errors.append(f"Rule 125: {rel} must not discard lossy bool from encode_bytes()")
+
+    if "resolve_linux_lossy_save(" not in sources["src/linux/reader_interactive.rs"]:
+        errors.append("Rule 125: src/linux/reader_interactive.rs save_active_tab() must call 'resolve_linux_lossy_save('")
+
+    if "pub fn prompt_lossy_ansi_save(" not in sources["src/win32/dialogs.rs"]:
+        errors.append("Rule 125: src/win32/dialogs.rs must define pub fn prompt_lossy_ansi_save()")
+
+    cf_src = sources["src/win32/commands_file.rs"]
+    for token in ["prompt_lossy_ansi_save(", "resolve_lossy_save("]:
+        if token not in cf_src:
+            errors.append(f"Rule 125: src/win32/commands_file.rs save_tab() must call {token!r}")
 
 
 if __name__ == "__main__":

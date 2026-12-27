@@ -147,7 +147,23 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool 
         return false;
     };
     let text = crate::linux::fold_gutter_gtk::tab_full_text(&app.gtk, &app.tabs[idx]);
-    let (bytes, _) = encode_bytes(&text, app.tabs[idx].encoding, app.tabs[idx].line_ending);
+    let orig_encoding = app.tabs[idx].encoding;
+    let line_ending = app.tabs[idx].line_ending;
+    let (mut bytes, lossy) = encode_bytes(&text, orig_encoding, line_ending);
+    let mut saved_encoding = orig_encoding;
+    if lossy {
+        let Some(plan) = crate::linux::encoding_eol_about_gtk::resolve_linux_lossy_save(
+            app,
+            &text,
+            orig_encoding,
+            line_ending,
+            bytes,
+        ) else {
+            return false;
+        };
+        bytes = plan.bytes;
+        saved_encoding = plan.encoding;
+    }
     match std::fs::write(&path, bytes) {
         Ok(()) => {
             let title = Path::new(&path)
@@ -157,11 +173,16 @@ pub(crate) unsafe fn save_active_tab(app: &mut LinuxApp, save_as: bool) -> bool 
                 .to_owned();
             app.tabs[idx].path = Some(path);
             app.tabs[idx].title = title;
+            app.tabs[idx].encoding = saved_encoding;
             app.tabs[idx].dirty = false;
             app.tabs[idx].meta_dirty = false;
             app.tabs[idx].undo.mark_saved();
             app.tabs[idx].read_only = false;
-            app.status_notice = None;
+            app.status_notice = if saved_encoding != orig_encoding {
+                Some("Saved as UTF-8 to preserve Unicode characters.".to_owned())
+            } else {
+                None
+            };
             (app.gtk.gtk_text_view_set_editable)(app.tabs[idx].src_view, 1);
             crate::linux::source_highlight::refresh_tab_syntax(app, idx);
             app.refresh_reader_and_status(idx);

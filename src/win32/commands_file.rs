@@ -185,11 +185,30 @@ impl AppState {
         let Some(path) = target_path else {
             return false;
         };
-        let (bytes, _lossy) = encode_bytes(
-            &self.tabs[idx].text,
-            self.tabs[idx].encoding,
-            self.tabs[idx].line_ending,
-        );
+        let orig_encoding = self.tabs[idx].encoding;
+        let line_ending = self.tabs[idx].line_ending;
+        let (mut bytes, lossy) = encode_bytes(&self.tabs[idx].text, orig_encoding, line_ending);
+        let mut saved_encoding = orig_encoding;
+        if lossy {
+            let count = notezero::core::encoding::count_lossy_ansi_chars(&self.tabs[idx].text);
+            let choice =
+                crate::win32::dialogs::prompt_lossy_ansi_save(self.hwnd, orig_encoding, count);
+            let Some(plan) = notezero::core::encoding::resolve_lossy_save(
+                &self.tabs[idx].text,
+                orig_encoding,
+                line_ending,
+                choice,
+                Some(bytes),
+            ) else {
+                self.set_notice_str(
+                    "Save canceled — switch encoding to UTF-8 to keep Unicode characters.",
+                    true,
+                );
+                return false;
+            };
+            bytes = plan.bytes;
+            saved_encoding = plan.encoding;
+        }
         if let Err(err) = atomic_write_file(&path, &bytes) {
             show_info(self.hwnd, "Save Failed", &err);
             return false;
@@ -203,6 +222,7 @@ impl AppState {
         let tab = &mut self.tabs[idx];
         tab.path = Some(path.clone());
         tab.title = title;
+        tab.encoding = saved_encoding;
         tab.dirty = false;
         tab.undo.mark_saved();
         tab.read_only = false;

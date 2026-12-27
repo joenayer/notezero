@@ -373,7 +373,12 @@ fn tool_replace_in_file(args: &JsonValue, jail: &McpPathJail) -> String {
         ));
     }
     if count > 0 {
-        let (encoded, _) = encode_bytes(&updated, decoded.encoding, decoded.line_ending);
+        let (encoded, lossy) = encode_bytes(&updated, decoded.encoding, decoded.line_ending);
+        if lossy {
+            return tool_err(
+                "refused lossy ANSI write: replacement contains non-Windows-1252 characters; convert file to UTF-8 first",
+            );
+        }
         let dest = write_target.as_deref().unwrap_or_else(|| Path::new(path));
         if let Err(e) = crate::core::mcp_jail::atomic_write_export_file(dest, &encoded) {
             return tool_err(&e.to_string());
