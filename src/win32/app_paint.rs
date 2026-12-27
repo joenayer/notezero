@@ -32,7 +32,7 @@ impl AppState {
                 title: t.title.clone(),
                 full_path: t.path.clone(),
                 badge: t.format.badge(),
-                dirty: t.dirty,
+                dirty: t.is_unsaved(),
                 active: i == self.active,
             })
             .collect()

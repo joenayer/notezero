@@ -25,6 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::design_tokens::LayoutMetrics;
 use notezero::core::encoding::{compute_stats, Encoding, LineEnding, TextStats};
 use notezero::core::file_watch::FileStamp;
+use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::{DocFormat, Document, OutlineEntry};
 use notezero::core::settings::{ReaderMode, Settings};
 use notezero::core::undo::UndoStack;
@@ -93,6 +94,11 @@ pub(crate) struct TabState {
 }
 
 impl TabState {
+    #[inline(never)]
+    pub(crate) fn is_unsaved(&self) -> bool {
+        is_tab_unsaved(self.dirty, self.meta_dirty, self.editor_dirty)
+    }
+
     pub(crate) fn new_empty(settings: &Settings) -> Self {
         Self {
             path: None,
@@ -394,7 +400,7 @@ impl AppState {
         let t = self.tab();
         let title = to_wide(&format!(
             "{}{} - NoteZero",
-            if t.dirty { "*" } else { "" },
+            if t.is_unsaved() { "*" } else { "" },
             t.title
         ));
         unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };

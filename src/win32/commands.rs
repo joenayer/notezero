@@ -208,7 +208,7 @@ impl AppState {
             }
             IDM_FILE_SAVE_ALL => {
                 for i in 0..self.tabs.len() {
-                    if self.tabs[i].dirty {
+                    if self.tabs[i].is_unsaved() {
                         self.save_tab(i, false);
                     }
                 }

@@ -127,7 +127,7 @@ impl AppState {
         };
         let reuse = self.tabs.len() == 1
             && self.tabs[0].path.is_none()
-            && !self.tabs[0].dirty
+            && !self.tabs[0].is_unsaved()
             && self.tabs[0].text.is_empty();
         if reuse {
             self.tabs[0] = new_tab;
@@ -226,6 +226,7 @@ impl AppState {
         tab.encoding = saved_encoding;
         tab.dirty = false;
         tab.meta_dirty = false;
+        tab.editor_dirty = false;
         tab.undo.mark_saved();
         tab.read_only = false;
         tab.file_stamp = FileStamp::read_from_path(&path);
@@ -249,7 +250,7 @@ impl AppState {
         if idx == self.active {
             self.sync_from_editor();
         }
-        if self.tabs[idx].dirty {
+        if self.tabs[idx].is_unsaved() {
             match prompt_save_changes(self.hwnd, &self.tabs[idx].title) {
                 SaveChoice::Save => {
                     if !self.save_tab(idx, false) {
@@ -264,7 +265,7 @@ impl AppState {
             if let Some((retained_text, retained_dirty)) =
                 notezero::core::load_progress::retain_closed_tab_snapshot(
                     self.tabs[idx].path.is_some(),
-                    self.tabs[idx].dirty,
+                    self.tabs[idx].is_unsaved(),
                     &self.tabs[idx].text,
                 )
             {

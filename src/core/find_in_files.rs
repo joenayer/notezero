@@ -533,4 +533,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn rule_138_is_tab_unsaved_guards_win32_detach_reuse_and_session_decisions() {
+        // Exhaustively verify all 8 (dirty, meta_dirty, editor_dirty) states.
+        for dirty in [false, true] {
+            for meta_dirty in [false, true] {
+                for editor_dirty in [false, true] {
+                    assert_eq!(
+                        is_tab_unsaved(dirty, meta_dirty, editor_dirty),
+                        dirty || meta_dirty || editor_dirty,
+                        "mismatch for ({dirty}, {meta_dirty}, {editor_dirty})"
+                    );
+                }
+            }
+        }
+
+        // Clearing only dirty on save/reload/discard while editor_dirty stays true
+        // would leave the tab spuriously unsaved; clearing editor_dirty alongside
+        // dirty and meta_dirty restores clean state.
+        let (mut dirty, mut meta_dirty, mut editor_dirty) = (true, true, true);
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+        dirty = false;
+        meta_dirty = false;
+        assert!(is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+        editor_dirty = false;
+        assert!(!is_tab_unsaved(dirty, meta_dirty, editor_dirty));
+
+        // Clearing editor_dirty alone must not mask an outstanding meta_dirty flag.
+        assert!(is_tab_unsaved(false, true, true));
+        assert!(is_tab_unsaved(false, true, false));
+    }
 }
