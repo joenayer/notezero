@@ -402,12 +402,17 @@ unsafe fn run_action_and_close(
     // Destroy the palette window via raw pointer (with zero live &PaletteState reference)
     // so on_palette_destroy safely frees Box<PaletteState> before running the action.
     ((*app_ptr).gtk.gtk_widget_destroy)(window);
+    let app = &mut *app_ptr;
+    if let Some(idx) = app.active_index() {
+        (app.gtk.gtk_widget_grab_focus)(app.tabs[idx].src_view);
+        (app.gtk.gtk_window_present)(app.window);
+    }
     match action {
         crate::linux::recent_files_gtk::LinuxPaletteAction::Command(cmd_id) => {
-            execute_linux_command(&mut *app_ptr, cmd_id);
+            execute_linux_command(app, cmd_id);
         }
         crate::linux::recent_files_gtk::LinuxPaletteAction::OpenRecent(path) => {
-            crate::linux::recent_files_gtk::open_recent_file(&mut *app_ptr, &path);
+            crate::linux::recent_files_gtk::open_recent_file(app, &path);
         }
     }
 }

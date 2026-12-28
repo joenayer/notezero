@@ -17,8 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use notezero::core::diff_engine::{compute_unified_diff, diff_document};
 use notezero::core::encoding::compute_stats;
 use notezero::core::file_watch::{
-    clamp_cursor_to_char_boundary, encode_lossless_save_bytes, read_and_decode_for_reload,
-    reset_undo_for_reload, FileStamp,
+    clamp_cursor_to_char_boundary, encode_lossless_save_bytes, preserve_read_only_on_reload,
+    read_and_decode_for_reload, reset_undo_for_reload, FileStamp,
 };
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::{extract_outline, DocFormat};
@@ -306,7 +306,7 @@ pub(crate) fn reload_active_tab_from_disk(state: &mut AppState, path: &str, new_
     tab.text = decoded.text;
     tab.encoding = decoded.encoding;
     tab.line_ending = decoded.line_ending;
-    tab.read_only = decoded.read_only;
+    tab.read_only = preserve_read_only_on_reload(tab.read_only, decoded.read_only);
     tab.fold.unfold_all();
     tab.clear_dirty();
     tab.file_stamp = Some(new_stamp);

@@ -3,7 +3,8 @@ use std::ffi::c_int;
 
 use notezero::core::diff_engine::DiffSummary;
 use notezero::core::file_watch::{
-    evaluate_external_change, reset_undo_for_reload, ExternalChangeAction, FileStamp,
+    evaluate_external_change, preserve_read_only_on_reload, reset_undo_for_reload,
+    ExternalChangeAction, FileStamp,
 };
 use notezero::core::find_in_files::is_tab_unsaved;
 use notezero::core::reader::detect_format;
@@ -267,7 +268,8 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     tab.line_ending = decoded.line_ending;
     tab.format = detect_format(Some(path), &text);
     tab.clear_dirty();
-    tab.read_only = decoded.read_only;
+    let effective_read_only = preserve_read_only_on_reload(tab.read_only, decoded.read_only);
+    tab.read_only = effective_read_only;
     reset_undo_for_reload(&mut tab.undo, &text, is_large_file(text.len()));
     tab.ast_cache = IncrementalReaderCache::new();
     if let Some(st) = pre_read_stamp {
@@ -277,7 +279,7 @@ pub(crate) unsafe fn reload_tab_from_disk_inner(
     let src_buf = (app.gtk.gtk_text_view_get_buffer)(src_view);
     {
         let _suppress = crate::linux::gtk_ffi::SuppressChangeGuard::enter();
-        (app.gtk.gtk_text_view_set_editable)(src_view, if decoded.read_only { 0 } else { 1 });
+        (app.gtk.gtk_text_view_set_editable)(src_view, if effective_read_only { 0 } else { 1 });
         app.gtk.write_buffer(src_buf, &text);
         source_highlight::apply_live_syntax(&app.gtk, src_buf, Some(path), &text, app.theme);
     }
