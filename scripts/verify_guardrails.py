@@ -852,6 +852,7 @@ def main() -> int:
     check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors)
     check_v084_win32_fluent_gdi_primitives_extract_guard(errors)
     check_v084_linux_font_accent_css_extract_guard(errors)
+    check_v084_core_md_table_parse_extract_and_r160_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -861,7 +862,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (160/160): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (161/161): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7948,6 +7949,98 @@ def check_v084_linux_font_accent_css_extract_guard(errors: list[str]) -> None:
             errors.append(
                 f"Rule 160: src/linux/font_accent_css_gtk.rs must define {tok!r}"
             )
+
+
+def check_v084_core_md_table_parse_extract_and_r160_polish_guard(
+    errors: list[str],
+) -> None:
+    """Rule 161: Extract GFM Markdown table scanner/parser into src/core/md_table_parse.rs (md_table_edit.rs <= 480L) + Rule 160 P2 polish."""
+    files = [
+        "src/core/md_table_parse.rs",
+        "src/core/md_table_edit.rs",
+        "src/linux/font_accent_css_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 161: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    edit_lines = len(raw["src/core/md_table_edit.rs"].splitlines())
+    if edit_lines > 480:
+        errors.append(
+            f"Rule 161: src/core/md_table_edit.rs has {edit_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    edit_c = collapsed["src/core/md_table_edit.rs"]
+    if '#[path = "md_table_parse.rs"] mod parse;' not in edit_c:
+        errors.append(
+            'Rule 161: src/core/md_table_edit.rs must wire #[path = "md_table_parse.rs"] mod parse;'
+        )
+
+    for bad in (
+        "struct LineSpan",
+        "struct ParsedTable",
+        "fn find_closing_backticks(",
+        "fn split_row_cell_ranges(",
+        "fn parse_separator_row(",
+        "fn looks_like_table_row(",
+        "fn collect_line_spans(",
+        "fn is_line_inside_fence(",
+        "fn parse_table_at(",
+    ):
+        if bad in edit_c:
+            errors.append(
+                f"Rule 161: src/core/md_table_edit.rs must not define {bad!r} (extracted to md_table_parse.rs)"
+            )
+
+    parse_c = collapsed["src/core/md_table_parse.rs"]
+    if re.search(r"\bunsafe\b", parse_c):
+        errors.append(
+            "Rule 161: src/core/md_table_parse.rs must remain pure safe Rust (zero unsafe)"
+        )
+
+    for tok in (
+        "pub(super) const MAX_TABLE_ROWS: usize = 512;",
+        "pub(super) const MAX_TABLE_COLS: usize = 32;",
+        "pub(super) struct LineSpan",
+        "pub(super) struct ParsedTable",
+        "pub(super) fn split_row_cell_ranges(",
+        "pub(super) fn parse_separator_row(",
+        "pub(super) fn looks_like_table_row(",
+        "pub(super) fn collect_line_spans(",
+        "pub(super) fn is_line_inside_fence(",
+        "pub(super) fn parse_table_at(",
+        "#[test] fn rule_161_md_table_parse_escaped_pipes_fences_and_aligns(",
+    ):
+        if tok not in parse_c:
+            errors.append(
+                f"Rule 161: src/core/md_table_parse.rs must define {tok!r}"
+            )
+
+    css_c = collapsed["src/linux/font_accent_css_gtk.rs"]
+    if "let font_px = font_px.max(8);" not in css_c:
+        errors.append(
+            "Rule 161: src/linux/font_accent_css_gtk.rs render_gtk_css_stylesheet must clamp `let font_px = font_px.max(8);`"
+        )
+    if "if family.is_empty()" in css_c:
+        errors.append(
+            "Rule 161: src/linux/font_accent_css_gtk.rs must drop unreachable `if family.is_empty()` branch"
+        )
 
 
 if __name__ == "__main__":
