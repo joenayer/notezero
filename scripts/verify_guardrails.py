@@ -850,6 +850,7 @@ def main() -> int:
     check_v084_linux_outline_line_helpers_extract_guard(errors)
     check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors)
     check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors)
+    check_v084_win32_fluent_gdi_primitives_extract_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -859,7 +860,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (158/158): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (159/159): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7802,6 +7803,76 @@ def check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors: list[s
         if tok not in toh_c:
             errors.append(
                 f"Rule 158: src/linux/tab_ops_helpers_gtk.rs must contain {tok!r}"
+            )
+
+
+def check_v084_win32_fluent_gdi_primitives_extract_guard(errors: list[str]) -> None:
+    """Rule 159: Extract Win32 GDI primitives, BackBuffer, child-control factory, and BGR->ARGB helper into fluent_gdi_primitives.rs (fluent_draw.rs <= 480L)."""
+    files = [
+        "src/win32/fluent_gdi_primitives.rs",
+        "src/win32/fluent_draw.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 159: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    fd_lines = len(raw["src/win32/fluent_draw.rs"].splitlines())
+    if fd_lines > 480:
+        errors.append(
+            f"Rule 159: src/win32/fluent_draw.rs has {fd_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    fd_c = collapsed["src/win32/fluent_draw.rs"]
+    for tok in (
+        '#[path = "fluent_gdi_primitives.rs"] mod gdi_primitives;',
+        "use gdi_primitives::bgr_to_argb;",
+        "pub use gdi_primitives::{create_child_control, draw_line_color, draw_text_in, fill_solid_rect, BackBuffer};",
+    ):
+        if tok not in fd_c:
+            errors.append(f"Rule 159: src/win32/fluent_draw.rs must contain {tok!r}")
+
+    for bad in (
+        "fn bgr_to_argb(",
+        "fn fill_solid_rect(",
+        "fn draw_line_color(",
+        "fn draw_text_in(",
+        "struct BackBuffer",
+        "fn create_child_control(",
+    ):
+        if bad in fd_c:
+            errors.append(
+                f"Rule 159: src/win32/fluent_draw.rs must not define {bad!r} (extracted to fluent_gdi_primitives.rs)"
+            )
+
+    prim_c = collapsed["src/win32/fluent_gdi_primitives.rs"]
+    for tok in (
+        "pub(super) fn bgr_to_argb(",
+        "pub unsafe fn fill_solid_rect(",
+        "pub unsafe fn draw_line_color(",
+        "pub unsafe fn draw_text_in(",
+        "pub struct BackBuffer",
+        "pub unsafe fn create_child_control(",
+        "#[test] fn rule_159_win32_bgr_to_argb_channel_swap_and_alpha(",
+    ):
+        if tok not in prim_c:
+            errors.append(
+                f"Rule 159: src/win32/fluent_gdi_primitives.rs must define {tok!r}"
             )
 
 
