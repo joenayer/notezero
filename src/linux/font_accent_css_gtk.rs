@@ -80,9 +80,6 @@ pub(super) fn parse_pango_font_description_impl(desc: &str) -> Option<(String, i
     }
     let raw_family = cleaned_tokens.join(" ");
     let family = sanitize_css_font_family_impl(&raw_family);
-    if family.is_empty() {
-        return None;
-    }
     Some((family, pt))
 }
 
@@ -107,6 +104,7 @@ pub(super) fn render_gtk_css_stylesheet(
     font_name: &str,
     font_px: i32,
 ) -> String {
+    let font_px = font_px.max(8);
     let family = sanitize_css_font_family_impl(font_name);
     let font_decl = if family.eq_ignore_ascii_case("monospace") {
         "monospace".to_owned()
@@ -246,5 +244,7 @@ mod tests {
 
         let css_mono = render_gtk_css_stylesheet(&pal, "Monospace", 16);
         assert!(css_mono.contains("font-family: monospace;"));
+        let css_floor = render_gtk_css_stylesheet(&pal, "Inter", 0);
+        assert!(css_floor.contains("font-size: 8px;"));
     }
 }

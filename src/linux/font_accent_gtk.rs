@@ -383,7 +383,7 @@ mod tests {
         let p_preset = resolve_linux_palette(ThemeMode::Dark, AccentMode::Preset, Some(custom_sys));
         let p_system = resolve_linux_palette(ThemeMode::Dark, AccentMode::System, Some(custom_sys));
 
-        // 6. Generated CSS embeds sanitized font-family, scaled font-size, and active accent hex.
+        // 3. Generated CSS embeds sanitized font-family, scaled font-size, and active accent hex.
         let mut s = settings_io_gtk::linux_default_settings();
         s.font_name = "JetBrains Mono".to_owned();
         s.font_size = 12;
@@ -399,7 +399,7 @@ mod tests {
         assert!(css_pre.contains("font-family: monospace;"));
         assert!(css_pre.contains(&p_preset.accent.to_css_hex()));
 
-        // 7. font_name, font_size, and accent_mode survive settings INI roundtrip & malformed fallback.
+        // 4. font_name, font_size, and accent_mode survive settings INI roundtrip & malformed fallback.
         s.font_name = "Fira Code".to_owned();
         s.font_size = 13;
         s.accent_mode = AccentMode::Preset;
