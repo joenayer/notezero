@@ -851,6 +851,7 @@ def main() -> int:
     check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors)
     check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors)
     check_v084_win32_fluent_gdi_primitives_extract_guard(errors)
+    check_v084_linux_font_accent_css_extract_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -860,7 +861,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (159/159): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (160/160): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7873,6 +7874,79 @@ def check_v084_win32_fluent_gdi_primitives_extract_guard(errors: list[str]) -> N
         if tok not in prim_c:
             errors.append(
                 f"Rule 159: src/win32/fluent_gdi_primitives.rs must define {tok!r}"
+            )
+
+
+def check_v084_linux_font_accent_css_extract_guard(errors: list[str]) -> None:
+    """Rule 160: Extract pure-Rust Linux font/Pango parsing and GTK CSS stylesheet rendering into font_accent_css_gtk.rs (font_accent_gtk.rs <= 480L)."""
+    files = [
+        "src/linux/font_accent_css_gtk.rs",
+        "src/linux/font_accent_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 160: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    fa_lines = len(raw["src/linux/font_accent_gtk.rs"].splitlines())
+    if fa_lines > 480:
+        errors.append(
+            f"Rule 160: src/linux/font_accent_gtk.rs has {fa_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    fa_c = collapsed["src/linux/font_accent_gtk.rs"]
+    for tok in (
+        '#[path = "font_accent_css_gtk.rs"] mod css_helpers;',
+        "css_helpers::sanitize_css_font_family_impl(",
+        "css_helpers::parse_pango_font_description_impl(",
+        "css_helpers::format_pango_font_description_impl(",
+        "css_helpers::effective_font_px_impl(",
+        "css_helpers::render_gtk_css_stylesheet(",
+    ):
+        if tok not in fa_c:
+            errors.append(f"Rule 160: src/linux/font_accent_gtk.rs must contain {tok!r}")
+
+    if "fn is_pango_style_token(" in fa_c:
+        errors.append(
+            "Rule 160: src/linux/font_accent_gtk.rs must not define 'fn is_pango_style_token(' (extracted to font_accent_css_gtk.rs)"
+        )
+
+    css_c = collapsed["src/linux/font_accent_css_gtk.rs"]
+    if re.search(r"\bunsafe\b", css_c):
+        errors.append(
+            "Rule 160: src/linux/font_accent_css_gtk.rs must remain pure safe Rust (zero unsafe)"
+        )
+
+    for tok in (
+        "pub(super) const MIN_FONT_PT: i32 = 8;",
+        "pub(super) const MAX_FONT_PT: i32 = 72;",
+        "pub(super) const MAX_FONT_NAME_CHARS: usize = 64;",
+        "pub(super) fn sanitize_css_font_family_impl(",
+        "pub(super) fn is_pango_style_token(",
+        "pub(super) fn parse_pango_font_description_impl(",
+        "pub(super) fn format_pango_font_description_impl(",
+        "pub(super) fn effective_font_px_impl(",
+        "pub(super) fn render_gtk_css_stylesheet(",
+        "#[test] fn rule_160_font_accent_css_pango_parsing_and_stylesheet(",
+    ):
+        if tok not in css_c:
+            errors.append(
+                f"Rule 160: src/linux/font_accent_css_gtk.rs must define {tok!r}"
             )
 
 
