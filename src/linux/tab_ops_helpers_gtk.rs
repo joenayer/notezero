@@ -56,7 +56,7 @@ pub(super) fn indices_other_tabs(len: usize, keep_idx: usize) -> Vec<usize> {
 
 /// Returns indices of all tabs strictly to the right of `keep_idx` in descending order.
 pub(super) fn indices_tabs_to_right(len: usize, keep_idx: usize) -> Vec<usize> {
-    if keep_idx + 1 >= len {
+    if keep_idx.saturating_add(1) >= len {
         return Vec::new();
     }
     ((keep_idx + 1)..len).rev().collect()
@@ -194,6 +194,7 @@ mod tests {
         assert_eq!(indices_tabs_to_right(0, 0), Vec::<usize>::new());
         assert_eq!(indices_tabs_to_right(3, 2), Vec::<usize>::new());
         assert_eq!(indices_tabs_to_right(3, 9), Vec::<usize>::new());
+        assert_eq!(indices_tabs_to_right(5, usize::MAX), Vec::<usize>::new());
         assert_eq!(indices_tabs_to_right(5, 1), vec![4, 3, 2]);
 
         assert_eq!(
