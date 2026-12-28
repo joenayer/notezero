@@ -10,6 +10,11 @@ use crate::linux::gtk_ffi::{cstr, GPointer, GtkWidget, SuppressChangeGuard};
 use crate::linux::reader_interactive::set_status_notice;
 use crate::linux::{settings_io_gtk, LinuxApp};
 
+#[path = "font_accent_css_gtk.rs"]
+mod css_helpers;
+#[cfg(test)]
+use css_helpers::is_pango_style_token;
+
 static FONT_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 
 struct FontDialogOpenGuard;
@@ -47,9 +52,6 @@ impl Drop for GtkDialogDestroyGuard {
 const RTLD_LAZY: c_int = 1;
 const RTLD_LOCAL: c_int = 0;
 const GTK_RESPONSE_OK: c_int = -5;
-const MIN_FONT_PT: i32 = 8;
-const MAX_FONT_PT: i32 = 72;
-const MAX_FONT_NAME_CHARS: usize = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -143,96 +145,25 @@ pub(crate) fn ensure_pango_font_chooser_gtypes() -> bool {
 
 /// Sanitizes a font family name for safe interpolation into GTK 3 CSS `font-family` rules.
 pub(crate) fn sanitize_css_font_family(font_name: &str) -> String {
-    let primary = font_name
-        .split(',')
-        .find(|part| !part.trim().is_empty())
-        .unwrap_or("");
-    let cleaned: String = primary
-        .chars()
-        .filter(|&c| {
-            !c.is_control() && !matches!(c, '\'' | '"' | '\\' | ';' | '{' | '}' | ',' | '(' | ')')
-        })
-        .collect();
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let truncated: String = collapsed.chars().take(MAX_FONT_NAME_CHARS).collect();
-    let trimmed = truncated.trim();
-    if trimmed.is_empty() {
-        "monospace".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn is_pango_style_token(tok: &str) -> bool {
-    const STYLES: &str = "regular normal roman bold semibold semi-bold demibold demi-bold \
-        extrabold extra-bold ultrabold ultra-bold heavy black light extralight extra-light \
-        ultralight ultra-light thin medium book italic oblique condensed semi-condensed \
-        semicondensed extra-condensed ultra-condensed expanded semi-expanded extra-expanded \
-        ultra-expanded";
-    STYLES
-        .split_ascii_whitespace()
-        .any(|s| tok.eq_ignore_ascii_case(s))
+    css_helpers::sanitize_css_font_family_impl(font_name)
 }
 
 /// Parses a Pango font description string (e.g. `"JetBrains Mono Bold 12"`, `"Noto Sans, 12"`,
 /// `"JetBrains Mono 12px"`, `"Ubuntu Mono 13.5"`) returned by `gtk_font_chooser_get_font` into
 /// `(sanitized_family, clamped_pt_size)`.
 pub(crate) fn parse_pango_font_description(desc: &str) -> Option<(String, i32)> {
-    let mut tokens: Vec<&str> = desc.split_whitespace().collect();
-    if tokens.len() < 2 {
-        return None;
-    }
-    let size_tok = tokens.pop()?;
-    let (num_str, is_px) = if size_tok.len() > 2
-        && size_tok.is_char_boundary(size_tok.len() - 2)
-        && size_tok[size_tok.len() - 2..].eq_ignore_ascii_case("px")
-    {
-        (&size_tok[..size_tok.len() - 2], true)
-    } else {
-        (size_tok, false)
-    };
-    let size_f: f64 = num_str.parse().ok()?;
-    if !size_f.is_finite() || size_f <= 0.0 {
-        return None;
-    }
-    let pt_f = if is_px { size_f * 3.0 / 4.0 } else { size_f };
-    let pt = (pt_f.round() as i32).clamp(MIN_FONT_PT, MAX_FONT_PT);
-    let mut cleaned_tokens: Vec<&str> = tokens
-        .into_iter()
-        .map(|t| t.trim_matches(','))
-        .filter(|t| !t.is_empty())
-        .collect();
-    if cleaned_tokens.is_empty() {
-        return None;
-    }
-    while cleaned_tokens.len() > 1
-        && cleaned_tokens
-            .last()
-            .is_some_and(|t| is_pango_style_token(t))
-    {
-        cleaned_tokens.pop();
-    }
-    let raw_family = cleaned_tokens.join(" ");
-    let family = sanitize_css_font_family(&raw_family);
-    if family.is_empty() {
-        return None;
-    }
-    Some((family, pt))
+    css_helpers::parse_pango_font_description_impl(desc)
 }
 
 /// Formats a Pango font description (`"<family> <pt>"`) to initialize `GtkFontChooserDialog`.
 pub(crate) fn format_pango_font_description(font_name: &str, font_size: i32) -> String {
-    let family = sanitize_css_font_family(font_name);
-    let pt = font_size.clamp(MIN_FONT_PT, MAX_FONT_PT);
-    format!("{family} {pt}")
+    css_helpers::format_pango_font_description_impl(font_name, font_size)
 }
 
 /// Computes the effective GTK CSS pixel font size from `font_size_pt` (96 DPI: `pt * 4 / 3`)
 /// scaled by `zoom_pct` (`50..=300`), floored at `8px`.
 pub(crate) fn effective_font_px(font_size_pt: i32, zoom_pct: i32) -> i32 {
-    let pt = font_size_pt.clamp(MIN_FONT_PT, MAX_FONT_PT);
-    let base_px = (pt * 4 + 1) / 3;
-    ((base_px * zoom_pct.clamp(50, 300)) / 100).max(8)
+    css_helpers::effective_font_px_impl(font_size_pt, zoom_pct)
 }
 
 /// Resolves `SemanticPalette` for Linux GTK 3 from `ThemeMode`, `AccentMode`, and optional
@@ -266,29 +197,7 @@ pub(crate) fn build_css_for_settings(
     let p = resolve_linux_palette(theme, settings.accent_mode, system_accent);
     let font_px = effective_font_px(settings.font_size, zoom_pct);
     let family = sanitize_css_font_family(&settings.font_name);
-    let font_decl = if family.eq_ignore_ascii_case("monospace") {
-        "monospace".to_owned()
-    } else {
-        format!("'{family}', monospace")
-    };
-    format!(
-        "window, box, notebook, headerbar {{ background-color: {mica}; color: {fg}; }}\n\
-         textview, textview text {{ background-color: {canvas}; color: {fg}; font-family: {font_decl}; font-size: {font_px}px; }}\n\
-         headerbar button, box button {{ background: {surface}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 10px; }}\n\
-         headerbar button:hover, box button:hover {{ background: {hover}; }}\n\
-         notebook header {{ background-color: {mica}; border-bottom: 1px solid {border}; }}\n\
-         notebook tab {{ padding: 6px 12px; color: {muted}; }}\n\
-         notebook tab:checked {{ background-color: {canvas}; color: {fg}; border-bottom: 2px solid {accent}; }}\n\
-         entry {{ background-color: {canvas}; color: {fg}; border: 1px solid {border}; border-radius: 6px; padding: 4px 8px; }}\n",
-        mica = p.mica_base.to_css_hex(),
-        canvas = p.canvas_bg.to_css_hex(),
-        surface = p.pane_bg.to_css_hex(),
-        hover = p.hover_bg.to_css_hex(),
-        border = p.control_stroke.to_css_hex(),
-        fg = p.text_primary.to_css_hex(),
-        muted = p.text_secondary.to_css_hex(),
-        accent = p.accent.to_css_hex(),
-    )
+    css_helpers::render_gtk_css_stylesheet(&p, &family, font_px)
 }
 
 unsafe fn detect_gtk_system_accent(window: GtkWidget) -> Option<Rgb> {
@@ -440,78 +349,19 @@ mod tests {
 
     #[test]
     fn linux_font_and_accent_parity() {
-        // 1. CSS font family sanitization blocks injection chars, commas, parens, control chars.
+        // 1. Wrapper delegation to `css_helpers` preserves public crate contracts.
         assert_eq!(sanitize_css_font_family("JetBrains Mono"), "JetBrains Mono");
-        assert_eq!(
-            sanitize_css_font_family("JetBrains Mono, monospace"),
-            "JetBrains Mono"
-        );
-        assert_eq!(
-            sanitize_css_font_family("  Fira'Code\"; } body (x) \\ \0\r\n  "),
-            "FiraCode body x"
-        );
-        assert_eq!(sanitize_css_font_family("   \n\t  "), "monospace");
-        assert_eq!(
-            sanitize_css_font_family(&"A".repeat(100)).chars().count(),
-            MAX_FONT_NAME_CHARS
-        );
-
-        // 2. Pango font description parsing handles styles, commas, px units, clamping, & bad sizes.
         assert_eq!(
             parse_pango_font_description("JetBrains Mono 12"),
             Some(("JetBrains Mono".to_owned(), 12))
         );
         assert_eq!(
-            parse_pango_font_description("Noto Sans, 12"),
-            Some(("Noto Sans".to_owned(), 12))
-        );
-        assert_eq!(
-            parse_pango_font_description("JetBrains Mono 12px"),
-            Some(("JetBrains Mono".to_owned(), 9))
-        );
-        assert_eq!(
-            parse_pango_font_description("Fira Code 16PX"),
-            Some(("Fira Code".to_owned(), 12))
-        );
-        assert_eq!(
-            parse_pango_font_description("Fira Code Semi-Bold Italic 14.4"),
-            Some(("Fira Code".to_owned(), 14))
-        );
-        assert_eq!(
-            parse_pango_font_description("Ubuntu Mono Regular 4"),
-            Some(("Ubuntu Mono".to_owned(), MIN_FONT_PT))
-        );
-        assert_eq!(
-            parse_pango_font_description("Cascadia Mono Bold 120"),
-            Some(("Cascadia Mono".to_owned(), MAX_FONT_PT))
-        );
-        assert_eq!(
-            parse_pango_font_description("Book 11"),
-            Some(("Book".to_owned(), 11))
-        );
-        assert_eq!(parse_pango_font_description("OnlyFamily"), None);
-        assert_eq!(parse_pango_font_description("BadSize 0"), None);
-        assert_eq!(parse_pango_font_description("BadSize -10"), None);
-        assert_eq!(parse_pango_font_description("BadSize NaN"), None);
-        assert_eq!(parse_pango_font_description("BadSize inf"), None);
-        assert_eq!(parse_pango_font_description("BadSize -inf"), None);
-
-        // 3. Formatting Pango font description clamps size and sanitizes family.
-        assert_eq!(
             format_pango_font_description("DejaVu Sans Mono", 13),
             "DejaVu Sans Mono 13"
         );
-        assert_eq!(format_pango_font_description("", 2), "monospace 8");
-        assert_eq!(format_pango_font_description("Inter", 99), "Inter 72");
-
-        // 4. Effective pixel sizing respects font_size_pt and zoom_pct with 8px floor & upper bound.
         assert_eq!(effective_font_px(12, 100), 16);
-        assert_eq!(effective_font_px(11, 125), 18);
-        assert_eq!(effective_font_px(12, 150), 24);
-        assert_eq!(effective_font_px(8, 50), 8);
-        assert_eq!(effective_font_px(72, 300), 288);
 
-        // 5. AccentMode::System applies WCAG-clamped system accent across Dark/Light/Paper,
+        // 2. AccentMode::System applies WCAG-clamped system accent across Dark/Light/Paper,
         //    falls back to preset when system_accent is None, and Preset ignores system_accent.
         let custom_sys = Rgb::new(220, 40, 120);
         for (mode, base) in [
