@@ -5,7 +5,6 @@
 //! - Close Other Tabs & Close Tabs to Right (preserving dirty tabs safely)
 
 use std::ffi::{c_int, c_uint};
-use std::path::Path;
 
 use notezero::core::encoding::{Encoding, LineEnding};
 use notezero::core::find_in_files::is_tab_unsaved;
@@ -14,21 +13,19 @@ use notezero::core::load_progress::{
     MAX_CLOSED_TAB_TEXT_BYTES,
 };
 
-use crate::linux::gtk_ffi::{cstr, GPointer};
+use crate::linux::gtk_ffi::GPointer;
 use crate::linux::reader_interactive::set_status_notice;
 use crate::linux::{large_file_gtk, session_io, watch_and_compare_gtk, LinuxApp};
 
-const MAX_CLOSED_TAB_ENTRIES: usize = 16;
+#[path = "tab_ops_helpers_gtk.rs"]
+mod ops_helpers;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ClosedTabSnapshot {
-    pub(crate) path: Option<String>,
-    pub(crate) title: String,
-    pub(crate) text: String,
-    pub(crate) dirty: bool,
-    pub(crate) encoding: Encoding,
-    pub(crate) eol: LineEnding,
-}
+use ops_helpers::{
+    indices_other_tabs, indices_tabs_to_right, resolve_tab_op_shortcut, ClosedTabSnapshot,
+    LinuxTabShortcut,
+};
+
+const MAX_CLOSED_TAB_ENTRIES: usize = 16;
 
 #[derive(Debug, Default)]
 pub(crate) struct ClosedTabHistory {
@@ -78,45 +75,6 @@ impl ClosedTabHistory {
     pub(crate) fn len(&self) -> usize {
         self.items.len()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LinuxTabShortcut {
-    ReopenClosedTab,
-    ToggleReadOnly,
-}
-
-pub(crate) fn resolve_tab_op_shortcut(
-    keyval: c_uint,
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-) -> Option<LinuxTabShortcut> {
-    if !ctrl {
-        return None;
-    }
-    let ch = char::from_u32(keyval).map(|c| c.to_ascii_lowercase());
-    match ch {
-        Some('t') if shift && !alt => Some(LinuxTabShortcut::ReopenClosedTab),
-        Some('r') if !shift && alt => Some(LinuxTabShortcut::ToggleReadOnly),
-        _ => None,
-    }
-}
-
-/// Returns indices of all tabs other than `keep_idx` in descending order for safe removal.
-pub(crate) fn indices_other_tabs(len: usize, keep_idx: usize) -> Vec<usize> {
-    if keep_idx >= len {
-        return Vec::new();
-    }
-    (0..len).rev().filter(|&i| i != keep_idx).collect()
-}
-
-/// Returns indices of all tabs strictly to the right of `keep_idx` in descending order.
-pub(crate) fn indices_tabs_to_right(len: usize, keep_idx: usize) -> Vec<usize> {
-    if keep_idx + 1 >= len {
-        return Vec::new();
-    }
-    ((keep_idx + 1)..len).rev().collect()
 }
 
 /// Records `app.tabs[idx]` into the bounded closed-tab history before removal.
@@ -189,102 +147,21 @@ pub(crate) unsafe fn record_closed_tab(app: &mut LinuxApp, idx: usize) {
 ///
 /// SAFETY: Caller must pass a valid `&mut LinuxApp` with initialized GTK FFI pointers.
 pub(crate) unsafe fn reopen_closed_tab(app: &mut LinuxApp) {
-    let Some(snap) = app.closed_tabs.pop() else {
-        set_status_notice(app, "No closed tabs to reopen.");
-        return;
-    };
-
-    if let Some(ref p) = snap.path {
-        if !snap.dirty {
-            if !Path::new(p).is_file() {
-                set_status_notice(
-                    app,
-                    &format!(
-                        "Cannot reopen {}: file no longer exists on disk.",
-                        snap.title
-                    ),
-                );
-                return;
-            }
-            let before = app.tabs.len();
-            app.open_path(p);
-            let reopened = app.tabs.len() > before
-                || app
-                    .active_index()
-                    .is_some_and(|i| app.tabs[i].path.as_deref() == Some(p.as_str()));
-            if reopened {
-                set_status_notice(app, &format!("Reopened closed tab: {}", snap.title));
-            }
-            return;
-        }
-    }
-
-    app.add_tab(snap.path.clone(), &snap.text, snap.encoding, snap.eol);
-    if let Some(new_idx) = app.tabs.len().checked_sub(1) {
-        if snap.dirty {
-            app.tabs[new_idx].dirty = true;
-        }
-        app.refresh_reader_and_status(new_idx);
-    }
-    session_io::mark_session_dirty(app);
-    let suffix = if snap
-        .path
-        .as_deref()
-        .is_some_and(|p| !Path::new(p).is_file())
-    {
-        " (file missing on disk; restored unsaved snapshot)"
-    } else {
-        ""
-    };
-    set_status_notice(app, &format!("Reopened closed tab: {}{suffix}", snap.title));
+    ops_helpers::reopen_closed_tab_impl(app);
 }
 
 /// Toggles Read-Only protection on the active tab (`Ctrl+Alt+R`).
 ///
 /// SAFETY: Caller must pass a valid `&mut LinuxApp` with initialized GTK FFI pointers.
 pub(crate) unsafe fn toggle_read_only_active(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    let next = !app.tabs[idx].read_only;
-    app.tabs[idx].read_only = next;
-    let src_view = app.tabs[idx].src_view;
-    if !src_view.is_null() {
-        (app.gtk.gtk_text_view_set_editable)(src_view, if next { 0 } else { 1 });
-    }
-    app.refresh_reader_and_status(idx);
-    let msg = if next {
-        "Read-Only enabled."
-    } else {
-        "Read-Only disabled."
-    };
-    set_status_notice(app, msg);
+    ops_helpers::toggle_read_only_active_impl(app);
 }
 
 /// Copies the active tab's file path to the GTK default clipboard.
 ///
 /// SAFETY: Caller must pass a valid `&mut LinuxApp` with initialized GTK FFI pointers.
 pub(crate) unsafe fn copy_active_tab_path(app: &mut LinuxApp) {
-    let Some(idx) = app.active_index() else {
-        return;
-    };
-    let Some(path) = app.tabs[idx].path.clone() else {
-        set_status_notice(app, "Tab is unsaved — no file path to copy.");
-        return;
-    };
-    let display = (app.gtk.gdk_display_get_default)();
-    if display.is_null() {
-        set_status_notice(app, "Clipboard unavailable.");
-        return;
-    }
-    let clip = (app.gtk.gtk_clipboard_get_default)(display);
-    if clip.is_null() {
-        set_status_notice(app, "Clipboard unavailable.");
-        return;
-    }
-    let safe_path = cstr(&path);
-    (app.gtk.gtk_clipboard_set_text)(clip, safe_path.as_ptr(), -1);
-    set_status_notice(app, &format!("Copied path: {path}"));
+    ops_helpers::copy_active_tab_path_impl(app);
 }
 
 unsafe fn close_clean_tab_indices(app: &mut LinuxApp, mut indices: Vec<usize>) {
@@ -312,12 +189,7 @@ unsafe fn close_clean_tab_indices(app: &mut LinuxApp, mut indices: Vec<usize>) {
         }
         session_io::mark_session_dirty(app);
     }
-    let msg = match (closed, skipped_dirty) {
-        (0, 0) => "No tabs to close.".to_owned(),
-        (0, d) => format!("Skipped {d} unsaved tab(s) — save or close individually."),
-        (c, 0) => format!("Closed {c} tab(s)."),
-        (c, d) => format!("Closed {c} tab(s); skipped {d} unsaved tab(s)."),
-    };
+    let msg = ops_helpers::format_bulk_close_notice(closed, skipped_dirty);
     set_status_notice(app, &msg);
 }
 

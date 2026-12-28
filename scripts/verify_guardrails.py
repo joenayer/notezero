@@ -848,6 +848,7 @@ def main() -> int:
     check_v084_linux_find_bar_helpers_extract_and_r153_polish_guard(errors)
     check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors)
     check_v084_linux_outline_line_helpers_extract_guard(errors)
+    check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -857,7 +858,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (156/156): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (157/157): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7632,13 +7633,93 @@ def check_v084_linux_outline_line_helpers_extract_guard(errors: list[str]) -> No
     for tok in (
         "pub(crate) fn outline_entry_target_line_0based(",
         "pub(crate) fn line_at_char_offset(",
-        "pub(crate) fn char_offset_for_line(",
+        "pub(super) fn char_offset_for_line(",
         "#[test] fn rule_156_outline_line_offset_crlf_cr_and_utf8_boundaries(",
     ):
         if tok not in hlp_c:
             errors.append(
                 f"Rule 156: src/linux/outline_line_helpers_gtk.rs must define {tok!r}"
             )
+
+
+def check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors: list[str]) -> None:
+    """Rule 157: Extract Linux tab_ops helpers/actions into tab_ops_helpers_gtk.rs (tab_ops_gtk.rs <= 480L) + Rule 156 pub(super) polish."""
+    files = [
+        "src/linux/tab_ops_helpers_gtk.rs",
+        "src/linux/tab_ops_gtk.rs",
+        "src/linux/outline_line_helpers_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 157: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    to_lines = len(raw["src/linux/tab_ops_gtk.rs"].splitlines())
+    if to_lines > 480:
+        errors.append(
+            f"Rule 157: src/linux/tab_ops_gtk.rs has {to_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    to_c = collapsed["src/linux/tab_ops_gtk.rs"]
+    for tok in (
+        '#[path = "tab_ops_helpers_gtk.rs"] mod ops_helpers;',
+        "ops_helpers::reopen_closed_tab_impl(app)",
+        "ops_helpers::toggle_read_only_active_impl(app)",
+        "ops_helpers::copy_active_tab_path_impl(app)",
+        "ops_helpers::format_bulk_close_notice(closed, skipped_dirty)",
+    ):
+        if tok not in to_c:
+            errors.append(f"Rule 157: src/linux/tab_ops_gtk.rs must contain {tok!r}")
+
+    for bad in (
+        "struct ClosedTabSnapshot",
+        "enum LinuxTabShortcut",
+        "fn resolve_tab_op_shortcut(",
+        "fn indices_other_tabs(",
+        "fn indices_tabs_to_right(",
+    ):
+        if bad in to_c:
+            errors.append(
+                f"Rule 157: src/linux/tab_ops_gtk.rs must not define {bad!r} (extracted to tab_ops_helpers_gtk.rs)"
+            )
+
+    hlp_c = collapsed["src/linux/tab_ops_helpers_gtk.rs"]
+    for tok in (
+        "pub(crate) struct ClosedTabSnapshot",
+        "pub(super) enum LinuxTabShortcut",
+        "pub(super) fn resolve_tab_op_shortcut(",
+        "pub(super) fn indices_other_tabs(",
+        "pub(super) fn indices_tabs_to_right(",
+        "pub(super) fn format_bulk_close_notice(",
+        "pub(super) fn format_reopen_restored_notice(",
+        "pub(super) unsafe fn reopen_closed_tab_impl(",
+        "pub(super) unsafe fn toggle_read_only_active_impl(",
+        "pub(super) unsafe fn copy_active_tab_path_impl(",
+        "#[test] fn rule_157_tab_ops_helpers_bulk_indices_shortcuts_and_notices(",
+    ):
+        if tok not in hlp_c:
+            errors.append(f"Rule 157: src/linux/tab_ops_helpers_gtk.rs must define {tok!r}")
+
+    olh_c = collapsed["src/linux/outline_line_helpers_gtk.rs"]
+    if "pub(super) fn char_offset_for_line(" not in olh_c:
+        errors.append(
+            "Rule 157: src/linux/outline_line_helpers_gtk.rs must narrow char_offset_for_line to pub(super)"
+        )
 
 
 if __name__ == "__main__":

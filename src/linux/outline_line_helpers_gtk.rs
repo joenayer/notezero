@@ -32,7 +32,7 @@ pub(crate) fn line_at_char_offset(text: &str, char_offset: usize) -> usize {
 
 /// Returns the starting Unicode scalar (`char`) offset of `target_line_0based` in `text`.
 /// Handles LF (`\n`), CRLF (`\r\n` as a single break), and standalone CR (`\r`).
-pub(crate) fn char_offset_for_line(text: &str, target_line_0based: usize) -> usize {
+pub(super) fn char_offset_for_line(text: &str, target_line_0based: usize) -> usize {
     if target_line_0based == 0 {
         return 0;
     }
