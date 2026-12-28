@@ -162,6 +162,11 @@ pub fn clamp_cursor_to_char_boundary(text: &str, cursor_byte: usize) -> usize {
     crate::core::code_assist::clamp_char_boundary(text, cursor_byte)
 }
 
+/// Preserves an active user-toggled read-only lock across external file reloads and Follow Tail.
+pub const fn preserve_read_only_on_reload(was_read_only: bool, disk_read_only: bool) -> bool {
+    was_read_only || disk_read_only
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +368,13 @@ mod tests {
                 assert!(pos <= sample.len() && sample.is_char_boundary(pos));
             }
         }
+    }
+
+    #[test]
+    fn qa_250_preserve_read_only_on_reload_truth_table() {
+        assert!(!preserve_read_only_on_reload(false, false));
+        assert!(preserve_read_only_on_reload(true, false));
+        assert!(preserve_read_only_on_reload(false, true));
+        assert!(preserve_read_only_on_reload(true, true));
     }
 }

@@ -456,6 +456,10 @@ pub(crate) unsafe extern "C" fn on_key_press(_w: GPointer, ev: GPointer, data: G
             }
             1
         }
+        Some('n') if shift && !alt => {
+            crate::linux::window_and_tail_gtk::open_new_window(app);
+            1
+        }
         Some('n') => {
             app.add_tab(None, "", Encoding::Utf8, LineEnding::Lf);
             1

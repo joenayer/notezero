@@ -6824,7 +6824,10 @@ def check_v084_core_reload_decode_parity_guard(errors: list[str]) -> None:
         errors.append("Rule 146: missing reload_active_tab_from_disk in src/win32/parity_features.rs")
     else:
         win_c = re.sub(r"\s+", " ", win_body).replace("( ", "(").replace(", )", ")").replace(" )", ")")
-        for tok in ("read_and_decode_for_reload(", "tab.read_only = decoded.read_only"):
+        for tok in (
+            "read_and_decode_for_reload(",
+            "preserve_read_only_on_reload(tab.read_only, decoded.read_only)",
+        ):
             if tok not in win_c:
                 errors.append(f"Rule 146: src/win32/parity_features.rs reload_active_tab_from_disk must include {tok!r}")
         for bad in ("fs::read(", "fast_decode_owned("):
