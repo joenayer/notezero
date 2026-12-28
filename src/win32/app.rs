@@ -2,12 +2,11 @@
 //! Win32 EDIT with `EM_SETMARGINS` & `DarkMode_Explorer`, live OS theme/accent listeners,
 //! embedded `IDI_APP_ICON`, crash-safe atomic save, external reload, and Reader/Split/Source.
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, HBRUSH, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_EMPTYUNDOBUFFER, EM_GETMODIFY, EM_LINEFROMCHAR, EM_LINEINDEX, EM_SETMODIFY, EM_SETREADONLY,
-    EM_SETSEL,
+    EM_EMPTYUNDOBUFFER, EM_GETMODIFY, EM_SETMODIFY, EM_SETREADONLY, EM_SETSEL,
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -35,13 +34,11 @@ use crate::win32::app_events::wnd_proc;
 use crate::win32::async_load::AsyncLoadManager;
 use crate::win32::command_bar::CommandBarState;
 use crate::win32::commands::read_edit_text_lf;
-use crate::win32::dialogs::{
-    create_tooltip_window, load_settings, set_portable_mode, update_tooltip_text,
-};
+use crate::win32::dialogs::{create_tooltip_window, load_settings, set_portable_mode};
 use crate::win32::find_bar::FindBar;
 pub(crate) use crate::win32::large_file::LARGE_FILE_THRESHOLD;
 use crate::win32::large_file::{fast_utf16_crlf_nul, is_large_file, resolve_caret_byte_mode};
-use crate::win32::menu::{build_accelerators, MenuTabState, PopupMenus};
+use crate::win32::menu::{build_accelerators, PopupMenus};
 use crate::win32::outline_bar::OutlineBarState;
 use crate::win32::parity_features::{
     mark_content_edited, ParityState, RECOVERY_POLL_MS, TIMER_RECOVERY,
@@ -51,9 +48,12 @@ use crate::win32::session_io::restore_session_tabs;
 use crate::win32::single_instance::{try_forward_to_existing, MAIN_WINDOW_CLASS};
 use crate::win32::tab_bar::TabBarState;
 use crate::win32::theme::{
-    apply_control_theme, apply_dark_titlebar, enable_dark_mode_menus, Palette, ReaderFonts, UiFonts,
+    apply_dark_titlebar, enable_dark_mode_menus, Palette, ReaderFonts, UiFonts,
 };
 use crate::win32::{to_wide, LaunchOptions};
+
+#[path = "app_editor_ops.rs"]
+mod editor_ops;
 
 pub(crate) const TIMER_FILE_WATCH: usize = 1;
 pub(crate) const TIMER_CARET_SYNC: usize = 3;
@@ -184,108 +184,6 @@ impl AppState {
         &mut self.tabs[self.active]
     }
 
-    fn create_editor(&mut self) {
-        let (hwnd, is_rich) = crate::win32::source_highlight::create_win32_editor(
-            self.hwnd,
-            self.hinst,
-            self.settings.word_wrap,
-            self.editor_font,
-            &self.palette,
-        );
-        self.editor = hwnd;
-        self.is_richedit = is_rich;
-        self.syntax_applied = false;
-        self.md_live_focus = None;
-        self.bracket_pair_u16 = None;
-        apply_control_theme(self.editor, self.palette.dark);
-        self.apply_editor_margins();
-    }
-
-    pub(crate) fn update_tooltip(&mut self, text: Option<String>) {
-        if self.tooltip_hwnd.is_null() {
-            return;
-        }
-        let next = text.unwrap_or_default();
-        if next == self.last_tooltip {
-            return;
-        }
-        self.last_tooltip = next;
-        update_tooltip_text(self.hwnd, self.tooltip_hwnd, &self.last_tooltip);
-    }
-
-    pub(crate) fn toggle_word_wrap(&mut self) {
-        self.sync_from_editor();
-        let saved_cursor = self.tab().cursor_byte;
-        self.settings.word_wrap = !self.settings.word_wrap;
-        unsafe {
-            if !self.editor.is_null() {
-                DestroyWindow(self.editor);
-            }
-        }
-        self.create_editor();
-        self.load_active_tab_into_editor();
-        self.set_editor_selection(saved_cursor, saved_cursor);
-        self.refresh_menus();
-        self.layout_children();
-        self.invalidate();
-    }
-
-    /// Queries Win32 `EDIT` for the 1-based `(line, col)` of `u16_pos` in $O(1)$ without
-    /// copying or scanning the document buffer.
-    pub(crate) fn editor_line_col(&self, u16_pos: u32) -> (usize, usize) {
-        if self.editor.is_null() {
-            return (1, 1);
-        }
-        let line_0 = unsafe { SendMessageW(self.editor, EM_LINEFROMCHAR, u16_pos as WPARAM, 0) };
-        let line_start = unsafe { SendMessageW(self.editor, EM_LINEINDEX, line_0 as WPARAM, 0) };
-        let line = (line_0.max(0) as usize) + 1;
-        let col = ((u16_pos as isize) - line_start).max(0) as usize + 1;
-        (line, col)
-    }
-
-    /// Reads the `EDIT` control caret offset and updates `tab.cursor_line`/`cursor_col` in O(1)
-    /// without copying text (Break-UI #16). Returns `true` if the caret moved.
-    pub(crate) fn poll_editor_caret(&mut self) -> bool {
-        if self.editor.is_null() || self.settings.reader_mode == ReaderMode::Reader {
-            return false;
-        }
-        let (start_u16, end_u16) = crate::win32::modal_util::editor_get_sel_u32(self.editor);
-        if (start_u16, end_u16) == self.last_sel_range {
-            return false;
-        }
-        self.last_sel_range = (start_u16, end_u16);
-        let hint_changed =
-            crate::win32::secret_ui::update_selection_inspector(self, start_u16, end_u16);
-        let (line, col) = self.editor_line_col(start_u16);
-        let is_rich = self.is_richedit;
-        let tab = self.tab_mut();
-        let moved = tab.cursor_line != line || tab.cursor_col != col;
-        tab.cursor_line = line;
-        tab.cursor_col = col;
-        let mut changed = moved;
-        let byte_pos = resolve_caret_byte_mode(
-            &tab.text,
-            start_u16 as usize,
-            line,
-            col,
-            moved,
-            tab.cursor_byte,
-            is_rich,
-        );
-        if tab.cursor_byte != byte_pos {
-            tab.cursor_byte = byte_pos;
-            changed = true;
-        }
-        if changed {
-            crate::win32::source_highlight::update_win32_bracket_highlight(self);
-            crate::win32::focus_ui::center_editor_typewriter(self);
-            crate::win32::focus_ui::update_focus_overlays(self);
-        } else if self.md_live_focus.is_some() {
-            crate::win32::source_highlight::update_win32_bracket_highlight(self);
-        }
-        changed || hint_changed
-    }
-
     #[inline(never)]
     pub(crate) fn sync_from_editor(&mut self) {
         if self.editor.is_null() {
@@ -404,25 +302,6 @@ impl AppState {
             t.title
         ));
         unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
-    }
-
-    #[inline(never)]
-    pub(crate) fn refresh_menus(&self) {
-        let t = self.tab();
-        self.popup_menus.sync_checks(
-            &self.settings,
-            MenuTabState {
-                enc: t.encoding,
-                eol: t.line_ending,
-                has_path: t.path.is_some(),
-                follow_tail: t.follow_tail,
-                read_only: t.read_only,
-                has_closed_tabs: !self.closed_tabs.is_empty(),
-                focus_mode: self.focus.focus_enabled,
-                typewriter_mode: self.focus.typewriter_enabled,
-                macro_recording: self.parity.macro_recorder.is_recording(),
-            },
-        );
     }
 }
 

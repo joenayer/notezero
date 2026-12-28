@@ -849,6 +849,7 @@ def main() -> int:
     check_v084_linux_large_file_decode_extract_and_r154_polish_guard(errors)
     check_v084_linux_outline_line_helpers_extract_guard(errors)
     check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors)
+    check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors)
     scanned_files = check_stale_brands(errors)
 
     if errors:
@@ -858,7 +859,7 @@ def main() -> int:
         return 1
 
     print(
-        f"GUARDRAILS PASS (157/157): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
+        f"GUARDRAILS PASS (158/158): {len(rs_files)} Rust files & {scanned_files} tracked files verified "
         f"(0 unsafe in src/core/, 0 #[allow(...)], all < {MAX_LINES} lines, "
         f'0 stale brand leaks, Cargo.toml name == "notezero", CVE-2026-20841 tests present, '
         f"0 hardcoded colors/fonts outside design_tokens/theme, 0 unscaled chrome constants, "
@@ -7692,6 +7693,11 @@ def check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors: list[
         "fn resolve_tab_op_shortcut(",
         "fn indices_other_tabs(",
         "fn indices_tabs_to_right(",
+        "fn format_bulk_close_notice(",
+        "fn format_reopen_restored_notice(",
+        "fn reopen_closed_tab_impl(",
+        "fn toggle_read_only_active_impl(",
+        "fn copy_active_tab_path_impl(",
     ):
         if bad in to_c:
             errors.append(
@@ -7720,6 +7726,83 @@ def check_v084_linux_tab_ops_helpers_extract_and_r156_polish_guard(errors: list[
         errors.append(
             "Rule 157: src/linux/outline_line_helpers_gtk.rs must narrow char_offset_for_line to pub(super)"
         )
+
+
+def check_v084_win32_app_editor_ops_extract_and_r157_polish_guard(errors: list[str]) -> None:
+    """Rule 158: Extract Win32 AppState editor/caret/menu ops into app_editor_ops.rs (app.rs <= 480L) + Rule 157 saturating_add polish."""
+    files = [
+        "src/win32/app_editor_ops.rs",
+        "src/win32/app.rs",
+        "src/linux/tab_ops_helpers_gtk.rs",
+    ]
+    raw: dict[str, str] = {}
+    collapsed: dict[str, str] = {}
+    for rel in files:
+        p = ROOT / rel
+        if not p.is_file():
+            errors.append(f"Rule 158: missing {rel}")
+            return
+        txt = p.read_text(encoding="utf-8")
+        raw[rel] = txt
+        cl = _strip_rust_comments(txt)
+        collapsed[rel] = (
+            re.sub(r"\s+", " ", cl)
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
+            .replace("{ ", "{")
+            .replace(", }", "}")
+            .replace(" }", "}")
+        )
+
+    app_lines = len(raw["src/win32/app.rs"].splitlines())
+    if app_lines > 480:
+        errors.append(
+            f"Rule 158: src/win32/app.rs has {app_lines} lines (must be <= 480 for healthy LOC headroom)"
+        )
+
+    app_c = collapsed["src/win32/app.rs"]
+    if '#[path = "app_editor_ops.rs"] mod editor_ops;' not in app_c:
+        errors.append(
+            'Rule 158: src/win32/app.rs must wire #[path = "app_editor_ops.rs"] mod editor_ops;'
+        )
+
+    for bad in (
+        "fn create_editor(",
+        "fn update_tooltip(",
+        "fn toggle_word_wrap(",
+        "fn editor_line_col(",
+        "fn poll_editor_caret(",
+        "fn refresh_menus(",
+    ):
+        if bad in app_c:
+            errors.append(
+                f"Rule 158: src/win32/app.rs must not define {bad!r} (extracted to app_editor_ops.rs)"
+            )
+
+    ops_c = collapsed["src/win32/app_editor_ops.rs"]
+    for tok in (
+        "pub(super) fn create_editor(",
+        "pub(crate) fn update_tooltip(",
+        "pub(crate) fn toggle_word_wrap(",
+        "pub(crate) fn editor_line_col(",
+        "pub(crate) fn poll_editor_caret(",
+        "pub(crate) fn refresh_menus(",
+        "pub(super) fn compute_editor_line_col_1based(",
+        "#[test] fn rule_158_win32_editor_line_col_1based_clamps_negative_and_utf16_offsets(",
+    ):
+        if tok not in ops_c:
+            errors.append(f"Rule 158: src/win32/app_editor_ops.rs must define {tok!r}")
+
+    toh_c = collapsed["src/linux/tab_ops_helpers_gtk.rs"]
+    for tok in (
+        "keep_idx.saturating_add(1) >= len",
+        "indices_tabs_to_right(5, usize::MAX)",
+    ):
+        if tok not in toh_c:
+            errors.append(
+                f"Rule 158: src/linux/tab_ops_helpers_gtk.rs must contain {tok!r}"
+            )
 
 
 if __name__ == "__main__":
