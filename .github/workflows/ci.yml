@@ -65,3 +65,35 @@ jobs:
           path: target/x86_64-pc-windows-gnu/release/notezero.exe
           if-no-files-found: error
           retention-days: 14
+
+  android-ffi:
+    name: Verify Android FFI & aarch64 Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (Android aarch64 target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/notezero-android-ffi
+
+      - name: Check Android FFI formatting
+        run: cargo fmt --manifest-path crates/notezero-android-ffi/Cargo.toml -- --check
+
+      - name: Run Android FFI Clippy (-D warnings)
+        run: cargo clippy --manifest-path crates/notezero-android-ffi/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Android FFI contract & manifest tests
+        run: cargo test --manifest-path crates/notezero-android-ffi/Cargo.toml --all-targets
+
+      - name: Cross-check Android aarch64-linux-android JNI cdylib
+        run: |
+          cargo check --manifest-path crates/notezero-android-ffi/Cargo.toml --target aarch64-linux-android
+          cargo clippy --manifest-path crates/notezero-android-ffi/Cargo.toml --target aarch64-linux-android -- -D warnings
